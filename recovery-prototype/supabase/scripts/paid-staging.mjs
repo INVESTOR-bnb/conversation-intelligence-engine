@@ -456,8 +456,26 @@ export const DIAGNOSE_SQL = `(select json_build_object(
   where c.reference like '${CASE_PREFIX}%'
   order by c.created_at desc, a.version desc limit 1)`;
 
+/** Timing and usage of the last paid analyses (all cases): durations from the ledger's own timestamps. No content. */
+export const HISTORY_SQL = `(select coalesce(json_agg(h order by h.created_at desc), '[]'::json) from (
+    select a.created_at, c.reference, a.version, a.status, a.prompt_version, left(a.error, 80) as error,
+      l.status as ledger, l.reserved_usd, l.actual_usd,
+      l.analyst_input_tokens as a_in, l.analyst_output_tokens as a_out, l.reviewer_input_tokens as r_in, l.reviewer_output_tokens as r_out,
+      round(extract(epoch from (coalesce(l.reviewer_dispatched_at, a.completed_at) - l.analyst_dispatched_at))::numeric, 1) as analyst_s,
+      round(extract(epoch from (a.completed_at - l.reviewer_dispatched_at))::numeric, 1) as reviewer_s,
+      round(extract(epoch from (a.completed_at - a.created_at))::numeric, 1) as total_s
+    from private.ai_spend_ledger l join public.analyses a on a.id = l.analysis_id join public.cases c on c.id = a.case_id
+    where l.analyst_dispatched_at is not null
+    order by a.created_at desc limit 10) h)`;
+
 async function diagnose() {
   out('== Diagnosis (read-only; no provider call, no analysis, no change; no conversation or model content)');
+  const hist = await read('history', HISTORY_SQL);
+  out('      last paid analyses (newest first): when | case | v | status | prompt | ledger | reserved/actual USD | analyst in/out tokens | reviewer in/out | analyst s | reviewer s | total s | error');
+  for (const h of hist ?? []) {
+    out(`      ${h.created_at} | ${h.reference} | v${h.version} | ${h.status} | ${h.prompt_version} | ${h.ledger} | ${h.reserved_usd}/${h.actual_usd ?? '-'} | `
+      + `${h.a_in ?? '-'}/${h.a_out ?? '-'} | ${h.r_in ?? '-'}/${h.r_out ?? '-'} | ${h.analyst_s ?? '-'} | ${h.reviewer_s ?? '-'} | ${h.total_s ?? '-'} | ${h.error ?? ''}`);
+  }
   const d = await read('diagnose', DIAGNOSE_SQL);
   if (!d) throw new Stop('no analysis of a synthetic case was found');
   out(`      case ${d.reference}: state ${d.case_state}; analysis v${d.analysis_version} ${d.status}; model ${d.model}; prompt ${d.prompt_version}`);

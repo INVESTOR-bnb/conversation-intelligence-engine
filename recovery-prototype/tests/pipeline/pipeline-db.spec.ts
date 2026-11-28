@@ -8,7 +8,7 @@ import {
 } from '../../supabase/functions/_shared/analysis-pipeline/index.ts';
 import { analystAnswer, BODY1, BODY2, CONFIG, DRAFT, FakeProvider, MemoryLogger, ok, reviewAnswer } from './fakes';
 // @ts-expect-error plain ES module without type declarations
-import { DIAGNOSE_SQL } from '../../supabase/scripts/paid-staging.mjs';
+import { DIAGNOSE_SQL, HISTORY_SQL } from '../../supabase/scripts/paid-staging.mjs';
 import { BIZ_A, CLIENT_A, CLIENT_B, enableTestSpending, makeRoomForCase, one, PsqlFounderDb, PsqlServiceDb, spend, sql } from './psqlDb';
 
 const storage = new Map<string, Uint8Array>();
@@ -524,4 +524,20 @@ test('R6 two competing explanations that can both be true (partner/bank agreemen
   const rec = row(r.analysisId!).output.recommendation;
   expect(rec.psychological_rationale).toMatch(/WOULD CHALLENGE IT: .+/);
   expect(rec.psychological_rationale).not.toMatch(/WOULD CHALLENGE IT: [^.]*(no reply|silence|does not (reply|respond)|no mention|without mentioning|does not mention)/i);
+});
+
+test('paid-diagnose history (read-only): per-call durations from ledger timestamps and token usage for recent paid runs; a timed-out analyst is HELD with unknown usage; no content', async () => {
+  const { c, m1, m2 } = textCase();
+  await run(c, new FakeProvider({ ANALYST: ok(analystAnswer(m1, m2)), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) }));
+  const { c: c2 } = textCase();
+  const timedOut = await run(c2, new FakeProvider({ ANALYST: 'HANG' as never, REVIEWER: ok(reviewAnswer('UPHOLD', m1)) }));
+  expect(timedOut).toMatchObject({ outcome: 'FAILED', code: 'PROVIDER_TIMEOUT_ANALYST' });
+  const raw = sql(`select ${HISTORY_SQL}`).join("\n");
+  const h = JSON.parse(raw) as Record<string, unknown>[];
+  const [last, prev] = h;
+  expect(last).toMatchObject({ status: 'ERROR', ledger: 'HELD', a_in: null, a_out: null, r_in: null, error: 'PIPELINE_ERROR: PROVIDER_TIMEOUT_ANALYST' });
+  expect(Number(last.analyst_s)).toBeGreaterThan(0);
+  expect(prev).toMatchObject({ status: 'COMPLETE', ledger: 'SETTLED', a_in: 1000, a_out: 500, r_in: 1000, r_out: 500 });
+  for (const k of ['analyst_s', 'reviewer_s', 'total_s']) expect(Number(prev[k]), k).toBeGreaterThanOrEqual(0);
+  for (const secret of [BODY1, BODY2, 'the price feels high', DRAFT]) expect(raw).not.toContain(secret);
 });
