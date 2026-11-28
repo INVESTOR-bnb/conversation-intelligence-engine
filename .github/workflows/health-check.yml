@@ -1,0 +1,41 @@
+name: Daily health check (read-only)
+
+# Once a day (and on demand from the Actions tab, also on the GitHub mobile app): the read-only sign-in probe of the
+# live prototype — site, CSP, Supabase DNS/TLS/health, CORS preflight, and a sign-in with a non-existent synthetic
+# address that must be refused as invalid_credentials. Public data only: no environment, no secret, no account,
+# nothing written or deployed. A failed run is the alert (GitHub's failed-workflow notification).
+# Scheduled runs use this file from the default branch; the probe itself is fetched from the prototype branch.
+
+on:
+  schedule:
+    - cron: '17 6 * * *' # 07:17 Africa/Lagos
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  auth-probe:
+    if: github.repository == 'INVESTOR-bnb/conversation-intelligence-engine'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fetch the probe from the prototype branch (git only, no credential)
+        env:
+          BRANCH: claude/revenue-recovery-engine-stage-1-8xg8vf
+        run: |
+          git init -q probe
+          cd probe
+          git remote add origin "https://github.com/INVESTOR-bnb/conversation-intelligence-engine.git"
+          git fetch -q --depth 1 --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+          git checkout -q "refs/remotes/origin/$BRANCH"
+
+      - name: Use the runner's Node 22
+        run: |
+          dir="$(ls -d /opt/hostedtoolcache/node/22.*/x64 2>/dev/null | sort -V | tail -1)"
+          [ -n "$dir" ] || { echo "::error::Node 22 is not available on this runner image"; exit 1; }
+          echo "$dir/bin" >> "$GITHUB_PATH"
+
+      - name: Probe sign-in connectivity (read-only)
+        working-directory: probe/recovery-prototype
+        run: node supabase/scripts/auth-probe.mjs
