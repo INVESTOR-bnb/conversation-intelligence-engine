@@ -25,6 +25,39 @@ is unknown. `paid-activate` (needed to deploy the timeout fix) refuses while any
    ```
 4. Verify: run step 2 again without `and l.status = 'HELD'` — ledger now `RECONCILED`, `actual_usd` = the billed amount.
 
+### 1b. If Kimi's billing is not yet available: record the FULL reservation as an unverified upper bound
+Used on 28 Nov 2026: Kimi Billing and Request Details (22–29 Nov, filtered and unfiltered) showed no record; the daily
+bill updates the next morning. Recording the full reserved amount releases **no budget** (committed spending is the
+same before and after), sets no overrun, changes only this row, and the note and the `AI_SPEND_RECONCILED` audit
+entry say **UNVERIFIED UPPER BOUND**. Trade-off: the audited function cannot change the amount afterwards, so the
+ledger may overstate this request's cost by up to USD 0.3849; record Kimi's real figure, when it appears, in section 4.
+
+Supabase → SQL editor (staging project), on the phone:
+1. Check (read-only) — exactly one row, ledger `HELD`, reserved `0.3849`, and note the total:
+   ```sql
+   select a.id, l.status as ledger, l.reserved_usd, private.ai_committed_usd() as committed_total
+   from public.analyses a
+   join private.ai_spend_ledger l on l.analysis_id = a.id
+   join public.cases c on c.id = a.case_id
+   where c.reference = 'FILM-DEMO-DAVID-DANIEL-001' and l.status = 'HELD';
+   ```
+2. Record it (the amount is taken from the row itself, so nothing is typed by hand):
+   ```sql
+   select private.ai_reconcile(l.analysis_id, l.reserved_usd,
+     'UNVERIFIED UPPER BOUND - not provider-confirmed: Kimi Billing and Request Details showed no record on 2026-11-28 (daily bill updates next day). Recorded at the full reservation so no budget is released. PROVIDER_TIMEOUT_ANALYST.')
+   from private.ai_spend_ledger l
+   join public.analyses a on a.id = l.analysis_id
+   join public.cases c on c.id = a.case_id
+   where c.reference = 'FILM-DEMO-DAVID-DANIEL-001' and l.status = 'HELD';
+   ```
+3. Verify — ledger `RECONCILED`, `actual_usd` = `0.3849`, the same `committed_total` as in step 1, and the audit entry:
+   ```sql
+   select l.status, l.actual_usd, l.reconciliation_note, private.ai_committed_usd() as committed_total
+   from private.ai_spend_ledger l join public.analyses a on a.id = l.analysis_id join public.cases c on c.id = a.case_id
+   where c.reference = 'FILM-DEMO-DAVID-DANIEL-001';
+   select at, action, details from public.audit_log where action = 'AI_SPEND_RECONCILED' order by id desc limit 1;
+   ```
+
 ## 2. Fallback analysis for live demonstrations
 Keep **`DASH-PAID-20261109015928`** (synthetic car enquiry; v8.1 prompt; COMPLETE; awaiting founder review; 72 s;
 USD 0.0672) **unchanged** as the demo fallback: if a live analysis is slow or fails during a demonstration, open this
@@ -69,3 +102,9 @@ All names, numbers and businesses are invented.
 ```
 For each run record: total seconds and analyst/reviewer seconds (paid-diagnose), actual cost, contract result, and
 the founder's judgement of the one move, the prediction, the challenge and the draft.
+
+## 4. Provider billing record (fill in when Kimi shows it)
+| Request | Ledger amount | Kimi billed | Checked on |
+|---|---|---|---|
+| FILM-DEMO-DAVID-DANIEL-001, 2026-11-28 18:33 UTC (timeout) | 0.3849 (unverified upper bound) | | |
+

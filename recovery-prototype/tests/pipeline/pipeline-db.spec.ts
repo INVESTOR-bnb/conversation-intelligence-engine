@@ -541,3 +541,28 @@ test('paid-diagnose history (read-only): per-call durations from ledger timestam
   for (const k of ['analyst_s', 'reviewer_s', 'total_s']) expect(Number(prev[k]), k).toBeGreaterThanOrEqual(0);
   for (const secret of [BODY1, BODY2, 'the price feels high', DRAFT]) expect(raw).not.toContain(secret);
 });
+
+test('conservative reconciliation of a held timeout at the FULL reservation: no budget released, flagged UNVERIFIED in the audit trail, only that row changes, cannot be repeated', async () => {
+  const { c } = textCase();
+  const ref = one(`select reference from public.cases where id = :'c'`, { c })!;
+  const r = await run(c, new FakeProvider({ ANALYST: 'HANG' as never, REVIEWER: ok(reviewAnswer('UPHOLD')) }));
+  expect(r).toMatchObject({ code: 'PROVIDER_TIMEOUT_ANALYST' });
+  const committedBefore = one(`select private.ai_committed_usd()`)!;
+  const othersBefore = sql(`select analysis_id, status, actual_usd from private.ai_spend_ledger where analysis_id <> :'a' order by analysis_id`, { a: r.analysisId! }).join('\n');
+  // The exact statement from docs/pilot/LAUNCH-VERIFICATION.md (reference substituted): amount taken from the row itself.
+  sql(`select private.ai_reconcile(l.analysis_id, l.reserved_usd,
+         'UNVERIFIED UPPER BOUND - not provider-confirmed: Kimi Billing and Request Details showed no record on 2026-11-28 (daily bill updates next day). Recorded at the full reservation so no budget is released. PROVIDER_TIMEOUT_ANALYST.')
+       from private.ai_spend_ledger l join public.analyses a on a.id = l.analysis_id join public.cases c on c.id = a.case_id
+       where c.reference = :'ref' and l.status = 'HELD'`, { ref });
+  const l = JSON.parse(one(`select row_to_json(l) from private.ai_spend_ledger l where analysis_id = :'a'`, { a: r.analysisId! })!);
+  expect(l).toMatchObject({ status: 'RECONCILED', settled_by: 'RECONCILIATION', overrun: false });
+  expect(Number(l.actual_usd)).toBe(Number(l.reserved_usd));
+  expect(l.reconciliation_note).toMatch(/^UNVERIFIED UPPER BOUND/);
+  expect(one(`select private.ai_committed_usd()`)).toBe(committedBefore); // nothing released
+  expect(sql(`select analysis_id, status, actual_usd from private.ai_spend_ledger where analysis_id <> :'a' order by analysis_id`, { a: r.analysisId! }).join('\n')).toBe(othersBefore);
+  const audit = JSON.parse(one(`select details from public.audit_log where action = 'AI_SPEND_RECONCILED' and details ->> 'analysis_id' = :'a' order by id desc limit 1`, { a: r.analysisId! })!);
+  expect(audit).toMatchObject({ previous_status: 'HELD' });
+  expect(String(audit.note)).toMatch(/^UNVERIFIED UPPER BOUND/);
+  // A second run matches no HELD row (nothing happens); calling the function directly again is refused.
+  expect(() => sql(`select private.ai_reconcile(:'a', 0.01, 'a second attempt to change the amount later')`, { a: r.analysisId! })).toThrow(/INVALID_STATE|only a held reservation/);
+});
