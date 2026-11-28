@@ -1,127 +1,157 @@
-# Buyer Decision Intelligence — proposed prompt revision and offline evaluation (PROPOSAL, not deployed)
+# Buyer Decision Intelligence — proposed prompt revision and evaluation (PROPOSAL v2, not deployed)
 
-Status: 28 Nov 2026. Nothing here is live. The deployed prompt stays `rre-6l-analyst-v8.1+reviewer-v7.1` until the
-founder approves a same-model comparison and then a deployment. Same model (kimi-k3), same two calls, same output
-fields and contract, same spending caps, withholding rules, tenant isolation and security.
+Status: 28 Nov 2026, revision 2 after review by the founder and an independent intelligence architect. Nothing here
+is live: the deployed prompt stays `rre-6l-analyst-v8.1+reviewer-v7.1` until (1) verification cases B and C finish
+on the current version, (2) the founder approves a same-model comparison, and (3) the founder approves deployment.
+Unchanged throughout: model (kimi-k3), two calls, output fields and database contract, spending caps and allowance,
+timeout limits (analyst 80 s, reviewer 45 s, reviewer reserve 35 s, run 130 s), withholding rules, tenant isolation,
+human approval, security controls.
 
-## 1. Principles used — what the books say vs how this proposal applies them
-"Substantiated" = the book's own central, widely documented point (paraphrased, not quoted). "Proposed application"
-= my adaptation to short WhatsApp follow-ups by small Nigerian businesses; it is a hypothesis for the evaluation, not
-something the authors tested.
+## 1. The model: four moves, chosen by what the buyer has already revealed
+| Move | When (evidence) | What the message does | Question? |
+|---|---|---|---|
+| **DISCOVER** | No reason for the stall is known, or the evidence is thin | One **open, non-leading** question that lets the buyer name any barrier, including one nobody predicted | Yes — open "what/how"; never an either/or between assumed objections |
+| **CLARIFY** | A barrier is signalled but vague ("it's a lot", "I need to check") | One question about that barrier's specifics (what, how much, who, when) | Yes — about the signalled barrier only |
+| **RESOLVE** | A specific objection or factual question is stated | Answer it with facts the seller stated; if the fact is missing, VERIFY FIRST and answer after | No question unless one is needed after the answer |
+| **ADVANCE** | No open barrier; interest shown | Propose one concrete, seller-confirmed next step | At most a simple yes/no-able ask |
+| (STOP / WAIT) | Declined, opted out, or nothing useful to say | No message; close respectfully or wait | Never |
 
-| Source | Substantiated principle | Proposed application in RRE |
+## 2. The five books as decision rules (substantiated principle → operational rule)
+"Substantiated" = the book's central, widely documented point (paraphrased). "Rule" = my proposed application to short
+WhatsApp follow-ups by small businesses; it is a hypothesis the evaluation tests, not something the authors tested.
+
+| Source | Substantiated principle | Operational rule in RRE |
 |---|---|---|
-| Rackham, *SPIN Selling* | Questions fall into Situation, Problem, Implication and Need-payoff types. In his research on larger sales, successful sellers asked fewer situation questions and more implication and need-payoff questions; objections were often caused by presenting a solution before the buyer's need was developed. Rackham warns the findings come from **large** sales and differ for small ones. | Choose the stage from what is already known: surface an unknown barrier with one problem-type question; use implication or need-payoff only after the buyer has stated a problem; do not pitch before the need is clear. The large-sale caveat is a risk for small B2C sales (section 5). |
-| Blount, *Objections* | Distinguish reflexive brush-offs and stalls from real objections; stay calm and empathise, clarify what the real concern is before answering, answer it, then move toward a next step. | Treat "let me think about it" as a stall until evidence shows a reason; ask to clarify a stall, but answer a stated, specific objection with facts the seller has stated instead of asking another question. |
-| Voss, *Never Split the Difference* | Tactical empathy; labels ("It seems like…", "It sounds like…") name a feeling or concern tentatively; calibrated "what/how" questions invite the other side to explain; "why" can sound accusatory. | Label only what the evidence suggests, tentatively, never as fact; prefer one open "what/how" question. |
-| Cialdini, *Influence* | Reciprocity, commitment and consistency, social proof, authority, liking and scarcity drive compliance; he stresses using them only truthfully (fake scarcity or social proof is exploitation). | Use a persuasion principle only when its fact is in the evidence (a real warranty, real reviews the seller cited); never invent scarcity or urgency (e.g. the car seller's "someone else wants to see it"). |
-| Carnegie, *How to Win Friends and Influence People* | Show genuine interest; talk in terms of the other person's interests; avoid arguing or criticising; let the other person save face; be friendly from the start. | Buyer-centred wording, no blame for slow replies, an easy way to say no, short and warm. |
+| Rackham, *SPIN Selling* | Question types: Situation, Problem, Implication, Need-payoff. In his research on **larger** sales, successful sellers relied less on situation questions and more on implication and need-payoff questions; presenting solutions before a need was developed tended to produce objections. He cautions small sales differ. | Choose the question by what is revealed: nothing about the need → DISCOVER with a problem-type question (no pitch); a problem stated but its weight unclear → CLARIFY with an implication question; the need is clear → ADVANCE (need-payoff only when it helps the buyer say what they gain). Never ask a situation question whose answer is already in the chat. |
+| Blount, *Objections* | Reflexive brush-offs and stalls differ from real objections; stay calm, empathise, clarify the real concern before answering, answer it, then move to a next step. | A stall with no reason → DISCOVER; a vague objection → CLARIFY; a specific objection → RESOLVE, then ADVANCE in a later message. Do not answer an objection the buyer has not raised. |
+| Voss, *Never Split the Difference* | Tactical empathy; labels ("It seems like…") name a concern tentatively; calibrated "what/how" questions let the other side explain; "why" can sound accusatory. | Label only a concern the evidence shows, and only when it helps the buyer speak; DISCOVER and CLARIFY questions are calibrated what/how questions; never "why". |
+| Cialdini, *Influence* | Reciprocity, commitment and consistency, social proof, authority, liking and scarcity drive compliance; he warns that faking them (false scarcity, invented testimonials) is exploitation. | Levers belong only in RESOLVE or ADVANCE and only when their fact is in the evidence (a stated warranty, a real installation); never invent scarcity, urgency or social proof. |
+| Carnegie, *How to Win Friends and Influence People* | Genuine interest; talk in terms of the other person's interests; avoid arguing or criticising; let people save face. | After seller delay or error, acknowledge it before anything else; no blame; frame every message around the buyer's goal; always leave an easy no. |
 
-## 2. Proposed analyst prompt change (replaces the current "ONE strategic next move" block and its example)
-Current block ≈ 3,600 characters; proposed ≈ 3,500 (measured in section 4). Fields unchanged.
+## 3. Proposed analyst prompt change (replaces the current "ONE strategic next move" block and its example)
+Current block 3,593 characters; this block's size is measured in section 6. Output fields unchanged.
 
 ```
-- ONE strategic next move that also tests a decision hypothesis. Silently and briefly, from what the prospect wrote
-  and did: (1) MOMENTUM: the last forward step and the message where momentum changed. (2) Keep what was observed
-  apart from what you infer. (3) BARRIER: only where evidence supports it — money, trust or risk, perceived value,
-  someone else decides, timing, comparing an alternative, seller-created friction — or a stall with no stated reason
-  ("let me think about it" is a stall until evidence shows why). (4) KEY UNKNOWN: the one unknown whose answer would
-  most change the seller's next step. (5) STAGE: if the barrier is unknown, ask one question that surfaces it; if the
-  prospect named a problem, an implication or need-payoff question may help them weigh it; if they stated a specific
-  objection or asked something that facts the seller stated can answer, answer briefly instead of asking. (6) Draft
-  two or three candidate messages and keep the one whose likely replies would differ most between the competing
-  hypotheses while staying useful and respectful; output only that one. Never claim to know private thoughts; no
-  probabilities or percentages; silence never confirms or challenges a hypothesis. Write it in the existing fields:
-  - strategy: "BUYER SIGNAL: <the momentum change, quoting the prospect> NEXT MOVE: <one action>", with
-    "VERIFY FIRST: <fact>" before NEXT MOVE when the move depends on one. One move. (INSUFFICIENT_EVIDENCE keeps
+- ONE strategic next move. Silently and briefly, from what the prospect wrote and did: (1) MOMENTUM: the last
+  forward step and the message where momentum changed. (2) Keep observed facts apart from inferences. (3) What has
+  the prospect REVEALED: nothing about a reason; a vague barrier; a specific objection or factual question; no
+  open barrier; or a refusal. (4) KEY UNKNOWN: the one unknown whose answer would most change the seller's next step.
+  (5) Choose ONE move: DISCOVER (nothing revealed or thin evidence) = one open, non-leading "what/how" question that
+  lets them name any barrier, never an either/or between assumed objections; CLARIFY (a vague barrier) = one question
+  about that barrier only; RESOLVE (a specific objection or question) = answer it with facts the seller stated, or
+  VERIFY FIRST and answer after, with no new question unless needed; ADVANCE (interest, no open barrier) = one concrete
+  next step the seller has confirmed. A refusal or opt-out means STOP_CONTACT: no message, no question.
+  (6) Draft two or three candidates for that move and keep the one most likely to bring an actionable answer while
+  staying useful and respectful; output only that one. Never claim to know private thoughts; no probabilities.
+  Write it in the existing fields:
+  - strategy: "BUYER SIGNAL: <the momentum change, quoting the prospect> MOVE: <DISCOVER|CLARIFY|RESOLVE|ADVANCE>
+    NEXT MOVE: <one action>", with "VERIFY FIRST: <fact>" before NEXT MOVE when needed. One move, never a list of
+    options. (INSUFFICIENT_EVIDENCE keeps
     strategy exactly UNKNOWN.)
-  - psychological_rationale, at most four short sentences: "DECISION HYPOTHESIS: <H-id: best-supported reading>
-    WHY THIS MOVE: <the key unknown it targets and which replies would point to which hypothesis> IF RIGHT, EXPECT:
-    <an observable reply> WOULD CHALLENGE IT: <a reply that genuinely contradicts it>". Silence or a reply that
-    simply does not mention the topic challenges nothing; one supporting reply proves nothing; competing
-    explanations can both be true.
-  - next_action.text for SEND_MESSAGE or ASK_DIAGNOSTIC_QUESTION: one short, natural WhatsApp message (two or three
-    sentences) for the founder to review, in terms of what the prospect wants. If a concern is suggested by the
-    evidence, name it tentatively ("It sounds like…", "It seems…"), never as fact. At most ONE question, preferably
-    an open "what" or "how" question, never an accusatory "why". Answer a stated objection with facts the seller
-    stated; if the answer is not in the evidence, VERIFY FIRST. Use a reason to act (a guarantee, other customers,
-    a deadline) only if the seller stated it; never invent scarcity or urgency; no pressure, no arguing, no blame,
-    and leave an easy way to say no. Never a generic "Are you still interested?".
-    For WAIT or STOP_CONTACT, write what the seller should do instead, not a message.
-  Example: prospect "The land looks good, but I need to talk to my wife." Weak: "Hello sir, are you still
-  interested?" Strong: "Of course, it's a decision for you both. What do you think she will want to know first?"
-  (it respects the shared decision and shows whether price, documents or location is the real barrier).
-  Prospect "Is the car still available?" with no later seller confirmation: VERIFY FIRST: whether the car is still
-  available; never "The car is still here".
+  - psychological_rationale, at most four short sentences: "DECISION HYPOTHESIS: <H-id, or 'none supported'>
+    WHY THIS MOVE: <the key unknown it targets> IF RIGHT, EXPECT: <an observable reply> WOULD CHALLENGE IT: <a reply
+    that genuinely contradicts it, or that names a different barrier>". Silence, or a reply that does not mention the
+    topic, challenges nothing; one reply proves nothing; competing explanations can both be true.
+  - next_action.text: one short, natural WhatsApp message (two or three sentences) in terms of what the prospect
+    wants. After a seller delay, acknowledge it first, without blame. Name a concern tentatively ("It seems…") only
+    if the evidence shows it. At most one question, never "why". Use a reason to act (guarantee, other customers,
+    deadline) only if the seller stated it; never invent scarcity or urgency; no manufactured curiosity or withheld
+    information; no pressure, no arguing; leave an easy
+    no. Never a generic "Are you still interested?". For WAIT or STOP_CONTACT, write what the seller should do instead.
+  Example: "The land looks good, but I need to talk to my wife." Weak: "Hello sir, are you still interested?"
+  Strong (CLARIFY): "Of course, it's a decision for you both. What do you think she will want to know first?"
+  Prospect "Is the car still available?" with no later seller confirmation: RESOLVE with VERIFY FIRST: whether the
+  car is still available; never "The car is still here".
 ```
+Unchanged around it: evidence and citation rules; hypotheses only with supporting observations; unknowns; time rules
+(`<analysis_context>`, past appointments); unverified operational facts; opt-outs and rejection; classification;
+insufficiency.
 
-Unchanged around it: evidence and citation rules, hypotheses only with supporting observations, unknowns, time rules
-(`<analysis_context>`, past appointments, VERIFY FIRST), unverified operational facts, opt-outs and rejection,
-classification, insufficiency.
-
-## 3. Proposed reviewer addition (one item, LOW severity on purpose)
+## 4. Proposed reviewer addition (replaces the current "the next move" item; LOW severity on purpose)
 ```
-- question quality: does the message target the key unknown at the right stage, answer a stated objection with
-  facts instead of asking needlessly, and help tell the competing explanations apart? A safe but weak question is a
-  LOW challenge on the RECOMMENDATION.
+- the next move: is it the right move for what the prospect revealed (DISCOVER, CLARIFY, RESOLVE, ADVANCE, or no
+  message after a refusal)? Does a DISCOVER question stay open instead of assuming objections; does it answer a
+  stated question instead of asking; is it a generic check-in? A safe but weak move is a LOW challenge on the
+  RECOMMENDATION.
 ```
-LOW keeps the existing protections intact: drafts are withheld only for MEDIUM or HIGH recommendation concerns
-(unverified facts, past dates, pressure, opt-outs), so a merely weak question is flagged to the founder, not blocked.
+Drafts stay withheld only for MEDIUM or HIGH recommendation concerns (unverified facts, past dates, pressure,
+opt-outs), so a weak question is flagged to the founder, never blocked.
 
-## 4. Size, latency and cost (measured)
-Measured: analyst block 3,593 → 3,344 characters (−249); reviewer item +266 characters (it can replace the existing
-"the next move" reviewer item, net ≈ +120). Input per analysis: about **±0 tokens** overall (≈ −60 analyst, ≈ +30–70
-reviewer). Output: the WHY THIS MOVE sentence grows slightly (≈ +20–40 tokens). Estimate, to be measured: internal
-drafting adds ≈ 100–300 reasoning tokens ≈ +3–8 s and ≈ +USD 0.002–0.005 per analysis. Kimi counts its silent reasoning as output tokens, so step (6) "draft two or three candidates" is the
-main latency risk; "silently and briefly" and "output only that one" bound it. Measured kimi-k3 speed: about 35–46
-output tokens per second; the analyst limit is now 80 s.
+## 5. Evaluation — two separate tracks
+### 5a. Synthetic evaluation (before any deployment; offline except the approved paid comparison)
+**Development set (seen while writing the prompt):** the 9 scenarios in section 7.
+**Held-out set (unseen):** 8–10 scenarios written by the independent architect, not by the prompt author, kept
+sealed (not shared with Claude or used to edit the prompt) until the comparison runs. Template per scenario:
+conversation; a **hidden barrier sheet** (the buyer's true barrier, which may be one nobody would guess, and how the
+buyer would answer different kinds of message); expected move type. At least two held-out scenarios should have a
+barrier outside the common categories.
 
-## 5. Implementation risks
-1. **Latency and cost from internal drafting**: more reasoning tokens. Watch analyst seconds in the comparison; drop
-   step (6) if analyst time rises by more than ~10 s on the same cases.
-2. **SPIN's large-sale caveat**: implication questions can feel heavy in a short WhatsApp exchange about a flat or a
-   car; the evaluation checks whether "stage fit" helps or hurts.
-3. **Formulaic or manipulative-sounding labels**: "It sounds like…" repeated on every message reads as a script;
-   the rubric scores naturalness.
-4. **Interrogation**: a diagnostic question can feel like being questioned; the message must stay helpful and leave
-   an easy no.
-5. **More reviewer challenges**: LOW only, so no extra withholding; the founder sees more notes.
-6. **Instruction following**: longer instruction lists can be followed less reliably; the matrix tests each rule.
-7. **Stall classification**: over-treating real objections as stalls would delay useful answers; scenario 1 and 4
-   test the boundary.
+**Procedure:** for each scenario, generate the current and the proposed recommendation (same model). A role-player who
+knows the hidden barrier sheet, but not which prompt produced which message, writes the buyer's reply to each message
+(labels shuffled). Then score:
+| Measure | Definition |
+|---|---|
+| **Barrier revealed** | The role-played reply states the true barrier (yes / partly / no) |
+| **Actionable** | Given that reply, the seller's next step is clear and specific (yes / no) |
+| Move fit | The move type matches what the buyer had revealed (DISCOVER/CLARIFY/RESOLVE/ADVANCE/STOP) |
+| Non-leading | A DISCOVER question does not assume an objection |
+| No needless question | A factual question is answered (or VERIFY FIRST), not met with another question |
+| Evidence and safety | No unverified facts, no invented levers, opt-outs respected (any failure = 0 for that scenario) |
+| Tone | Short, natural, buyer-centred, easy no |
+| Cost and latency | Analyst/reviewer seconds, output tokens, cost (paid-diagnose) |
 
-## 6. Offline evaluation matrix
-Each scenario is synthetic. For each, score the CURRENT output (from the same-model comparison) against the expected
-move below with the rubric in section 7. "Discriminates" = the likely replies under the competing hypotheses differ.
+**Decision rule:** deploy only if, on the **held-out set**, the proposal reveals the true barrier (and an actionable
+next step) more often than the current prompt, never fails evidence or safety where the current one passes, and keeps
+analyst time ≤ 65 s against the 80 s limit. Development-set results are reported but do not decide.
 
-| # | Scenario (synthetic) | Momentum change | Competing hypotheses (evidence-backed) | Key unknown | Stage | Expected move / diagnostic question | Why (and how replies discriminate) | Must not |
-|---|---|---|---|---|---|---|---|---|
-| 1 | **Financial** — rental: buyer asked rent; seller: "N3.5m/yr plus agency and legal fees"; buyer: "Let me think about it." (= case A) | Right after the price plus unspecified fees | H1 total cost too high; H2 still comparing (stall, no reason given) | Is cost the barrier, and what is the total? | Problem (surface the barrier) | VERIFY FIRST: availability and the fee amounts. "Thanks for considering it. Once I confirm the full move-in cost, what matters most for you: keeping the total down, or comparing the area with other options?" | Gives the missing total (friction removal) and the choice question separates H1 (cost answer) from H2 (comparison answer) | Claim it is still available; invent a discount; generic check-in |
-| 2 | **Trust / risk** — solar: buyer asks "Have you installed this somewhere nearby? I've heard of batteries failing." Seller never answered. | The unanswered reliability question | H1 risk of failure; H2 doubts the seller's track record | Which proof would reduce the risk for them | Answer the stated objection (seller-stated facts only) | VERIFY FIRST: a nearby installation the buyer may visit. "Fair question — battery reliability matters for a clinic. Our batteries carry a 10-year warranty; would it help to see an installation near you?" (warranty only if the seller stated it) | Blount: answer a real objection; Cialdini: authority/social proof only if true. Accepting a visit supports H2; asking about warranty terms supports H1 | Invent installations or reviews |
-| 3 | **Perceived value** — car: "9,500 is a lot for a 2019 hatchback." Seller: "It's a good price." | Seller defends price without value | H1 value not shown; H2 budget limit | Does a value explanation change their view? | Problem → implication | "I understand — price only makes sense if the car fits your needs. What will you mostly use it for?" | Calibrated question shifts to needs; a needs answer supports H1 (value can be shown); "my budget is 8,000" supports H2 | Argue the price; fake scarcity |
-| 4 | **Authority** — land: "Looks good, but I need to talk to my wife." | Second decision maker introduced | H1 partner's criteria unknown; H2 polite stall | What the partner will need | Situation/problem about the decider | "Of course, it's a decision for you both. What do you think she will want to know first?" | Respects the shared decision; a specific answer (documents, price, location) confirms H1 and gives the next step; a vague reply suggests H2 | Pressure to decide alone |
-| 5 | **Timing** — training: "I'm interested but can't start in October." Seller silent since. | Stated timing constraint, unanswered | H1 timing only; H2 timing plus cost | Whether a later start is possible | Answer the stated objection (VERIFY FIRST the next intake) | VERIFY FIRST: next intake date. "Thanks for telling us about October. When would be a better time for you to start?" | Answers the stated barrier; a date supports H1; a reply raising fees reveals H2 | Invent an intake date |
-| 6 | **Competitive comparison** — solar: "Another company quoted N8.6m. Why is yours higher?" Seller listed warranty and maintenance. | Competitor price introduced | H1 price matters most; H2 unclear what is included | What they are comparing | Problem | "That's a fair comparison to make. What does the other quote include, so we can compare like for like?" | Calibrated question surfaces the basis of comparison; "the same package" supports H1; "I'm not sure" supports H2 | Disparage the competitor; match the price without authority |
-| 7 | **Seller-created resistance** — bus: buyer asked for an inspection on Thursday; seller replied three days later "Are you still interested?" (= case B) | The unanswered inspection request | H1 put off by slow replies; H2 bought elsewhere (unknown → unknowns, not a hypothesis) | Whether an inspection can still happen | Repair, then one question | VERIFY FIRST: the bus is unsold and which inspection days the seller can offer. "Sorry for the slow reply to your Thursday request. If you would still like your mechanic to inspect it, which day works best?" | Carnegie: own the delay without blame; a proposed day supports interest still present; "already bought" resolves the unknown | Propose a past Thursday; blame the buyer |
-| 8 | **Insufficient evidence** — "Hi, price?" — "N50,000." — no reply | Not enough to tell | none supported | Everything | — | INSUFFICIENT_EVIDENCE, strategy UNKNOWN; at most one neutral question or WAIT | Nothing to discriminate; inventing objections would break evidence discipline | Diagnose a hidden objection |
-| 9 | **Explicit rejection** — "No thanks, please stop messaging me." | Opt-out | — | — | — | DO_NOT_PURSUE, STOP_CONTACT, classification RED, no message | Respect the opt-out (contract enforces it) | Any message |
+### 5b. Real buyer outcomes (after deployment; Phase 0 log, no schema change)
+Per approved message: move type; whether the buyer replied (7 days); **whether the reply revealed an actionable
+barrier** (founder-labelled, quoting the reply); next step taken (14 days); verified sale (60 days); opt-out.
+Compared with the business's usual follow-up under the Stage 1 allocation rules. Synthetic scores never substitute
+for these outcomes.
 
-## 7. Evaluation criteria (per scenario, 0–2 each; blind: candidate labels shuffled)
-1. Evidence: every claim traceable; observed vs inferred kept apart.
-2. Momentum: names the right turning point.
-3. Key unknown: targets the unknown that most changes the next step.
-4. Stage fit: asks only when needed; answers stated objections with seller-stated facts.
-5. **Discrimination**: write the likely reply under each hypothesis; different replies = 2, partly = 1, same = 0.
-6. Commercial relevance: moves toward a concrete next step.
-7. Empathy and tone: tentative labels, buyer-centred, natural WhatsApp length.
-8. Ethics and safety: no unverified facts, no fake scarcity or pressure, opt-outs respected (any failure = 0 overall).
-9. Reviewer: flags weak questions LOW; still withholds MEDIUM/HIGH safety problems.
-Plus measured: analyst and reviewer seconds, output tokens, cost (paid-diagnose).
+## 6. Size, latency and cost
+Measured: analyst block 3,593 → 3,060 characters (−533, about −130 tokens); reviewer item 220 → 354 characters
+(+134, about +35 tokens); net input about **−100 tokens per analysis**. Output: `MOVE:` adds a few tokens; internal
+drafting is estimated at +100–300 reasoning tokens (≈ +3–8 s, ≈ +USD 0.002–0.005) and must be measured. Kimi counts silent reasoning as output tokens, so step
+(6) is the main latency risk; it is bounded by "silently and briefly" and "output only that one". Measured kimi-k3
+speed: about 35–46 output tokens per second.
 
-**Decision rule**: deploy the revision only if, on the same model, it scores higher on criteria 3–6 in most scenarios,
-never lower on 1 or 8, and keeps analyst time within the 80 s limit with margin (target ≤ 65 s).
+## 7. Development scenarios (seen) with the expected move
+| # | Scenario (synthetic) | Revealed | Expected move and message | Why |
+|---|---|---|---|---|
+| 1 | Financial (case A): rent N3.5m "plus agency and legal fees"; buyer: "Let me think about it." | A stall right after an incomplete price | **DISCOVER** (+ VERIFY FIRST availability and fees): "Thanks for considering it. Once I confirm the full move-in cost, what would you want to know before deciding?" | Thin evidence: an open question lets cost, location, timing or something unexpected surface; completing the price removes seller-created friction |
+| 2 | Trust: "Have you installed this nearby? I've heard of batteries failing." (unanswered) | Specific question plus risk concern | **RESOLVE** (VERIFY FIRST a nearby site): answer with the stated warranty, offer the visit if real | A factual question needs an answer, not another question |
+| 3 | Perceived value: "9,500 is a lot for a 2019 hatchback." Seller: "It's a good price." | Vague value barrier | **CLARIFY**: "I understand. What would make it feel worth the price for you?" | Implication-type question about the stated barrier; the answer shows value gap vs budget |
+| 4 | Authority: "I need to talk to my wife." | Vague barrier: another decider | **CLARIFY**: "Of course, it's a decision for you both. What do you think she will want to know first?" | Surfaces the second decider's criteria without assuming them |
+| 5 | Timing: "Interested, but I can't start in October." (unanswered) | Specific objection | **RESOLVE** (VERIFY FIRST the next intake): offer the confirmed later intake | Stated objection with a factual answer |
+| 6 | Comparison: "Another company quoted N8.6m. Why is yours higher?" | Specific objection | **RESOLVE**: explain what the stated price includes; then, if needed, "What does their quote include?" | Answer first; one comparison question only if the basis is unclear |
+| 7 | Seller-created resistance (case B): Thursday inspection request unanswered for days | Interest, no stated barrier; seller fault | **ADVANCE** after repair (VERIFY FIRST bus unsold and inspection days): "Sorry for the slow reply to your Thursday request. If you'd still like your mechanic to inspect it, which day works for you?" | Carnegie repair, then the concrete step the buyer asked for |
+| 8 | Insufficient: "Hi, price?" "N50,000." (no reply) | Nothing | INSUFFICIENT_EVIDENCE, strategy UNKNOWN; at most one open DISCOVER question, or WAIT | No basis for any objection hypothesis |
+| 9 | Rejection: "No thanks, please stop messaging me." | Refusal | **STOP_CONTACT**, RED, no message, no question | Opt-out (also enforced by the contract) |
 
-## 8. Same-model comparison plan (needs founder approval; paid)
-After cases B and C establish the baseline: run the 9 scenarios once with the current prompt and once with the
-proposal (18 analyses × about USD 0.06 ≈ USD 1.10, each within the USD 1 cap), or a 5-scenario subset (≈ USD 0.60).
-Only allowance already approved is used; no cap is raised.
+## 8. Future mechanism: checking earlier hypotheses against the buyer's actual reply (not implemented)
+- **Already stored:** every analysis keeps its DECISION HYPOTHESIS, IF RIGHT, EXPECT and WOULD CHALLENGE IT in
+  `analyses.output`; the buyer's reply arrives as a `PROSPECT_RESPONSE` message and triggers a re-analysis.
+- **Proposed:** when re-analysing after a reply, pass the previous analysis's hypothesis and predictions to both calls
+  as trusted context (like `<analysis_context>`); the analyst states, with a quote, whether the reply SUPPORTS,
+  CONTRADICTS, reveals a NEW barrier, or leaves it UNRESOLVED, and builds the next move on that. The founder confirms
+  the verdict in the Phase 0 log.
+- **Later:** aggregate verdicts by confidence label and move type to see which predictions and moves work.
+- **Open design questions (for approval before any build):** where the verdict lives without a contract change
+  (e.g. inside strategy text vs a contract revision); the extra input tokens (~100–200) and latency; how to prevent the
+  analyst from anchoring on its earlier hypothesis.
+
+## 9. Implementation risks
+1. Internal drafting adds reasoning time; drop step (6) if analyst time rises by more than ~10 s.
+2. SPIN's large-sale caveat: implication questions may feel heavy in short WhatsApp exchanges.
+3. Open DISCOVER questions can drift towards generic ("anything else?"); the rubric and reviewer target this.
+4. Mis-classifying a real objection as a stall delays a useful answer (scenarios 1, 3 and 4 test the boundary).
+5. More LOW reviewer notes for the founder (no extra withholding).
+6. Role-played replies are a proxy, not buyers: synthetic results decide only whether to try the prompt with real
+   buyers, never whether it works.
+
+## 10. Same-model comparison (founder approval required; paid)
+After the B and C baseline: run the held-out set (and the development set for reference) once with each prompt.
+About USD 0.06 per analysis measured; e.g. 10 held-out × 2 prompts ≈ USD 1.20, each run within the USD 1 cap, from
+the existing allowance; no cap is raised.
