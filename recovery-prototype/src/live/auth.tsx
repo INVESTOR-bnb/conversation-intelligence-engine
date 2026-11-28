@@ -82,6 +82,12 @@ export function friendlyAuthError(err: unknown): string {
       return CALLBACK_MESSAGES.INVALID;
   }
   if (e?.status === 429) return 'Too many attempts. Wait a few minutes and try again.';
+  // supabase-js raises AuthRetryableFetchError both when no response arrived (status 0: offline, DNS, TLS, a blocked
+  // domain) and when the auth service answered with a server error (status 500-530). Only the first is a
+  // connection problem on the user's side.
+  if (e?.name === 'AuthRetryableFetchError' && typeof e.status === 'number' && e.status >= 500) {
+    return 'The sign-in service is temporarily unavailable. Please try again in a few minutes.';
+  }
   if (e?.name === 'AuthRetryableFetchError' || e?.message === 'Failed to fetch' || e?.name === 'TypeError') {
     return 'Could not reach the server. Check your connection and try again.';
   }

@@ -43,7 +43,7 @@ on:
         type: choice
         required: true
         default: frontend
-        options: [frontend, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose]
+        options: [frontend, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose]
       expected_sha:
         description: Paid targets only — the full 40-character commit hash this run must execute
         type: string
@@ -157,6 +157,43 @@ jobs:
           --project-name="$CF_PAGES_PROJECT"
           --branch=main
           --commit-hash="$GITHUB_SHA"
+
+  # ------------------------------------------------------------------ auth probe (read-only)
+  # Sign-in connectivity of the live site from a GitHub runner: public data only (the live site, its headers
+  # and the public key in its bundle). No environment, no secret, no account, nothing written or deployed.
+  auth-probe:
+    if: >-
+      github.repository == 'INVESTOR-bnb/conversation-intelligence-engine'
+      && github.event_name == 'workflow_dispatch'
+      && github.ref == 'refs/heads/claude/revenue-recovery-engine-stage-1-8xg8vf'
+      && inputs.target == 'auth-probe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: recovery-prototype
+    steps:
+      - name: Check out this commit (git only, no credential)
+        working-directory: .
+        env:
+          BRANCH: claude/revenue-recovery-engine-stage-1-8xg8vf
+        run: |
+          git init -q .
+          git remote add origin "https://github.com/INVESTOR-bnb/conversation-intelligence-engine.git"
+          git fetch -q --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+          git checkout -q -B "$BRANCH" "$GITHUB_SHA"
+
+      - name: Use the runner's Node 22
+        working-directory: .
+        run: |
+          dir="$(ls -d /opt/hostedtoolcache/node/22.*/x64 2>/dev/null | sort -V | tail -1)"
+          [ -n "$dir" ] || { echo "::error::Node 22 is not available on this runner image"; exit 1; }
+          echo "$dir/bin" >> "$GITHUB_PATH"
+
+      - name: Probe sign-in connectivity (read-only)
+        run: node supabase/scripts/auth-probe.mjs
 
   # ------------------------------------------------------------------ paid staging
   # Shared by both paid jobs: fetch ONLY the authorised branch from the public repository with
