@@ -52,7 +52,14 @@ export interface HandlerDeps {
 
 /** Per call. The paid models think before answering: they get longer than the fake. */
 const FAKE_CALL_TIMEOUT_MS = 45000;
-const PAID_CALL_TIMEOUT_MS = 55000;
+/**
+ * Paid (kimi-k3) per-call limits, from measured staging runs (paid-diagnose, 28 Nov 2026): analyst 32.7-53.9 s for
+ * 1,340-2,017 output tokens (about 35-46 tokens/s); reviewer 7.6-19.3 s for at most 887 tokens. The analyst gets up
+ * to 80 s; 35 s is always kept for the reviewer (cap 45 s), within the 130 s whole-run deadline.
+ */
+const PAID_ANALYST_TIMEOUT_MS = 80000;
+const PAID_REVIEWER_TIMEOUT_MS = 45000;
+const PAID_REVIEWER_RESERVE_MS = 35000;
 
 type Body = { outcome: (typeof OUTCOMES)[number]; code: string; analysis_id: string | null };
 
@@ -179,7 +186,8 @@ export function createAnalyzeCaseHandler(deps: HandlerDeps): (req: Request) => P
           analyst: kimi ? kimiModelConfig(kimi.model)! : paid ? anthropicModelConfig(paid.analystModel)! : FAKE_MODEL_CONFIG,
           reviewer: kimi ? kimiModelConfig(kimi.model)! : paid ? anthropicModelConfig(paid.reviewerModel)! : FAKE_MODEL_CONFIG,
           textOnly: paid !== null || kimi !== null,
-          callTimeoutMs: paid || kimi ? PAID_CALL_TIMEOUT_MS : FAKE_CALL_TIMEOUT_MS,
+          callTimeoutMs: paid || kimi ? PAID_REVIEWER_TIMEOUT_MS : FAKE_CALL_TIMEOUT_MS,
+          ...(paid || kimi ? { analystCallTimeoutMs: PAID_ANALYST_TIMEOUT_MS, reviewerReserveMs: PAID_REVIEWER_RESERVE_MS } : {}),
           deadlineMs: Math.max(1000, config.deadlineMs - (now() - started)),
           completionReserveMs: 15000,
           maxScreenshotBytes: 5_242_880,

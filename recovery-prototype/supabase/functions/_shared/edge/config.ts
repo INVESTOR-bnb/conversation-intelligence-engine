@@ -21,7 +21,7 @@
 //   without prices there is refused with MODEL_PRICE_NOT_CONFIGURED. Its database price row is
 //   INACTIVE, so the reservation refuses it (MODEL_NOT_PRICED) unless a paid run activates it.
 //   ANALYZE_ALLOWED_ORIGINS  comma-separated browser origins (default: the staging site).
-//   ANALYZE_DEADLINE_MS      whole-run deadline (default 110000, clamped to 30000-130000).
+//   ANALYZE_DEADLINE_MS      whole-run deadline (default 130000, clamped to 30000-130000; below the platform's 150 s limit).
 //
 // Nothing here is ever logged or returned. Any problem yields one fixed code.
 
@@ -143,8 +143,8 @@ export function readConfig(env: (name: string) => string | undefined): ConfigRes
   if (allowedOrigins.some((o) => { try { return new URL(o).origin !== o || o === '*'; } catch { return true; } })) {
     return { ok: false, code: 'CONFIG_INVALID' };
   }
-  const d = Number(env('ANALYZE_DEADLINE_MS') ?? '110000');
-  const deadlineMs = Number.isFinite(d) ? Math.min(130000, Math.max(30000, Math.trunc(d))) : 110000;
+  const d = Number(env('ANALYZE_DEADLINE_MS') ?? '130000');
+  const deadlineMs = Number.isFinite(d) ? Math.min(130000, Math.max(30000, Math.trunc(d))) : 130000;
 
   return { ok: true, config: { supabaseUrl, publishableKey, serviceKey, provider, anthropic, kimi, allowedOrigins, deadlineMs } };
 }

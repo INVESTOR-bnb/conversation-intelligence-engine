@@ -315,7 +315,9 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
       }
       throw e;
     }
-    const timeout = Math.min(config.callTimeoutMs, deadline(role, 1));
+    const cap = role === 'ANALYST' ? config.analystCallTimeoutMs ?? config.callTimeoutMs : config.callTimeoutMs;
+    const keep = role === 'ANALYST' ? config.reviewerReserveMs ?? 0 : 0;
+    const timeout = Math.min(cap, deadline(role, 1 + keep) - keep);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const t0 = now();

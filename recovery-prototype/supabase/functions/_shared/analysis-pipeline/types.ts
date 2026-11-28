@@ -210,8 +210,15 @@ export interface ModelConfig {
 export interface PipelineConfig {
   analyst: ModelConfig;
   reviewer: ModelConfig;
-  /** Per provider call. */
+  /** Per provider call (the reviewer's cap; also the analyst's unless analystCallTimeoutMs is set). */
   callTimeoutMs: number;
+  /** The analyst's own cap, if longer or shorter than callTimeoutMs. */
+  analystCallTimeoutMs?: number;
+  /**
+   * Time kept for the reviewer when the analyst call starts: the analyst's timeout never eats into it, so a slow
+   * analyst cannot move the timeout to the reviewer (it fails as PROVIDER_TIMEOUT_ANALYST instead).
+   */
+  reviewerReserveMs?: number;
   /** Whole run, from the start. Must be well below the host's hard wall-clock limit. */
   deadlineMs: number;
   /** Time kept back at the end to record the result and release the lock. */
