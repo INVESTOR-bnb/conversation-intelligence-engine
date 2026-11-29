@@ -3,7 +3,10 @@
 # with "Use workflow from" = claude/revenue-recovery-engine-stage-1-8xg8vf.
 # Pushes never deploy. Runs from any other branch are skipped.
 #
-# Input "target" (default: frontend, exactly the Cloudflare deploy below). The other targets
+# Input "target" (default: frontend, exactly the Cloudflare deploy below).
+#   frontend-check                 the frontend job's tests and build on the same runner image, with NO
+#                                  secret and NO deploy step (pre-approval check; nothing is published)
+# The paid-* targets
 # run ONLY the "paid-staging" job (Supabase STAGING, durable Kimi configuration for direct
 # founder-dashboard analyses; it never calls Kimi and never starts an analysis):
 #   paid-readiness                 read-only check (deployed function, Kimi settings by name/digest,
@@ -43,7 +46,7 @@ on:
         type: choice
         required: true
         default: frontend
-        options: [frontend, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose]
+        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose]
       expected_sha:
         description: Paid targets only — the full 40-character commit hash this run must execute
         type: string
@@ -157,6 +160,56 @@ jobs:
           --project-name="$CF_PAGES_PROJECT"
           --branch=main
           --commit-hash="$GITHUB_SHA"
+
+  # ------------------------------------------------------------------ frontend check (no deploy)
+  # The deploy job's install, unit, browser and build steps on the same runner image and Node, so a commit can be
+  # tested in the deployment-equivalent environment before the founder approves a deploy. No secret, no
+  # environment, no Cloudflare step; the Supabase values are blank (mocked in the browser suites).
+  frontend-check:
+    if: >-
+      github.repository == 'INVESTOR-bnb/conversation-intelligence-engine'
+      && github.event_name == 'workflow_dispatch'
+      && github.ref == 'refs/heads/claude/revenue-recovery-engine-stage-1-8xg8vf'
+      && inputs.target == 'frontend-check'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: recovery-prototype
+    env:
+      VITE_SUPABASE_URL: ''
+      VITE_SUPABASE_PUBLISHABLE_KEY: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: recovery-prototype/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser tests — Stage-1 prototype
+        run: npm run test:e2e
+
+      - name: Browser tests — sign-in, onboarding and cases (mocked Supabase)
+        run: npm run test:live
+
+      - name: Build (not deployed)
+        run: npm run build
 
   # ------------------------------------------------------------------ auth probe (read-only)
   # Sign-in connectivity of the live site from a GitHub runner: public data only (the live site, its headers

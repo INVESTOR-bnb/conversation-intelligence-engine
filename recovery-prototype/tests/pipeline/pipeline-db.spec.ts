@@ -581,6 +581,27 @@ test('a rejected recommendation is stored with the new "draft withheld - not a d
   expect(one(`select count(*) from public.contact_restrictions where case_id = :'c'`, { c })).toBe('0');
 });
 
+test('PROPOSED read-only preflight (supabase/proposed/preflight_seller_slots.sql): four zero rows on clean data; reports an incompatible record by case id; changes nothing', async () => {
+  const pre = readFileSync(fileURLToPath(new URL('../../supabase/proposed/preflight_seller_slots.sql', import.meta.url)), 'utf8');
+  expect(pre.replace(/--.*$/gm, '')).not.toMatch(/\b(insert|update|delete|alter|drop|create|grant|truncate)\b/i);
+  expect(sql(pre)).toEqual(['approvals|approved_message|0|', 'client_recommendations|approved_message|0|',
+    'client_recommendations|deal_situation|0|', 'client_recommendations|next_action|0|']);
+  const { c, m1, m2 } = textCase();
+  const r = await run(c, new FakeProvider({ ANALYST: ok(analystAnswer(m1, m2)), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) }));
+  // in one rolled-back transaction: an approval with a slot (possible today, before the guard), then the preflight
+  const out = sql(`begin;
+    select set_config('request.jwt.claims', :'claims', true) \\g /dev/null
+    set local role authenticated;
+    select public.founder_approve(:'c', :'a', (select evidence_version from public.cases where id = :'c'), 'YELLOW', 'Synthetic deal',
+      'Send once.', 'The bus is at [SELLER: inspection address].', 'EDITED') \\g /dev/null
+    reset role;
+    ${pre}
+    rollback;`, { c, a: r.analysisId!, claims: JSON.stringify({ sub: FOUNDER, role: 'authenticated' }) });
+  expect(out).toEqual(['approvals|approved_message|1|' + c, 'client_recommendations|approved_message|1|' + c,
+    'client_recommendations|deal_situation|0|', 'client_recommendations|next_action|0|']);
+  expect(sql(pre)[0]).toBe('approvals|approved_message|0|'); // rolled back: nothing was kept
+});
+
 test('PROPOSED authoritative guard (supabase/proposed/block_seller_slots.sql, not a migration): founder_approve cannot release a [SELLER: …] placeholder by any path; clean approvals still work', async () => {
   const guard = readFileSync(fileURLToPath(new URL('../../supabase/proposed/block_seller_slots.sql', import.meta.url)), 'utf8');
   sql(guard);

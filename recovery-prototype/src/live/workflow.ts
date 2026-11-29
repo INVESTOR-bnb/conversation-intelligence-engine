@@ -90,8 +90,9 @@ export const DECISION_NOTICES = {
 /**
  * How the founder's decision form starts. A missing or withheld draft is NOT a rejected prospect: RED is
  * pre-selected only for an active contact restriction (forced) or when the analyst itself judged the prospect not
- * worth pursuing (ai_classification RED). Every other case without a usable draft starts YELLOW with an empty
- * message, so the founder writes a verified one, chooses RED deliberately, or leaves the case pending.
+ * worth pursuing (ai_classification RED). Every other case without a usable draft starts YELLOW (even when the
+ * analyst said GREEN) with an empty message, so the founder writes a verified one, chooses a classification
+ * deliberately, or leaves the case pending. Only a usable draft keeps the analyst's classification.
  */
 export function decisionStart(state: AnalysisState, row: AnalysisRow | null, output: AnalysisOutput | null, restrictions: RestrictionRow[]):
   { classification: Classification; message: string; notice: string | null } {
@@ -101,9 +102,11 @@ export function decisionStart(state: AnalysisState, row: AnalysisRow | null, out
   const pm = proposedMessage(state, row, output, restrictions);
   if (pm.text) return { classification: ai ?? 'YELLOW', message: pm.text, notice: null };
   if (output?.review?.verdict === 'REJECT_RECOMMENDATION') return { classification: 'YELLOW', message: '', notice: DECISION_NOTICES.REVIEW_REJECTED };
-  if (pm.needsVerifiedMessage) return { classification: ai ?? 'YELLOW', message: '', notice: pm.withheld };
+  // No usable draft: YELLOW even if the analyst said GREEN, because GREEN tells the business "worth one follow-up" with
+  // a message that does not exist yet. The founder can still choose GREEN once a verified message is written.
+  if (pm.needsVerifiedMessage) return { classification: 'YELLOW', message: '', notice: pm.withheld };
   if (state === 'INSUFFICIENT') return { classification: 'YELLOW', message: '', notice: DECISION_NOTICES.INSUFFICIENT };
-  return { classification: ai ?? 'YELLOW', message: '', notice: DECISION_NOTICES.NO_DRAFT };
+  return { classification: 'YELLOW', message: '', notice: DECISION_NOTICES.NO_DRAFT };
 }
 
 export interface Decision { classification: Classification | null; message: string; deal: string; next: string }

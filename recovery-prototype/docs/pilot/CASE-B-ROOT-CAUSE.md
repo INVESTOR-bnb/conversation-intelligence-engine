@@ -74,8 +74,8 @@ Proposed additions (both prompts; about +450 characters):
 - Slot guard (implemented in the form; authoritative version proposed): the founder form blocks approval while the
   message, situation or next step contains `[SELLER:`; `supabase/proposed/block_seller_slots.sql` adds table CHECK
   constraints on `approvals` and `client_recommendations`, the only tables a business reads, written only by
-  `founder_approve` / `founder_mark_red` (signed-in users have no insert policy), so no path, including a direct RPC
-  call, can release a slot. Slots must not be introduced into any prompt until that change is approved and deployed.
+  `founder_approve` / `founder_stop_contact` (signed-in users have no insert policy), so no path, including a direct
+  RPC call, can release a slot. Read-only preflight for existing rows: `supabase/proposed/preflight_seller_slots.sql`. Slots must not be introduced into any prompt until that change is approved and deployed.
 - Update development scenario 7 to: "Sorry for the slow reply. The bus is at [SELLER: address]. Which weekday suits
   your mechanic?" with VERIFY FIRST: bus unsold, address, inspection days.
 

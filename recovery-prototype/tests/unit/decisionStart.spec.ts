@@ -47,11 +47,11 @@ test('insufficient evidence starts YELLOW with an empty message and an explanati
     .toEqual({ classification: 'YELLOW', message: '', notice: DECISION_NOTICES.INSUFFICIENT });
 });
 
-test('pending human review: a VERIFY FIRST draft keeps the AI classification, empty message, withheld notice; nothing forces contact', () => {
+test('pending human review: a VERIFY FIRST draft starts YELLOW, empty message, withheld notice; nothing forces contact', () => {
   const v = reviewedOutput(MID, 'UPHOLD') as Record<string, unknown> & { recommendation: Record<string, unknown> };
   const out = { ...v, recommendation: { ...v.recommendation, strategy: 'BUYER SIGNAL: asked to inspect. VERIFY FIRST: that the bus is unsold. NEXT MOVE: reply once confirmed.' } };
   const s = start(out, { ai_classification: 'GREEN', ai_proposed_message: MSG });
-  expect(s).toMatchObject({ classification: 'GREEN', message: '' });
+  expect(s).toMatchObject({ classification: 'YELLOW', message: '' }); // no usable draft: never GREEN by default
   expect(s.notice).toContain('VERIFY FIRST');
   // a usable draft is still pre-filled as before
   expect(start(reviewedOutput(MID, 'UPHOLD'), { ai_classification: 'YELLOW', ai_proposed_message: MSG })).toEqual({ classification: 'YELLOW', message: MSG, notice: null });
@@ -65,4 +65,18 @@ test('unresolved [SELLER: …] placeholders cannot be approved from the form (me
   expect(d({ next: 'Send [SELLER: day].' }).next).toContain('[SELLER: …]');
   expect(d({ message: 'The bus is at 12 Synthetic Road.' })).toEqual({});
   expect(d({ classification: 'RED', message: '' })).toEqual({});
+});
+
+test('GREEN edge case: whenever no usable draft exists, the form starts YELLOW, not GREEN (VERIFY FIRST, review concern, no message, stale)', () => {
+  const v = reviewedOutput(MID, 'UPHOLD') as Record<string, unknown> & { recommendation: Record<string, unknown> };
+  const verify = { ...v, recommendation: { ...v.recommendation, strategy: 'BUYER SIGNAL: x. VERIFY FIRST: price. NEXT MOVE: reply.' } };
+  expect(start(verify, { ai_classification: 'GREEN', ai_proposed_message: MSG }).classification).toBe('YELLOW');
+  const concern = { ...v, adversarial_review: { verdict: 'UPHOLD_WITH_CONCERNS', verdict_rationale: 'x',
+    challenges: [{ id: 'C1', target: 'RECOMMENDATION', target_id: null, severity: 'MEDIUM', challenge: 'unverified time', evidence: [] }] } };
+  expect(start(concern, { ai_classification: 'GREEN', ai_proposed_message: MSG }).classification).toBe('YELLOW');
+  const wait = { ...v, recommendation: { ...v.recommendation, next_action: { type: 'WAIT', text: 'Wait a week.' } } };
+  expect(start(wait, { ai_classification: 'GREEN', ai_proposed_message: null })).toEqual({ classification: 'YELLOW', message: '', notice: DECISION_NOTICES.NO_DRAFT });
+  expect(start(reviewedOutput(MID, 'UPHOLD'), { ai_classification: 'GREEN', ai_proposed_message: MSG }, 'STALE').classification).toBe('YELLOW');
+  // the only case that keeps GREEN: a usable draft
+  expect(start(reviewedOutput(MID, 'UPHOLD'), { ai_classification: 'GREEN', ai_proposed_message: MSG })).toEqual({ classification: 'GREEN', message: MSG, notice: null });
 });

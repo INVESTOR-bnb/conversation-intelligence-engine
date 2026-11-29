@@ -35,7 +35,7 @@ test('manual only: no push, pull request, fork, schedule or other trigger; read-
   expect(FILE).toMatch(/^permissions:\n {2}contents: read$/m);
   expect(FILE).not.toMatch(/:\s*write\b/);
   for (const job of [GATE, JOB]) expect(job).toMatch(/\n {4}permissions:\n {6}contents: read\n/);
-  expect(FILE).toContain('options: [frontend, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose]');
+  expect(FILE).toContain('options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose]');
   expect(FILE).toMatch(/expected_sha:\n {8}description: [^\n]+\n {8}type: string\n/);
 });
 
@@ -115,4 +115,16 @@ test('the frontend job runs only for target frontend and carries no Supabase or 
   expect(FRONTEND).toContain("if: github.ref == 'refs/heads/claude/revenue-recovery-engine-stage-1-8xg8vf' && (inputs.target == 'frontend' || inputs.target == '')");
   expect(FRONTEND).not.toMatch(/environment:|paid-staging|deploy-analyze-case/);
   expect(FRONTEND).toContain('npx --yes wrangler@4.141.0 pages deploy dist');
+});
+
+test('frontend-check runs the frontend tests and build only: no secret, no environment, no deploy', () => {
+  const CHECK = section('\n  frontend-check:\n', '\n  # ------------------------------------------------------------------ auth probe');
+  expect(ifOf(CHECK)).toContain("inputs.target == 'frontend-check'");
+  expect(ifOf(CHECK)).toContain("github.ref == 'refs/heads/claude/revenue-recovery-engine-stage-1-8xg8vf'");
+  expect(CHECK).toMatch(/\n {4}permissions:\n {6}contents: read\n/);
+  expect(CHECK).not.toMatch(/secrets\.|vars\.|environment:|wrangler|pages deploy|CLOUDFLARE|deploy-analyze-case/);
+  expect(runBlocks(CHECK)).toEqual(['npm ci --no-audit --no-fund', 'npm run test:unit', 'npx playwright install --with-deps chromium',
+    'npm run test:e2e', 'npm run test:live', 'npm run build']);
+  // the deploy job runs the same test commands
+  for (const cmd of ['npm run test:unit', 'npm run test:e2e', 'npm run test:live', 'npm run build']) expect(FRONTEND.split('\n  frontend-check:\n')[0]).toContain(`run: ${cmd}`);
 });

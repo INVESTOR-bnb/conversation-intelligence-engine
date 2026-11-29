@@ -3,10 +3,14 @@
 --
 -- Authoritative guard for seller-fill placeholders such as "[SELLER: inspection address]". A draft may one day
 -- carry such a slot for the seller to fill; nothing containing one may reach a business. Everything a business
--- sees comes from public.client_recommendations, written only by founder_approve / founder_mark_red (signed-in
--- users have SELECT-only policies on approvals and client_recommendations). Table CHECK constraints therefore
--- cover every write path, including a direct RPC call that bypasses the frontend's validation.
--- ADD CONSTRAINT validates existing rows: if any stored row already contained a slot, this would fail (safe).
+-- sees comes from public.client_recommendations (read through security-definer functions; RLS is founder-only),
+-- written only by founder_approve and founder_stop_contact, each of which also writes public.approvals. The
+-- business's "I sent it" record (case_messages RECOVERY_SENT) copies approved_message from that table or is the
+-- business's own text. Signed-in users have SELECT-only policies on both tables. A CHECK constraint is enforced
+-- for every writer (these functions, a direct RPC call, the service role, the SQL editor), on INSERT and on the
+-- ON CONFLICT ... DO UPDATE re-approval path alike.
+-- ADD CONSTRAINT validates existing rows: if any stored row already contained a slot, this would fail and change
+-- nothing (safe). Run the read-only supabase/proposed/preflight_seller_slots.sql first.
 
 alter table public.approvals
   add constraint approvals_no_seller_slot

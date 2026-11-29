@@ -355,6 +355,22 @@ test('a rejected draft is not a rejected prospect: YELLOW pre-selected, empty me
   await expect(decision.getByLabel('Next step (shown to the business)')).toHaveValue(/Do not contact/);
 });
 
+test('a previously stored rejected analysis (old "No contact" wording) opens YELLOW with the new wording; no new analysis needed', async ({ page }) => {
+  const out = reviewedOutput(messageId(CASE), 'REJECT_RECOMMENDATION') as Record<string, unknown> & { recommendation: Record<string, unknown> };
+  const legacy = { ...out, recommendation: { ...out.recommendation, next_action: { type: 'WAIT',
+    text: 'No contact. The independent adversarial review rejected the original recommendation; see the review.' } } };
+  awaitingReview({ output: legacy, ai_classification: null, ai_proposed_message: null });
+  await login(page, 'founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  const decision = page.getByTestId('founder-decision');
+  await expect(decision.getByRole('radio', { name: /YELLOW/ })).toBeChecked();
+  await expect(decision.getByTestId('decision-verify-notice')).toContainText('rejected the draft message, not the prospect');
+  await expect(decision.getByLabel('Message the business will send')).toHaveValue('');
+  await expect(page.getByText(/^No contact\. The independent/)).toHaveCount(0);
+  await expect(page.getByText(/Draft withheld: the independent review rejected/).first()).toBeVisible();
+  expect(mock.functionCalls).toEqual([]); // no paid analysis was started
+});
+
 test('insufficient evidence starts YELLOW with an explanation and an empty message (not RED)', async ({ page }) => {
   awaitingReview({ output: insufficientOutput(), status: 'INSUFFICIENT_EVIDENCE', ai_classification: null, ai_proposed_message: null });
   await login(page, 'founder');

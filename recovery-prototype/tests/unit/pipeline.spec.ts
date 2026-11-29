@@ -108,7 +108,10 @@ test('a rejecting review: verdict kept exactly; contact instructions and message
   const c = db.completions[0];
   expect(c.output!.adversarial_review).toEqual(reviewAnswer('REJECT_RECOMMENDATION'));
   expect(c.output!.recommendation).toEqual(REJECTED_RECOMMENDATION);
-  expect((c.output!.recommendation as { next_action: { text: string } }).next_action.text).toContain('rejected the original recommendation');
+  const why = (c.output!.recommendation as { next_action: { text: string } }).next_action.text;
+  expect(why).toContain('the independent review rejected the recommended message');
+  expect(why).toContain('This is not a decision about the prospect'); // a rejected draft is never a rejected prospect
+  expect(why).not.toMatch(/^No contact/);
   expect(c.classification).toBeNull();
   expect(c.proposedMessage).toBeNull();
   expect(JSON.stringify(c)).not.toContain('SYNTHETIC-DRAFT');
