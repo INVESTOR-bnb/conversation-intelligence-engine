@@ -4,7 +4,7 @@
 // checks only give a clear message before the request is sent.
 
 import type { Classification } from '../domain/types';
-import { isPreDispatchRefusal } from './analysis';
+import { isPreDispatchRefusal, proposedMessage, SELLER_SLOT, type AnalysisOutput, type AnalysisRow, type AnalysisState, type RestrictionRow } from './analysis';
 import { caseErrorMessage } from './cases';
 
 // ---------------------------------------------------------------- running an analysis (analyze-case)
@@ -80,6 +80,32 @@ export const CLIENT_TEXT_DEFAULTS: Record<Classification, { deal: string; next: 
 
 export const DECISION_LIMITS = { message: 2000, deal: 500, next: 300 } as const;
 
+const PENDING = ' Nothing is released until you approve, so you can also leave the case pending.';
+export const DECISION_NOTICES = {
+  REVIEW_REJECTED: 'The independent review rejected the draft message, not the prospect. Write a verified message, or choose RED only if the evidence shows the prospect should not be contacted.' + PENDING,
+  INSUFFICIENT: 'The evidence is too thin for a recommendation. Write a short clarifying message, or choose RED only if the evidence shows the prospect should not be contacted.' + PENDING,
+  NO_DRAFT: 'The analysis did not propose a message to send. Write one if contact is right, or choose RED only if the evidence shows the prospect should not be contacted.' + PENDING,
+} as const;
+
+/**
+ * How the founder's decision form starts. A missing or withheld draft is NOT a rejected prospect: RED is
+ * pre-selected only for an active contact restriction (forced) or when the analyst itself judged the prospect not
+ * worth pursuing (ai_classification RED). Every other case without a usable draft starts YELLOW with an empty
+ * message, so the founder writes a verified one, chooses RED deliberately, or leaves the case pending.
+ */
+export function decisionStart(state: AnalysisState, row: AnalysisRow | null, output: AnalysisOutput | null, restrictions: RestrictionRow[]):
+  { classification: Classification; message: string; notice: string | null } {
+  if (restrictions.some((r) => r.status === 'ACTIVE')) return { classification: 'RED', message: '', notice: null };
+  const ai = (row?.ai_classification ?? null) as Classification | null;
+  if (ai === 'RED') return { classification: 'RED', message: '', notice: null };
+  const pm = proposedMessage(state, row, output, restrictions);
+  if (pm.text) return { classification: ai ?? 'YELLOW', message: pm.text, notice: null };
+  if (output?.review?.verdict === 'REJECT_RECOMMENDATION') return { classification: 'YELLOW', message: '', notice: DECISION_NOTICES.REVIEW_REJECTED };
+  if (pm.needsVerifiedMessage) return { classification: ai ?? 'YELLOW', message: '', notice: pm.withheld };
+  if (state === 'INSUFFICIENT') return { classification: 'YELLOW', message: '', notice: DECISION_NOTICES.INSUFFICIENT };
+  return { classification: ai ?? 'YELLOW', message: '', notice: DECISION_NOTICES.NO_DRAFT };
+}
+
 export interface Decision { classification: Classification | null; message: string; deal: string; next: string }
 export type DecisionErrors = Partial<Record<keyof Decision, string>>;
 
@@ -94,6 +120,10 @@ export function validateDecision(d: Decision, restricted: boolean): DecisionErro
   }
   if (len(d.deal) < 1 || len(d.deal) > DECISION_LIMITS.deal) e.deal = `Write 1–${DECISION_LIMITS.deal} characters.`;
   if (len(d.next) < 1 || len(d.next) > DECISION_LIMITS.next) e.next = `Write 1–${DECISION_LIMITS.next} characters.`;
+  const slot = 'Replace the [SELLER: …] placeholder with the confirmed fact before approving.';
+  if (d.classification !== 'RED' && SELLER_SLOT.test(d.message) && !e.message) e.message = slot;
+  if (SELLER_SLOT.test(d.deal) && !e.deal) e.deal = slot;
+  if (SELLER_SLOT.test(d.next) && !e.next) e.next = slot;
   return e;
 }
 

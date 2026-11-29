@@ -6,12 +6,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Card, ClassificationBadge, ConfirmBox, CopyButton, EmptyState, ErrorBanner, Field, formatDate, formatMoney, Notice, ScreenHeader } from '../components/ui';
 import type { Classification } from '../domain/types';
-import { analysisState, parseAnalysisOutput, proposedMessage, type AnalysisRow, type AnalysisState, type RestrictionRow } from './analysis';
+import { analysisState, parseAnalysisOutput, type AnalysisRow, type AnalysisState, type RestrictionRow } from './analysis';
 import { useAuth } from './auth';
 import { clientStatusLabel } from './cases';
 import { navigate } from './router';
 import {
-  actionErrorMessage, analysisRunMessage, approvalType, canRunAnalysis, CLIENT_TEXT_DEFAULTS, DECISION_LIMITS, OUTCOME_LABELS, OUTCOME_STATES,
+  actionErrorMessage, analysisRunMessage, approvalType, canRunAnalysis, CLIENT_TEXT_DEFAULTS, DECISION_LIMITS, decisionStart, OUTCOME_LABELS, OUTCOME_STATES,
   SPEND_GATE_TEXT, spendGate, validateDecision, validateOutcome, whatsappLink, type Decision, type DecisionErrors, type OutcomeErrors, type OutcomeInput, type OutcomeState, type SpendGate,
 } from './workflow';
 
@@ -96,7 +96,7 @@ export function FounderRunAnalysis({ caseId, workflowState, onDone }: { caseId: 
 
 // ---------------------------------------------------------------- founder: the decision
 
-interface DecisionData { latest: AnalysisRow | null; state: AnalysisState; restrictions: RestrictionRow[]; verifyNotice: string | null }
+interface DecisionData { latest: AnalysisRow | null; state: AnalysisState; restrictions: RestrictionRow[]; verifyNotice: string | null; draft: string | null }
 
 /** Approve, edit or mark RED (founder_approve), or request a re-analysis. Only while the case awaits review. */
 export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: string; evidenceVersion: number; onDone: () => void }) {
@@ -121,16 +121,11 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
       const rows = (a.data ?? []) as AnalysisRow[];
       const restrictions = (r.data ?? []) as RestrictionRow[];
       const { state, latest } = analysisState(rows, evidenceVersion);
-      const restricted = restrictions.some((x) => x.status === 'ACTIVE');
       const output = latest ? parseAnalysisOutput(latest.output) : null;
-      const pm = proposedMessage(state, latest, output, restrictions);
-      const proposal = pm.text;
-      setData({ latest, state, restrictions, verifyNotice: pm.needsVerifiedMessage ? pm.withheld : null });
-      const ai = (latest?.ai_classification ?? null) as Classification | null;
-      // A draft withheld for verification keeps the AI's classification with an empty message: the founder writes a
-      // verified message (or chooses RED). Otherwise, no draft means RED by default, as before.
-      const cls: Classification = restricted ? 'RED' : pm.needsVerifiedMessage ? ai ?? 'YELLOW' : !proposal ? 'RED' : ai ?? 'YELLOW';
-      setForm({ classification: cls, message: cls === 'RED' ? '' : proposal ?? '', deal: CLIENT_TEXT_DEFAULTS[cls].deal, next: CLIENT_TEXT_DEFAULTS[cls].next });
+      // A missing or withheld draft is not a rejected prospect (decisionStart, workflow.ts).
+      const start = decisionStart(state, latest, output, restrictions);
+      setData({ latest, state, restrictions, verifyNotice: start.notice, draft: start.message || null });
+      setForm({ classification: start.classification, message: start.message, deal: CLIENT_TEXT_DEFAULTS[start.classification].deal, next: CLIENT_TEXT_DEFAULTS[start.classification].next });
     })();
     return () => { active = false; };
   }, [supabase, caseId, evidenceVersion]);
@@ -141,7 +136,7 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
   const restricted = data.restrictions.some((x) => x.status === 'ACTIVE');
 
   const setCls = (c: Classification) => setForm((f) => f && ({ ...f, classification: c, deal: CLIENT_TEXT_DEFAULTS[c].deal, next: CLIENT_TEXT_DEFAULTS[c].next,
-    message: c === 'RED' ? '' : f.message || (data.verifyNotice ? '' : data.latest?.ai_proposed_message ?? '') }));
+    message: c === 'RED' ? '' : f.message || (data.draft ?? '') }));
 
   const review = () => {
     const e = validateDecision(form, restricted);

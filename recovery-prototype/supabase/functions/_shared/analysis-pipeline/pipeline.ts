@@ -93,7 +93,10 @@ export const INPUT_COUNT_MARGIN = 1.1;
 /** Longest wait for a token count (it generates nothing; a slow count just refuses the call). */
 const COUNT_TIMEOUT_MS = 10_000;
 
-/** What replaces a recommendation the independent review rejected. States the reason; contains no contact. */
+/**
+ * What replaces a recommendation the independent review rejected. It withholds the draft and its contact
+ * instructions; it is NOT a decision about the prospect (that stays with the founder).
+ */
 export const REJECTED_RECOMMENDATION = {
   pursue: 'UNKNOWN',
   strategy: 'UNKNOWN',
@@ -101,8 +104,9 @@ export const REJECTED_RECOMMENDATION = {
   based_on_hypotheses: [],
   next_action: {
     type: 'WAIT',
-    text: 'No contact. The independent adversarial review rejected the original recommendation, so its contact '
-      + 'instructions and draft message were removed. See the review before deciding anything.',
+    text: 'Draft withheld: the independent review rejected the recommended message, so it and its contact instructions '
+      + 'were removed. This is not a decision about the prospect: see the review, then write a verified message, leave '
+      + 'the case pending, or choose RED only if the evidence shows the prospect should not be contacted.',
   },
 } as const;
 

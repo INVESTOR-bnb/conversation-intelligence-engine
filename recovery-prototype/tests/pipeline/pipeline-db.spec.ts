@@ -3,13 +3,15 @@
 // supabase/scripts/test-pipeline-db.sh.
 
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   REJECTED_RECOMMENDATION, runAnalysisPipeline, sha256Hex, type AnalysisProvider, type FounderDb, type PipelineResult,
 } from '../../supabase/functions/_shared/analysis-pipeline/index.ts';
 import { analystAnswer, BODY1, BODY2, CONFIG, DRAFT, FakeProvider, MemoryLogger, ok, reviewAnswer } from './fakes';
 // @ts-expect-error plain ES module without type declarations
 import { DIAGNOSE_SQL, HISTORY_SQL } from '../../supabase/scripts/paid-staging.mjs';
-import { BIZ_A, CLIENT_A, CLIENT_B, enableTestSpending, makeRoomForCase, one, PsqlFounderDb, PsqlServiceDb, spend, sql } from './psqlDb';
+import { BIZ_A, CLIENT_A, CLIENT_B, enableTestSpending, FOUNDER, makeRoomForCase, one, PsqlFounderDb, PsqlServiceDb, spend, sql } from './psqlDb';
 
 const storage = new Map<string, Uint8Array>();
 const service = new PsqlServiceDb();
@@ -565,4 +567,44 @@ test('conservative reconciliation of a held timeout at the FULL reservation: no 
   expect(String(audit.note)).toMatch(/^UNVERIFIED UPPER BOUND/);
   // A second run matches no HELD row (nothing happens); calling the function directly again is refused.
   expect(() => sql(`select private.ai_reconcile(:'a', 0.01, 'a second attempt to change the amount later')`, { a: r.analysisId! })).toThrow(/INVALID_STATE|only a held reservation/);
+});
+
+// ---------------------------------------------------------------- fallback correction (29 Nov 2026)
+test('a rejected recommendation is stored with the new "draft withheld - not a decision about the prospect" wording; the real contract accepts it; no RED, no restriction', async () => {
+  const { c, m1, m2 } = textCase();
+  const r = await run(c, new FakeProvider({ ANALYST: ok(analystAnswer(m1, m2)), REVIEWER: ok(reviewAnswer('REJECT_RECOMMENDATION', m1)) }));
+  expect(r).toMatchObject({ outcome: 'COMPLETED', code: 'RECOMMENDATION_REJECTED_BY_REVIEW' });
+  const a = row(r.analysisId!);
+  expect(a.output.recommendation.next_action.text).toMatch(/^Draft withheld: .*This is not a decision about the prospect/);
+  expect(a.output.recommendation.next_action.text).not.toMatch(/No contact/);
+  expect([a.ai_classification, a.ai_proposed_message]).toEqual([null, null]);
+  expect(one(`select count(*) from public.contact_restrictions where case_id = :'c'`, { c })).toBe('0');
+});
+
+test('PROPOSED authoritative guard (supabase/proposed/block_seller_slots.sql, not a migration): founder_approve cannot release a [SELLER: …] placeholder by any path; clean approvals still work', async () => {
+  const guard = readFileSync(fileURLToPath(new URL('../../supabase/proposed/block_seller_slots.sql', import.meta.url)), 'utf8');
+  sql(guard);
+  try {
+    const founder = { role: 'authenticated', sub: FOUNDER } as const;
+    const approve = (c: string, a: string, message: string, next = 'Send the message below once.') => sql(
+      `select public.founder_approve(:'c', :'a', (select evidence_version from public.cases where id = :'c'), 'YELLOW', 'Synthetic deal', :'next', :'m', 'EDITED')`,
+      { c, a, m: message, next }, founder);
+    const ready = async () => {
+      const { c, m1, m2 } = textCase();
+      const r = await run(c, new FakeProvider({ ANALYST: ok(analystAnswer(m1, m2)), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) }));
+      return { c, a: r.analysisId! };
+    };
+    const x = await ready();
+    expect(() => approve(x.c, x.a, 'The bus is at [SELLER: inspection address]. Which day suits your mechanic?')).toThrow(/no_seller_slot/);
+    expect(() => approve(x.c, x.a, 'The bus is at 12 Synthetic Road.', 'Confirm [ seller : address ] first')).toThrow(/no_seller_slot/);
+    expect(one(`select count(*) from public.client_recommendations where case_id = :'c'`, { c: x.c })).toBe('0'); // nothing reached the business
+    approve(x.c, x.a, 'The bus is at 12 Synthetic Road. Which weekday suits your mechanic?');
+    expect(one(`select count(*) from public.client_recommendations where case_id = :'c'`, { c: x.c })).toBe('1');
+    // signed-in users cannot write the business-facing table directly (no insert policy)
+    expect(() => sql(`insert into public.client_recommendations (case_id, business_id, approval_id, classification, deal_situation, next_action, approved_message)
+      select case_id, business_id, approval_id, 'YELLOW', 'x', 'y', '[SELLER: z]' from public.client_recommendations where case_id = :'c'`, { c: x.c }, founder)).toThrow();
+  } finally {
+    sql(`alter table public.client_recommendations drop constraint if exists client_recommendations_no_seller_slot;
+         alter table public.approvals drop constraint if exists approvals_no_seller_slot;`);
+  }
 });

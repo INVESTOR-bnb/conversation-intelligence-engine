@@ -149,7 +149,7 @@ export function parseAnalysisOutput(value: unknown): AnalysisOutput | null {
       strategy: str(rec.strategy, 1500) ?? 'UNKNOWN',
       rationale: str(rec.psychological_rationale, 1500) ?? 'UNKNOWN',
       basedOn: ids(rec.based_on_hypotheses),
-      nextAction: naType && str(na?.text) ? { type: naType, text: str(na?.text, 2000)! } : null,
+      nextAction: naType && str(na?.text) ? { type: naType, text: displayNextActionText(str(na?.text, 2000)!) } : null,
     },
     contactRestrictions: arr(o.contact_restrictions).flatMap((x) => {
       const c = obj(x);
@@ -241,6 +241,18 @@ export function showsFindings(state: AnalysisState) {
  * and not rejected by the independent review. Even then it is only text for the
  * founder to review; nothing sends it.
  */
+/** Analyses stored before 29 Nov 2026 carry the old rejected-recommendation text, which read as "never contact". */
+export const LEGACY_REJECTED_TEXT_START = 'No contact. The independent adversarial review rejected the original recommendation';
+export const REJECTED_DRAFT_TEXT = 'Draft withheld: the independent review rejected the recommended message, so it and its contact instructions '
+  + 'were removed. This is not a decision about the prospect: see the review, then write a verified message, leave '
+  + 'the case pending, or choose RED only if the evidence shows the prospect should not be contacted.';
+function displayNextActionText(t: string): string {
+  return t.startsWith(LEGACY_REJECTED_TEXT_START) ? REJECTED_DRAFT_TEXT : t;
+}
+
+/** An unfilled seller slot such as "[SELLER: inspection address]": it must never reach a business or a buyer. */
+export const SELLER_SLOT = /\[\s*SELLER\s*:/i;
+
 /** A VERIFY FIRST in the strategy that names a fact (not "none"/"nothing"). */
 export const UNRESOLVED_VERIFY_FIRST = /VERIFY FIRST:\s*(?!(?:none|nothing|n\/a)\b)[^\s.]/i;
 

@@ -5,7 +5,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 import { messageId, MockSupabase, USERS } from './mockSupabase';
-import { analysisRow, MSG, reviewedOutput } from './analysisFixtures';
+import { analysisRow, insufficientOutput, MSG, reviewedOutput } from './analysisFixtures';
 
 let mock: MockSupabase;
 const CASE = 'a0000000-0000-4000-8000-000000000101'; // P-101, business B1 (the test client's), SUBMITTED
@@ -336,4 +336,42 @@ test('a draft withheld for verification (VERIFY FIRST) is visible in the recomme
   await page.getByRole('button', { name: 'Release' }).click();
   await expect(page.getByTestId('released')).toBeVisible();
   expect(mock.recommendations.get(CASE)).toMatchObject({ classification: 'GREEN', approval_type: 'EDITED' });
+});
+
+// ---------------------------------------------------------------- fallback correction (Case B, 29 Nov 2026)
+test('a rejected draft is not a rejected prospect: YELLOW pre-selected, empty message, "draft, not the prospect" notice, no "do not contact" text; RED only by choice', async ({ page }) => {
+  awaitingReview({ output: reviewedOutput(messageId(CASE), 'REJECT_RECOMMENDATION'), ai_classification: null, ai_proposed_message: null });
+  await login(page, 'founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  const decision = page.getByTestId('founder-decision');
+  await expect(decision.getByRole('radio', { name: /YELLOW/ })).toBeChecked();
+  await expect(decision.getByTestId('decision-verify-notice')).toContainText('rejected the draft message, not the prospect');
+  await expect(decision.getByLabel('Message the business will send')).toHaveValue('');
+  await expect(decision.getByLabel('Next step (shown to the business)')).not.toHaveValue(/Do not contact/);
+  await decision.getByRole('button', { name: 'Approve' }).click();
+  await expect(decision.getByText('Write the message the business will send.')).toBeVisible(); // never sends an empty YELLOW
+  expect(mock.recommendations.get(CASE)).toBeUndefined(); // nothing released: the case stays pending
+  await decision.getByRole('radio', { name: /RED/ }).check(); // RED remains a deliberate choice
+  await expect(decision.getByLabel('Next step (shown to the business)')).toHaveValue(/Do not contact/);
+});
+
+test('insufficient evidence starts YELLOW with an explanation and an empty message (not RED)', async ({ page }) => {
+  awaitingReview({ output: insufficientOutput(), status: 'INSUFFICIENT_EVIDENCE', ai_classification: null, ai_proposed_message: null });
+  await login(page, 'founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  const decision = page.getByTestId('founder-decision');
+  await expect(decision.getByRole('radio', { name: /YELLOW/ })).toBeChecked();
+  await expect(decision.getByTestId('decision-verify-notice')).toContainText('too thin');
+  await expect(decision.getByLabel('Message the business will send')).toHaveValue('');
+});
+
+test('an unresolved [SELLER: …] placeholder cannot be approved from the form', async ({ page }) => {
+  awaitingReview();
+  await login(page, 'founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  const decision = page.getByTestId('founder-decision');
+  await decision.getByLabel('Message the business will send').fill('The bus is at [SELLER: inspection address]. Which day suits your mechanic?');
+  await decision.getByRole('button', { name: 'Approve' }).click();
+  await expect(decision.getByText('Replace the [SELLER: …] placeholder with the confirmed fact before approving.')).toBeVisible();
+  expect(mock.recommendations.get(CASE)).toBeUndefined();
 });
