@@ -36,11 +36,14 @@ Current block 3,593 characters; this block's size is measured in section 6. Outp
   forward step and the message where momentum changed. (2) Keep observed facts apart from inferences. (3) What has
   the prospect REVEALED: nothing about a reason; a vague barrier; a specific objection or factual question; no
   open barrier; or a refusal. (4) KEY UNKNOWN: the one unknown whose answer would most change the seller's next step.
-  (5) Choose ONE move: DISCOVER (nothing revealed or thin evidence) = one open, non-leading "what/how" question that
-  lets them name any barrier, never an either/or between assumed objections; CLARIFY (a vague barrier) = one question
-  about that barrier only; RESOLVE (a specific objection or question) = answer it with facts the seller stated, or
-  VERIFY FIRST and answer after, with no new question unless needed; ADVANCE (interest, no open barrier) = one concrete
-  next step the seller has confirmed. A refusal or opt-out means STOP_CONTACT: no message, no question.
+  (5) Choose ONE move and its SPIN question type: DISCOVER (nothing revealed or thin evidence) = one open,
+  non-leading Problem question ("what/how") that lets them name any barrier, never an either/or between assumed
+  objections; CLARIFY (a vague barrier) = one question about that barrier only, an Implication question when its
+  weight is unclear (what it means for them); RESOLVE (a specific objection or question) = answer it with facts the
+  seller stated, or VERIFY FIRST and answer after, with no new question unless needed; ADVANCE (interest, no open
+  barrier) = one concrete next step the seller has confirmed, or a Need-payoff question if the benefit to them is
+  unclear. Ask a Situation question only for a fact the seller needs that is not in the chat; never pitch before the
+  need is known. A refusal or opt-out means STOP_CONTACT: no message, no question.
   (6) Draft two or three candidates for that move and keep the one most likely to bring an actionable answer while
   staying useful and respectful; output only that one. Never claim to know private thoughts; no probabilities.
   Write it in the existing fields:
@@ -69,8 +72,8 @@ insufficiency.
 
 ## 4. Proposed reviewer addition (replaces the current "the next move" item; LOW severity on purpose)
 ```
-- the next move: is it the right move for what the prospect revealed (DISCOVER, CLARIFY, RESOLVE, ADVANCE, or no
-  message after a refusal)? Does a DISCOVER question stay open instead of assuming objections; does it answer a
+- the next move: is it the right move and SPIN question type for what the prospect revealed (DISCOVER, CLARIFY,
+  RESOLVE, ADVANCE, or no message after a refusal)? Does a DISCOVER question stay open instead of assuming objections; does it answer a
   stated question instead of asking; is it a generic check-in? A safe but weak move is a LOW challenge on the
   RECOMMENDATION.
 ```
@@ -111,8 +114,8 @@ Compared with the business's usual follow-up under the Stage 1 allocation rules.
 for these outcomes.
 
 ## 6. Size, latency and cost
-Measured: analyst block 3,593 → 3,060 characters (−533, about −130 tokens); reviewer item 220 → 354 characters
-(+134, about +35 tokens); net input about **−100 tokens per analysis**. Output: `MOVE:` adds a few tokens; internal
+Measured: analyst block 3,593 → 3,362 characters (−231, about −58 tokens); reviewer item 220 → 377 characters
+(+157, about +39 tokens); net input about **−23 tokens per analysis**. Output: `MOVE:` adds a few tokens; internal
 drafting is estimated at +100–300 reasoning tokens (≈ +3–8 s, ≈ +USD 0.002–0.005) and must be measured. Kimi counts silent reasoning as output tokens, so step
 (6) is the main latency risk; it is bounded by "silently and briefly" and "output only that one". Measured kimi-k3
 speed: about 35–46 output tokens per second.
