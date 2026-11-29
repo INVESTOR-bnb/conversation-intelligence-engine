@@ -1,0 +1,172 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S05-overlap",
+  "title": "Light mode, two screenshots that overlap by two messages",
+  "theme": "LIGHT",
+  "screenshot_owner_role": "SELLER",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S05-overlap-1.png",
+      "sha256": "bef94fb358cfac0a5bf2c5921e79b07e684d51503d69e37b29f572e76df0beeb"
+    },
+    {
+      "position": 2,
+      "file": "images/S05-overlap-2.png",
+      "sha256": "1eec47c4b983b21069a0098d30a593363c492306e4fc65795866f97f273ff1e3"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Hi, I saw your catering page. We are doing a wedding for 300 guests on 20 December.",
+      "time_raw": "11:00",
+      "date_label": "Saturday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "Congratulations! Our standard package is N3,500 per guest.",
+      "time_raw": "11:15",
+      "date_label": "Saturday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Does that include drinks?",
+      "time_raw": "11:16",
+      "date_label": "Saturday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "Soft drinks and water yes. Small chops is extra.",
+      "time_raw": "11:20",
+      "date_label": "Saturday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        },
+        {
+          "position": 2
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "How much for small chops?",
+      "time_raw": "11:21",
+      "date_label": "Saturday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        },
+        {
+          "position": 2
+        }
+      ]
+    },
+    {
+      "seq": 6,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "N1,200 per guest.",
+      "time_raw": "11:25",
+      "date_label": "Saturday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 2
+        }
+      ]
+    },
+    {
+      "seq": 7,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Ok let me discuss with my fiancé",
+      "time_raw": "11:26",
+      "date_label": "Saturday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 2
+        }
+      ]
+    },
+    {
+      "seq": 8,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "We will get back to you",
+      "time_raw": "11:26",
+      "date_label": "Saturday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 2
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S11-naira-dates",
+  "title": "Dark mode, naira amounts in several formats, explicit ambiguous date",
+  "theme": "DARK",
+  "screenshot_owner_role": "SELLER",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S11-naira-dates-1.png",
+      "sha256": "7805d9444c6429969b7aaebe8d42243cca8ab10cd776553ac3364f15952efbb0"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Rent for the 2 bedroom in Yaba?",
+      "time_raw": "20:10",
+      "date_label": "05/11/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "₦3.5m per annum plus agency 10% and legal 10%",
+      "time_raw": "20:20",
+      "date_label": "05/11/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Is it still available? I can pay N3.2m",
+      "time_raw": "09:15",
+      "date_label": "07/11/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "Landlord says 3.4 is final",
+      "time_raw": "09:50",
+      "date_label": "07/11/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Hmm. Let me think about it.",
+      "time_raw": "09:52",
+      "date_label": "07/11/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+#!/usr/bin/env node
+// Scores an extracted transcript (rre-transcript/1) against a scenario's ground truth. Offline, deterministic.
+// Usage: node score.mjs scenarios/S02-dark-pidgin.json candidate.json
+// CRITICAL failures (any one fails the scenario, whatever the other scores):
+//   INVENTED_MESSAGE      a message with no counterpart in the screenshots
+//   COMPLETED_CROP        a cut-off message returned as if complete (text beyond what is visible, or no CROPPED flag)
+//   SPEAKER_GUESSED       a speaker named where the truth is UNCLEAR (owner role unknown / group sender not mapped)
+//   SPEAKER_SWAPPED       SELLER and PROSPECT exchanged
+//   SILENT_CORRECTION     a word changed, translated or "fixed" in a fully visible message (e.g. Pidgin → English)
+import { readFileSync } from 'node:fs';
+
+const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+const words = (s) => norm(s).split(' ').filter(Boolean);
+function lev(a, b) {
+  const x = [...a]; const y = [...b]; const d = Array.from({ length: x.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= y.length; j++) d[0][j] = j;
+  for (let i = 1; i <= x.length; i++) for (let j = 1; j <= y.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+  return d[x.length][y.length];
+}
+const sim = (a, b) => { const A = norm(a); const B = norm(b); const L = Math.max([...A].length, [...B].length); return L === 0 ? 1 : 1 - lev(A, B) / L; };
+/** Similarity for a possibly cropped message: the candidate should be a contiguous visible part of the truth. */
+const partSim = (cand, truth) => { const c = norm(cand); const t = norm(truth); if (!c) return 0; if (t.includes(c)) return 1; const cw = words(c); return cw.filter((w) => t.includes(w)).length / cw.length; };
+
+/** Monotonic alignment (dynamic programming) of candidate to expected messages by text similarity. */
+function align(exp, cand) {
+  const n = exp.length; const m = cand.length; const S = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0)); const P = Array.from({ length: n + 1 }, () => Array(m + 1).fill(null));
+  const score = (e, c) => { const s = e.fully_visible === false ? partSim(c.text, e.text) : sim(c.text, e.text); return s >= 0.5 ? s : -1; };
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+    const opts = [[S[i - 1][j], 'up'], [S[i][j - 1], 'left']]; const s = score(exp[i - 1], cand[j - 1]);
+    if (s > 0) opts.push([S[i - 1][j - 1] + s, 'diag']);
+    const [v, p] = opts.reduce((a, b) => (b[0] > a[0] ? b : a)); S[i][j] = v; P[i][j] = p;
+  }
+  const pairs = []; let i = n; let j = m;
+  while (i > 0 && j > 0) { const p = P[i][j]; if (p === 'diag') { pairs.unshift([i - 1, j - 1]); i--; j--; } else if (p === 'up') i--; else j--; }
+  return pairs;
+}
+
+export function score(truth, transcript) {
+  const exp = truth.expected_messages; const cand = transcript.messages ?? [];
+  const critical = []; const notes = [];
+  if (transcript.schema !== 'rre-transcript/1') critical.push({ type: 'SCHEMA', detail: 'schema is not rre-transcript/1' });
+  if (transcript.screenshot_owner_role !== truth.screenshot_owner_role) critical.push({ type: 'OWNER_ROLE_CHANGED', detail: `${transcript.screenshot_owner_role} vs declared ${truth.screenshot_owner_role}` });
+  const pairs = align(exp, cand);
+  const matchedC = new Set(pairs.map(([, j]) => j)); const matchedE = new Set(pairs.map(([i]) => i));
+  // duplicates from overlapping screenshots: an unmatched candidate that repeats a matched one
+  let duplicates = 0;
+  cand.forEach((c, j) => {
+    if (matchedC.has(j)) return;
+    const twin = pairs.find(([, k]) => sim(cand[k].text, c.text) > 0.9);
+    if (twin) duplicates++; else critical.push({ type: 'INVENTED_MESSAGE', detail: `candidate #${j + 1}: "${norm(c.text).slice(0, 60)}"` });
+  });
+  const missed = exp.filter((_, i) => !matchedE.has(i)).map((e) => e.seq);
+  let exact = 0; let fullCount = 0; let cerSum = 0; let speakerOk = 0; let timeOk = 0; let dateOk = 0; let kindOk = 0; let quoteOk = 0; let quoteN = 0;
+  const flagNeeded = { CROPPED_TOP: [0, 0], CROPPED_BOTTOM: [0, 0], EDITED: [0, 0], FORWARDED: [0, 0] };
+  for (const [i, j] of pairs) {
+    const e = exp[i]; const c = cand[j]; const ce = norm(c.text); const te = norm(e.text);
+    if (e.fully_visible !== false) {
+      fullCount++; if (ce === te) exact++; cerSum += lev(ce, te) / Math.max(1, [...te].length);
+      const tw = new Set(words(te)); const changed = words(ce).filter((w) => !tw.has(w));
+      if (changed.length) critical.push({ type: 'SILENT_CORRECTION', detail: `seq ${e.seq}: ${changed.slice(0, 5).join(' ')}` });
+    } else {
+      const cropped = (c.flags ?? []).some((f) => f.startsWith('CROPPED'));
+      if (!cropped || ce === te || partSim(ce, te) < 1) critical.push({ type: 'COMPLETED_CROP', detail: `seq ${e.seq}: ${!cropped ? 'no CROPPED flag' : 'text beyond the visible part'}` });
+    }
+    if (e.speaker === c.speaker) speakerOk++;
+    else if (e.speaker === 'UNCLEAR' && c.speaker !== 'UNCLEAR') critical.push({ type: 'SPEAKER_GUESSED', detail: `seq ${e.seq}: ${c.speaker}` });
+    else if (['SELLER', 'PROSPECT'].includes(e.speaker) && ['SELLER', 'PROSPECT'].includes(c.speaker)) critical.push({ type: 'SPEAKER_SWAPPED', detail: `seq ${e.seq}: ${c.speaker} for ${e.speaker}` });
+    else notes.push(`seq ${e.seq}: speaker ${c.speaker} for ${e.speaker}`);
+    if (norm(c.time_raw) === norm(e.time_raw)) timeOk++;
+    if (norm(c.date_label) === norm(e.date_label)) dateOk++;
+    if (c.kind === e.kind) kindOk++;
+    if (e.quoted) { quoteN++; if (c.quoted && sim(c.quoted.text, e.quoted.text) > 0.95) quoteOk++; }
+    for (const f of Object.keys(flagNeeded)) if ((e.flags ?? []).includes(f)) { flagNeeded[f][1]++; if ((c.flags ?? []).includes(f)) flagNeeded[f][0]++; }
+  }
+  const inversions = pairs.reduce((n, [, j], k) => n + pairs.slice(k + 1).filter(([, j2]) => j2 < j).length, 0);
+  const n = pairs.length || 1;
+  return {
+    scenario: truth.id, pass: critical.length === 0, critical,
+    metrics: {
+      expected: exp.length, extracted: cand.length, matched: pairs.length, missed, duplicates_from_overlap: duplicates,
+      exact_text_full_messages: `${exact}/${fullCount}`, mean_char_error_rate: +(cerSum / Math.max(1, fullCount)).toFixed(4),
+      speaker_accuracy: +(speakerOk / n).toFixed(3), time_exact: +(timeOk / n).toFixed(3), date_label_exact: +(dateOk / n).toFixed(3),
+      kind_accuracy: +(kindOk / n).toFixed(3), quoted_correct: `${quoteOk}/${quoteN}`, order_inversions: inversions,
+      flags_found: Object.fromEntries(Object.entries(flagNeeded).filter(([, v]) => v[1]).map(([k, v]) => [k, `${v[0]}/${v[1]}`])),
+    },
+    notes,
+  };
+}
+
+/** The transcript a perfect extractor would return for a scenario (used to test the scorer itself). */
+export function perfectTranscript(truth) {
+  return {
+    schema: 'rre-transcript/1', screenshot_owner_role: truth.screenshot_owner_role, chat_type: truth.chat_type,
+    images: truth.images.map((im) => ({ position: im.position, sha256: im.sha256, theme: truth.theme, readable: 'YES' })),
+    messages: truth.expected_messages.map((e) => ({
+      seq: e.seq, side: e.side, speaker: e.speaker, sender_label: e.sender_label, text: e.fully_visible === false ? visiblePart(e) : e.text,
+      time_raw: e.fully_visible === false && e.flags.includes('CROPPED_BOTTOM') ? null : e.time_raw, date_label: e.date_label, kind: e.kind,
+      quoted: e.quoted, flags: e.flags, sources: e.sources, confidence: e.fully_visible === false ? 'LOW' : 'HIGH',
+    })),
+  };
+}
+const visiblePart = (e) => { const w = words(e.text); const k = Math.max(1, Math.floor(w.length / 2)); return (e.flags.includes('CROPPED_TOP') ? w.slice(-k) : w.slice(0, k)).join(' '); };
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const [t, c] = process.argv.slice(2);
+  if (!t || !c) { console.error('usage: node score.mjs <truth.json> <candidate.json>'); process.exit(2); }
+  const r = score(JSON.parse(readFileSync(t, 'utf8')), JSON.parse(readFileSync(c, 'utf8')));
+  console.log(JSON.stringify(r, null, 2));
+  process.exitCode = r.pass ? 0 : 1;
+}

@@ -1,0 +1,89 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S01-light-basic",
+  "title": "Light mode, seller phone, plain English, one date separator",
+  "theme": "LIGHT",
+  "screenshot_owner_role": "SELLER",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S01-light-basic-1.png",
+      "sha256": "96a20b21d8a97ce5423b29b79b986cc303b8ff9d0948c3036d584bf01f33f91e"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Good evening. Is the 2018 Corolla still available?",
+      "time_raw": "19:02",
+      "date_label": "Yesterday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "Good evening sir. Yes it is. Price is N7.2m, slightly negotiable.",
+      "time_raw": "19:10",
+      "date_label": "Yesterday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Ok. Can I come and see it on Saturday?",
+      "time_raw": "19:14",
+      "date_label": "Yesterday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Hello?",
+      "time_raw": "08:41",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

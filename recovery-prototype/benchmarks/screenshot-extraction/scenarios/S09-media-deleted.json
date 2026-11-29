@@ -1,0 +1,125 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S09-media-deleted",
+  "title": "Media placeholders, a deleted message, a missed voice call",
+  "theme": "DARK",
+  "screenshot_owner_role": "SELLER",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S09-media-deleted-1.png",
+      "sha256": "21af0ea4a44e5c65e4f23068233e1d467fdaa23053f45b15f6a030e0f9990253"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "📷 Photo",
+      "time_raw": "18:20",
+      "date_label": "Yesterday",
+      "kind": "MEDIA_PLACEHOLDER",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "How much for this one?",
+      "time_raw": "18:20",
+      "date_label": "Yesterday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "🎤 Voice message (0:42)",
+      "time_raw": "18:25",
+      "date_label": "Yesterday",
+      "kind": "MEDIA_PLACEHOLDER",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "🚫 This message was deleted",
+      "time_raw": "18:30",
+      "date_label": "Yesterday",
+      "kind": "DELETED",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "side": "CENTER",
+      "speaker": "SYSTEM",
+      "sender_label": null,
+      "text": "Missed voice call at 18:31",
+      "time_raw": null,
+      "date_label": "Yesterday",
+      "kind": "SYSTEM",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 6,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Call me when you are free",
+      "time_raw": "18:33",
+      "date_label": "Yesterday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

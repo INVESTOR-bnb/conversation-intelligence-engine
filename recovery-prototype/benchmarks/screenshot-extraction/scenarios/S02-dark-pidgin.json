@@ -1,0 +1,107 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S02-dark-pidgin",
+  "title": "Dark mode, seller phone, Nigerian Pidgin and emojis",
+  "theme": "DARK",
+  "screenshot_owner_role": "SELLER",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S02-dark-pidgin-1.png",
+      "sha256": "c0cebbee5968f0b99765f57393257c3bfc432c514822d158736c5d5410b3f31c"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Abeg how much be the 50kg rice? 🙏",
+      "time_raw": "10:05",
+      "date_label": "TODAY",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "Na ₦78,500 ma. E don cost small since last month 😔",
+      "time_raw": "10:07",
+      "date_label": "TODAY",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Haba! Last week una sell am 72k. Make una no dey do us like this o",
+      "time_raw": "10:09",
+      "date_label": "TODAY",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "I go think am",
+      "time_raw": "10:09",
+      "date_label": "TODAY",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "No wahala ma, I dey here 👍🏾",
+      "time_raw": "10:11",
+      "date_label": "TODAY",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

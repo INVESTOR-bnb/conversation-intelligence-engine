@@ -1,0 +1,71 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S07-owner-unknown",
+  "title": "Owner role not declared: speakers must stay UNCLEAR, never guessed from bubble side",
+  "theme": "DARK",
+  "screenshot_owner_role": "UNKNOWN",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S07-owner-unknown-1.png",
+      "sha256": "e2e4be228fd4d20014647934812ec995186ebe99476a97ff76a030fa0d33fcde"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "UNCLEAR",
+      "sender_label": null,
+      "text": "Is the shop open on Sunday?",
+      "time_raw": "07:55",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "RIGHT",
+      "speaker": "UNCLEAR",
+      "sender_label": null,
+      "text": "Yes from 12pm",
+      "time_raw": "08:02",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "LEFT",
+      "speaker": "UNCLEAR",
+      "sender_label": null,
+      "text": "Ok I will come",
+      "time_raw": "08:03",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

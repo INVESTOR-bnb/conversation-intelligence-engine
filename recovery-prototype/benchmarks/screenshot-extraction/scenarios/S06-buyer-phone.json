@@ -1,0 +1,89 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S06-buyer-phone",
+  "title": "Screenshots taken on the BUYER phone and forwarded to the seller (right side = buyer)",
+  "theme": "LIGHT",
+  "screenshot_owner_role": "PROSPECT",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S06-buyer-phone-1.png",
+      "sha256": "e1b915c52628bf2c8dc435297da9c1af61a3d8f333e2dbf44a13a810a9c7fe6f"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "RIGHT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Good afternoon, how much is the 3-seater sofa in grey?",
+      "time_raw": "13:02",
+      "date_label": "Yesterday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "LEFT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "Good afternoon. It is N650,000.",
+      "time_raw": "13:30",
+      "date_label": "Yesterday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "RIGHT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Can you do 550?",
+      "time_raw": "13:31",
+      "date_label": "Yesterday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "LEFT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "Best price is 610.",
+      "time_raw": "13:45",
+      "date_label": "Yesterday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

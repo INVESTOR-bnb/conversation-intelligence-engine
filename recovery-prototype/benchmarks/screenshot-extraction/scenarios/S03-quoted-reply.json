@@ -1,0 +1,92 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S03-quoted-reply",
+  "title": "Light mode, quoted reply to an earlier message",
+  "theme": "LIGHT",
+  "screenshot_owner_role": "SELLER",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S03-quoted-reply-1.png",
+      "sha256": "a2225fbedd40c609b96c1e004e7af2c1d6c2fff7013803af211755a96c08058e"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Do you deliver to Lekki Phase 1?",
+      "time_raw": "14:20",
+      "date_label": "12/11/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "Yes we do. Delivery is N5,000.",
+      "time_raw": "14:31",
+      "date_label": "12/11/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "And installation?",
+      "time_raw": "14:33",
+      "date_label": "12/11/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Ok but how many days?",
+      "time_raw": "15:02",
+      "date_label": "12/11/2026",
+      "kind": "TEXT",
+      "quoted": {
+        "sender_label": "You",
+        "text": "Yes we do. Delivery is N5,000."
+      },
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

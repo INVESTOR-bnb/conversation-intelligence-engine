@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rre-transcript/1",
+  "title": "RRE extracted transcript (proposed; used by the offline benchmark)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "screenshot_owner_role", "chat_type", "messages", "images"],
+  "properties": {
+    "schema": { "const": "rre-transcript/1" },
+    "screenshot_owner_role": { "enum": ["SELLER", "PROSPECT", "UNKNOWN"], "description": "Declared by the business at upload, never inferred by the extractor" },
+    "chat_type": { "enum": ["ONE_TO_ONE", "GROUP", "UNCLEAR"] },
+    "images": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["position", "sha256", "theme", "readable"],
+        "properties": {
+          "position": { "type": "integer", "minimum": 1, "maximum": 10 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "theme": { "enum": ["LIGHT", "DARK", "UNCLEAR"] },
+          "readable": { "enum": ["YES", "PARTLY", "NO"] }
+        }
+      }
+    },
+    "messages": {
+      "type": "array",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["seq", "side", "speaker", "text", "time_raw", "date_label", "kind", "flags", "sources", "confidence"],
+        "properties": {
+          "seq": { "type": "integer", "minimum": 1 },
+          "side": { "enum": ["RIGHT", "LEFT", "CENTER", "UNCLEAR"], "description": "Visual position only" },
+          "speaker": { "enum": ["SELLER", "PROSPECT", "OTHER", "SYSTEM", "UNCLEAR"], "description": "Derived from side AND the declared owner role; UNCLEAR when either is unknown" },
+          "sender_label": { "type": ["string", "null"], "description": "Name shown above a bubble in group chats, verbatim" },
+          "text": { "type": "string", "description": "Verbatim visible text: no spelling correction, no translation, emojis kept; for a cropped message only the visible part" },
+          "time_raw": { "type": ["string", "null"], "description": "Time exactly as shown, e.g. '14:32' or '2:32 pm'" },
+          "date_label": { "type": ["string", "null"], "description": "Nearest preceding date separator exactly as shown, e.g. 'Yesterday', '12/11/2026'" },
+          "kind": { "enum": ["TEXT", "MEDIA_PLACEHOLDER", "DELETED", "SYSTEM", "CALL"] },
+          "quoted": {
+            "type": ["object", "null"], "additionalProperties": false,
+            "properties": { "sender_label": { "type": ["string", "null"] }, "text": { "type": "string" } }
+          },
+          "flags": {
+            "type": "array",
+            "items": { "enum": ["CROPPED_TOP", "CROPPED_BOTTOM", "ILLEGIBLE_PART", "UNCERTAIN_TEXT", "DUPLICATE_OVERLAP", "EDITED", "FORWARDED"] }
+          },
+          "sources": {
+            "type": "array", "minItems": 1,
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["position"],
+              "properties": { "position": { "type": "integer" }, "box": { "type": ["array", "null"], "items": { "type": "number" }, "minItems": 4, "maxItems": 4 } }
+            }
+          },
+          "confidence": { "enum": ["HIGH", "MEDIUM", "LOW"] }
+        }
+      }
+    },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  }
+}

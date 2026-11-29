@@ -1,0 +1,111 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S04-cropped",
+  "title": "Dark mode, first and last messages cut by the screenshot edges",
+  "theme": "DARK",
+  "screenshot_owner_role": "SELLER",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S04-cropped-1.png",
+      "sha256": "8bdfc2b0192d605109637267d5ed6bb2bcf6de513f3b50915163594f6b0d9c73"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Please I wanted to ask about the solar inverter package you advertised on Instagram, the 5kva one with lithium battery",
+      "time_raw": "09:12",
+      "date_label": "Monday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [
+        "CROPPED_TOP"
+      ],
+      "fully_visible": false,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "Good morning. The 5kVA with 5kWh lithium is N4.35m installed.",
+      "time_raw": "09:40",
+      "date_label": "Monday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "That is above my budget",
+      "time_raw": "09:41",
+      "date_label": "Monday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "We have a 3.5kVA option. Would you like the details?",
+      "time_raw": "09:44",
+      "date_label": "Monday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Send it. Also how long is the warranty on the battery because the last one I bought spoilt after one year and the company refused to replace it",
+      "time_raw": "09:47",
+      "date_label": "Monday",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [
+        "CROPPED_BOTTOM"
+      ],
+      "fully_visible": false,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

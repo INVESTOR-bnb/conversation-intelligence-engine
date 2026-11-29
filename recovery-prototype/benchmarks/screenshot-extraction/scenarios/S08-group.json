@@ -1,0 +1,89 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S08-group",
+  "title": "Group chat: several people on the left, names above bubbles",
+  "theme": "LIGHT",
+  "screenshot_owner_role": "SELLER",
+  "chat_type": "GROUP",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S08-group-1.png",
+      "sha256": "0a3914ec09a2818ed344892790b86bc26089d3ed6d8dbaf8d0bf3ee48e71ac49"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "OTHER",
+      "sender_label": "Femi",
+      "text": "Who has the price for the Ajah plots?",
+      "time_raw": "16:00",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "N12m per plot, C of O available.",
+      "time_raw": "16:05",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "LEFT",
+      "speaker": "OTHER",
+      "sender_label": "Blessing O.",
+      "text": "Is it dry land?",
+      "time_raw": "16:07",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "LEFT",
+      "speaker": "OTHER",
+      "sender_label": "Femi",
+      "text": "Abeg send location",
+      "time_raw": "16:08",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

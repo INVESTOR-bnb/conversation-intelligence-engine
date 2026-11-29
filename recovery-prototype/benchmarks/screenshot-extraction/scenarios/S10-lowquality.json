@@ -1,0 +1,107 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S10-lowquality",
+  "title": "Light mode, heavy JPEG compression, small text, emoji-only and multi-line messages",
+  "theme": "LIGHT",
+  "screenshot_owner_role": "SELLER",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S10-lowquality-1.jpg",
+      "sha256": "c2c59f16b4a3c9e306a47329a84f2a5ffb106a84f58259465f5fb4fbcad2acbe"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Good morning\nPlease I want to book for Friday\nKnotless braids medium",
+      "time_raw": "06:58",
+      "date_label": "03/12/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "Morning dear 😊 Friday by 10am ok?",
+      "time_raw": "07:30",
+      "date_label": "03/12/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "👍🏾👍🏾",
+      "time_raw": "07:31",
+      "date_label": "03/12/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "How much na?",
+      "time_raw": "07:31",
+      "date_label": "03/12/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 5,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "N25k without extensions",
+      "time_raw": "07:40",
+      "date_label": "03/12/2026",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}

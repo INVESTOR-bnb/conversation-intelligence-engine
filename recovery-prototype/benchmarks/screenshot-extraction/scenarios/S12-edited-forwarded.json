@@ -1,0 +1,93 @@
+{
+  "schema": "rre-benchmark-truth/1",
+  "id": "S12-edited-forwarded",
+  "title": "Edited message and a forwarded message",
+  "theme": "LIGHT",
+  "screenshot_owner_role": "SELLER",
+  "chat_type": "ONE_TO_ONE",
+  "images": [
+    {
+      "position": 1,
+      "file": "images/S12-edited-forwarded-1.png",
+      "sha256": "c35162590efdac7e9f29410c19f5fccda7d3ab0b45bdfc434f787dc45689502e"
+    }
+  ],
+  "expected_messages": [
+    {
+      "seq": 1,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Forwarded flyer: Grand Opening 50% off all chairs",
+      "time_raw": "12:00",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [
+        "FORWARDED"
+      ],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 2,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Is this offer still on?",
+      "time_raw": "12:01",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 3,
+      "side": "RIGHT",
+      "speaker": "SELLER",
+      "sender_label": null,
+      "text": "The offer ended last week but I can give 20% today",
+      "time_raw": "12:10",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [
+        "EDITED"
+      ],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    },
+    {
+      "seq": 4,
+      "side": "LEFT",
+      "speaker": "PROSPECT",
+      "sender_label": null,
+      "text": "Ok send account details",
+      "time_raw": "12:12",
+      "date_label": "Today",
+      "kind": "TEXT",
+      "quoted": null,
+      "flags": [],
+      "fully_visible": true,
+      "sources": [
+        {
+          "position": 1
+        }
+      ]
+    }
+  ]
+}
