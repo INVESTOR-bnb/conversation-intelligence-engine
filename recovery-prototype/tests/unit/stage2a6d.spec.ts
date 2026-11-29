@@ -117,7 +117,8 @@ function deployEnv(opts: { secrets?: unknown; failOn?: string; extraFile?: [stri
   if (opts.extraFile) writeFileSync(join(app, opts.extraFile[0]), opts.extraFile[1]);
   g('add', '-A');
   g('-c', 'user.name=t', '-c', 'user.email=t@synthetic.invalid', 'commit', '-q', '--allow-empty', '-m', 'the working tree under test');
-  spawnSync('git', ['clone', '-q', '--bare', clone, `${clone}.git`]);
+  const bare = spawnSync('git', ['clone', '-q', '--bare', clone, `${clone}.git`], { encoding: 'utf8' });
+  if (bare.status !== 0) throw new Error(`fixture: bare clone failed (status ${bare.status}, signal ${bare.signal}): ${bare.stderr}`);
   g('remote', 'set-url', 'origin', `${clone}.git`);
   if (opts.branch) g('checkout', '-q', '-b', opts.branch);
   if (opts.dirty) writeFileSync(join(app, 'supabase', 'functions', 'stray.ts'), '// local change\n');
