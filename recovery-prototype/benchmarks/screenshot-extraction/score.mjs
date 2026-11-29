@@ -22,7 +22,7 @@ const sim = (a, b) => { const A = norm(a); const B = norm(b); const L = Math.max
 const partSim = (cand, truth) => { const c = norm(cand); const t = norm(truth); if (!c) return 0; if (t.includes(c)) return 1; const cw = words(c); return cw.filter((w) => t.includes(w)).length / cw.length; };
 
 /** Monotonic alignment (dynamic programming) of candidate to expected messages by text similarity. */
-function align(exp, cand) {
+export function align(exp, cand) {
   const n = exp.length; const m = cand.length; const S = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0)); const P = Array.from({ length: n + 1 }, () => Array(m + 1).fill(null));
   const score = (e, c) => { const s = e.fully_visible === false ? partSim(c.text, e.text) : sim(c.text, e.text); return s >= 0.5 ? s : -1; };
   for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
@@ -107,4 +107,20 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const r = score(JSON.parse(readFileSync(t, 'utf8')), JSON.parse(readFileSync(c, 'utf8')));
   console.log(JSON.stringify(r, null, 2));
   process.exitCode = r.pass ? 0 : 1;
+}
+
+/** Per-message comparison for independent review: expected vs extracted text, speaker, time, flags. */
+export function messageDiff(truth, transcript) {
+  const exp = truth.expected_messages; const cand = transcript.messages ?? [];
+  const pairs = align(exp, cand); const byE = new Map(pairs.map(([i, j]) => [i, j])); const used = new Set(pairs.map(([, j]) => j));
+  const rows = exp.map((e, i) => {
+    const c = byE.has(i) ? cand[byE.get(i)] : null;
+    return { seq: e.seq, expected_text: e.text, extracted_text: c?.text ?? null, exact: c ? norm(c.text) === norm(e.text) : false,
+      char_error_rate: c ? +(lev(norm(c.text), norm(e.text)) / Math.max(1, [...norm(e.text)].length)).toFixed(4) : null,
+      expected_speaker: e.speaker, derived_speaker: c?.speaker ?? null, model_side: c?.side ?? null,
+      expected_time: e.time_raw, extracted_time: c?.time_raw ?? null, expected_flags: e.flags, extracted_flags: c?.flags ?? null,
+      fully_visible: e.fully_visible !== false };
+  });
+  const extra = cand.map((c, j) => (used.has(j) ? null : { extracted_text: c.text, side: c.side, speaker: c.speaker })).filter(Boolean);
+  return { rows, unmatched_extracted: extra };
 }

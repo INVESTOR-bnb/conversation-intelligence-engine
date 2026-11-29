@@ -42,11 +42,24 @@ const imageIndex = new Map<string, { t: Truth; position: number }>();
 for (const t of allTruths) for (const im of t.images) imageIndex.set(createHash('sha256').update(readFileSync(`${DIR}${im.file}`)).digest('hex'), { t, position: im.position });
 
 const fake = { listed: true, estimate: 2000 as number | null, chatStatus: 200, calls: [] as string[], usage: { prompt_tokens: 2100, completion_tokens: 900 } as Record<string, unknown> | null };
+/** GitHub run history the guard reads: earlier runs, their jobs (with the harness step) and job logs. */
+const gh = { runs: [] as { id: number }[], jobs: new Map<number, unknown[]>(), logs: new Map<number, string | null>(), listStatus: 200, calls: [] as string[] };
+const STEP = 'Run the Kimi vision harness (synthetic screenshots only)';
+const harnessJob = (id: number, status: string, conclusion: string | null, attempt = 1) => ({ id, run_attempt: attempt, steps: [{ name: STEP, status, conclusion }] });
 let server: Server; let URL_ = '';
 test.beforeAll(async () => {
   server = createServer((req, res) => {
     let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => {
       const send = (s: number, j: unknown) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
+      if (req.url?.startsWith('/repos/')) {
+        gh.calls.push(req.url);
+        if (req.headers.authorization !== 'Bearer ghs_TESTONLY') return send(401, {});
+        if (req.url.includes('/actions/workflows/')) return gh.listStatus === 200 ? send(200, { workflow_runs: gh.runs }) : send(gh.listStatus, {});
+        const jm = /\/actions\/runs\/(\d+)\/jobs/.exec(req.url); if (jm) return send(200, { jobs: gh.jobs.get(Number(jm[1])) ?? [] });
+        const lm = /\/actions\/jobs\/(\d+)\/logs/.exec(req.url);
+        if (lm) { const t = gh.logs.get(Number(lm[1])); if (t === null || t === undefined) return send(410, {}); res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(t); }
+        return send(404, {});
+      }
       if (req.headers.authorization !== `Bearer ${KEY}`) return send(401, { error: 'no' });
       fake.calls.push(`${req.method} ${req.url}`);
       if (req.url === '/v1/models') return send(200, { data: fake.listed ? [{ id: 'kimi-k3' }, { id: 'kimi-k2.6' }] : [{ id: 'kimi-k2.6' }] });
@@ -65,13 +78,19 @@ test.beforeAll(async () => {
   URL_ = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
 test.afterAll(() => new Promise<void>((r) => server.close(() => r())));
-test.beforeEach(() => { Object.assign(fake, { listed: true, estimate: 2000, chatStatus: 200, calls: [], usage: { prompt_tokens: 2100, completion_tokens: 900 } }); });
+test.beforeEach(() => {
+  Object.assign(fake, { listed: true, estimate: 2000, chatStatus: 200, calls: [], usage: { prompt_tokens: 2100, completion_tokens: 900 } });
+  Object.assign(gh, { runs: [{ id: 900 }, { id: 800 }], jobs: new Map([[900, [harnessJob(9001, 'in_progress', null)]], [800, [{ id: 8001, run_attempt: 1, steps: [{ name: 'Gate', status: 'completed', conclusion: 'success' }] }]]]),
+    logs: new Map(), listStatus: 200, calls: [] });
+});
 
-function ledger(runs: unknown[] = [], approved = { capability: 0.1, benchmark: 0.9 }) {
-  const f = join(mkdtempSync(join(tmpdir(), 'rre-ledger-')), 'l.json'); writeFileSync(f, JSON.stringify({ approved_usd: approved, runs })); return f;
+function ledger(runs: unknown[] = [], approved = { capability: 0.1, benchmark: 0.9 }, authorizations: Record<string, string> = { capability: 'cap-test-1', benchmark: 'bench-test-1' }) {
+  const f = join(mkdtempSync(join(tmpdir(), 'rre-ledger-')), 'l.json'); writeFileSync(f, JSON.stringify({ approved_usd: approved, authorizations, runs })); return f;
 }
 function run(mode: string, ledgerFile: string, env: Record<string, string> = {}): Promise<{ code: number | null; out: string }> {
-  const child = spawn(process.execPath, [HARNESS, mode], { env: { PATH: process.env.PATH ?? '', KIMI_API_KEY: KEY, KIMI_BASE_URL: URL_, RRE_HARNESS_TEST: '1', RRE_LEDGER_FILE: ledgerFile, ...env } });
+  // the current run is 900 (its own harness job 9001 is in progress and must not block itself)
+  const child = spawn(process.execPath, [HARNESS, mode], { env: { PATH: process.env.PATH ?? '', KIMI_API_KEY: KEY, KIMI_BASE_URL: URL_, RRE_HARNESS_TEST: '1', RRE_LEDGER_FILE: ledgerFile,
+    GITHUB_API_URL_TEST: URL_, GITHUB_REPOSITORY: 'INVESTOR-bnb/conversation-intelligence-engine', GITHUB_RUN_ID: '900', GITHUB_RUN_ATTEMPT: '1', GITHUB_TOKEN: 'ghs_TESTONLY', ...env } });
   let out = ''; child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
   return new Promise((r) => child.on('exit', (code) => r({ code, out })));
 }
@@ -83,7 +102,16 @@ test('capability: free checks first (images, model list, estimate), then exactly
   expect(r.code, r.out).toBe(0);
   expect(fake.calls).toEqual(['GET /v1/models', 'POST /v1/tokenizers/estimate-token-count', 'POST /v1/chat/completions']);
   const rec = record(r.out);
-  expect(rec).toMatchObject({ mode: 'capability', model: 'kimi-k3', calls: 1, prompt_tokens: 2100, completion_tokens: 900, result: 'PASS', critical_failures: 0 });
+  expect(rec).toMatchObject({ mode: 'capability', model: 'kimi-k3', calls: 1, prompt_tokens: 2100, completion_tokens: 900, result: 'PASS',
+    technical_result: 'PASS', accuracy_result: 'PASS', critical_failures: 0, authorization: 'cap-test-1' });
+  // the durable marker is written before the paid request, and the full result is preserved for review
+  expect(r.out.indexOf('RRE_PAID_REQUEST mode=capability authorization=cap-test-1')).toBeLessThan(r.out.indexOf('call 1:'));
+  const json = JSON.parse(r.out.split('RRE_RESULT_JSON_BEGIN\n')[1].split('\nRRE_RESULT_JSON_END')[0]);
+  expect(json.review[0].images[0]).toMatchObject({ prompt_tokens: 2100, completion_tokens: 900, finish_reason: 'stop' });
+  expect(JSON.parse(json.review[0].images[0].raw_answer).messages.length).toBe(5); // the raw model answer, unchanged
+  expect(json.review[0].diff.rows.every((x: { exact: boolean }) => x.exact)).toBe(true);
+  expect(json.review[0].transcript.messages[0].speaker).toBe('PROSPECT');
+  expect(r.out).toContain('== TECHNICAL CAPABILITY'); expect(r.out).toContain('== EXTRACTION ACCURACY');
   expect(rec.actual_usd).toBeCloseTo(2100 * 3e-6 + 900 * 15e-6, 6); // USD 0.0198
   expect(r.out).toContain('S02-dark-pidgin: PASS');
   expect(r.out).not.toContain(KEY);
@@ -105,7 +133,8 @@ test('spending controls refuse BEFORE any paid request: ledger already used, mod
   expect(record(r.out).result).toBe('FAIL');
 
   fake.calls = []; fake.estimate = 2000; // a ledger asking for more than the hard cap is clamped to it
-  expect(ledgerPermission({ approved_usd: { capability: 5 }, runs: [] }, 'capability')).toEqual({ ok: true, cap: HARD_CAPS.capability });
+  expect(ledgerPermission({ approved_usd: { capability: 5 }, authorizations: { capability: 'cap-x-1' }, runs: [] }, 'capability')).toEqual({ ok: true, cap: HARD_CAPS.capability, authorization: 'cap-x-1' });
+  expect(ledgerPermission({ approved_usd: { capability: 0.1 }, runs: [] }, 'capability')).toMatchObject({ ok: false, reason: 'no authorisation id for capability in the ledger' });
   expect(ledgerPermission({ approved_usd: { benchmark: 0.9 }, runs: [] }, 'benchmark')).toMatchObject({ ok: false });
 });
 
@@ -114,7 +143,7 @@ test('untrusted usage counts the full worst case and stops; an HTTP error stops;
   let r = await run('capability', ledger());
   expect(paid()).toBe(1);
   expect(r.out).toContain('untrusted usage');
-  expect(record(r.out).actual_usd).toBeCloseTo(2000 * 3e-6 + 4000 * 15e-6, 6);
+  expect(record(r.out).actual_usd).toBeCloseTo((Math.ceil(2000 * 1.25) + 256) * 3e-6 + 4000 * 15e-6, 6);
   fake.calls = []; fake.usage = { prompt_tokens: 1, completion_tokens: 1 }; fake.chatStatus = 429;
   r = await run('capability', ledger());
   expect(paid()).toBe(1); expect(r.out).toContain('HTTP 429'); expect(record(r.out).result).toBe('FAIL');
@@ -128,7 +157,8 @@ test('benchmark: only after a recorded capability PASS; all 13 images within USD
   expect(r.code, r.out).toBe(0);
   expect(paid()).toBe(13);
   expect(record(r.out)).toMatchObject({ calls: 13, result: 'PASS', critical_failures: 0 });
-  // each call really costs its worst case (9,000 × 3/M + 3,000 × 15/M = USD 0.072): 12 calls fit (0.864), the 13th is refused (0.936 > 0.90)
+  // each call costs USD 0.072 (9,000 × 3/M + 3,000 × 15/M); the worst case checked before each is 0.0795 (estimate + margin):
+  // after 11 calls (0.792) the 12th would risk 0.8715 (fits); after 12 (0.864) the 13th would risk 0.9435 > 0.90: refused
   fake.calls = []; fake.estimate = 9000; fake.usage = { prompt_tokens: 9000, completion_tokens: 3000 };
   r = await run('benchmark', okLedger());
   expect(paid()).toBe(12);
@@ -180,4 +210,35 @@ test('server-side image validation: real PNG/JPEG pass; hash mismatch, trailing 
   expect(checkImage(txt, sha(txt)).reason).toContain('not a PNG or JPEG');
   const big = Buffer.from(png); big.writeUInt32BE(5000, 16); // IHDR width 5000 (CRC is not trusted either way)
   expect(checkImage(big, sha(big)).reason).toContain('too large in pixels');
+});
+
+test('one-time guard (durable, from GitHub run history): refuses before ANY Kimi request on reuse, re-run, concurrency, unreadable logs or API failure', async () => {
+  const L = () => ledger();
+  // an earlier run already used this authorisation (even if it crashed afterwards: the marker is in its log)
+  gh.runs.push({ id: 700 }); gh.jobs.set(700, [harnessJob(7001, 'completed', 'failure')]);
+  gh.logs.set(7001, 'PASS  1 image(s) validated\nRRE_PAID_REQUEST mode=capability authorization=cap-test-1 image=x\n');
+  let r = await run('capability', L());
+  expect(r.out).toContain('authorisation cap-test-1 was already used in run 700'); expect(fake.calls).toEqual([]);
+  // a different, earlier authorisation does not block a new one
+  gh.logs.set(7001, 'RRE_PAID_REQUEST mode=capability authorization=cap-old-0 image=x\n');
+  r = await run('capability', L()); expect(r.code, r.out).toBe(0); expect(paid()).toBe(1);
+  // the harness still running in another run (concurrent dispatch)
+  fake.calls = []; gh.jobs.set(700, [harnessJob(7001, 'in_progress', null)]);
+  r = await run('capability', L()); expect(r.out).toContain('concurrent dispatch'); expect(fake.calls).toEqual([]);
+  // an earlier harness run whose log cannot be read counts as used (fail closed)
+  gh.jobs.set(700, [harnessJob(7001, 'completed', 'cancelled')]); gh.logs.set(7001, null);
+  r = await run('capability', L()); expect(r.out).toContain('cannot be read'); expect(fake.calls).toEqual([]);
+  // a re-run attempt never sends (attempt 1 may already have paid)
+  gh.logs.set(7001, 'nothing paid here\n');
+  r = await run('capability', L(), { GITHUB_RUN_ATTEMPT: '2' }); expect(r.out).toContain('re-run attempt 2'); expect(fake.calls).toEqual([]);
+  // an earlier ATTEMPT of the current run that used it (job of run 900, attempt 1, seen from attempt 1 is itself; from a
+  // rerun the attempt check already refuses) — and a skipped harness step is ignored
+  gh.jobs.set(700, [harnessJob(7001, 'completed', 'skipped')]);
+  r = await run('capability', L()); expect(r.code, r.out).toBe(0);
+  // GitHub API unavailable: refuse
+  fake.calls = []; gh.listStatus = 503;
+  r = await run('capability', L()); expect(r.out).toContain('could not list workflow runs (HTTP 503)'); expect(fake.calls).toEqual([]);
+  // no token in the run context: refuse
+  gh.listStatus = 200;
+  r = await run('capability', L(), { GITHUB_TOKEN: '' }); expect(r.out).toContain('token missing'); expect(fake.calls).toEqual([]);
 });

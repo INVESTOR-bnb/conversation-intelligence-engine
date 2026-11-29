@@ -17,14 +17,22 @@
 //   5. One request per image, no retries, no streaming, fixed max_completion_tokens, timeout per call.
 //   6. Cost actually spent = the response's usage × the same prices; missing or inconsistent usage counts the
 //      full worst case and stops the run.
-// Output: a report (synthetic content only) and one LEDGER_RECORD line. The key is never printed.
-import { readFileSync, appendFileSync } from 'node:fs';
+//   7. Durable one-time guard (runGuard.mjs): the ledger's authorisation id may be used once in this workflow's
+//      GitHub run history; re-run attempts, concurrent runs and unreadable earlier logs refuse. A marker line is
+//      written synchronously to the log BEFORE the paid request, so an interrupted run still counts as used.
+//   8. Input worst case uses the estimate x 1.25 + 256 tokens (the estimate is not the bill); a completion above
+//      max_completion_tokens (the only provider-enforced limit) is reported and stops the run.
+// Output: TECHNICAL CAPABILITY and EXTRACTION ACCURACY reported separately; a full result JSON (raw answer,
+// transcript, ground truth, per-message differences, usage, latency) for review; one LEDGER_RECORD line.
+// The key is never printed.
+import { readFileSync, appendFileSync, writeSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkImage } from './imageCheck.mjs';
 import { assemble } from './merge.mjs';
 import { EXTRACT_PROMPT_VERSION, EXTRACT_SCHEMA, EXTRACT_SYSTEM, extractUser, validateExtraction } from './prompt.mjs';
-import { score } from './score.mjs';
+import { messageDiff, score } from './score.mjs';
+import { checkOneTime, marker } from './runGuard.mjs';
 import { KIMI } from '../../supabase/scripts/paid-staging.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -46,6 +54,13 @@ function baseUrl() {
   if (o && process.env.RRE_HARNESS_TEST === '1' && /^http:\/\/127\.0\.0\.1:\d+$/.test(o)) return o; // tests only
   return 'https://api.moonshot.ai';
 }
+
+function githubBase() {
+  const o = process.env.GITHUB_API_URL_TEST;
+  if (o && process.env.RRE_HARNESS_TEST === '1' && /^http:\/\/127\.0\.0\.1:\d+$/.test(o)) return o; // tests only
+  return 'https://api.github.com';
+}
+const durable = (line) => { writeSync(1, `${line}\n`); out.push(line); }; // synchronous: survives an abrupt stop
 
 async function api(path, { method = 'GET', body, timeoutMs = 20_000 } = {}) {
   let res;
@@ -83,7 +98,9 @@ export function ledgerPermission(ledger, mode) {
   const runs = ledger.runs.filter((r) => r.mode === mode);
   if (runs.length) return { ok: false, reason: `${mode} has already run (${runs[0].date}); a new run needs a new approved budget` };
   if (mode === 'benchmark' && !ledger.runs.some((r) => r.mode === 'capability' && r.result === 'PASS')) return { ok: false, reason: 'the benchmark needs a recorded capability PASS first' };
-  return { ok: true, cap };
+  const authorization = ledger.authorizations?.[mode];
+  if (typeof authorization !== 'string') return { ok: false, reason: `no authorisation id for ${mode} in the ledger` };
+  return { ok: true, cap, authorization };
 }
 
 async function main() {
@@ -94,14 +111,14 @@ async function main() {
   secrets.push(key);
   const ledgerFile = process.env.RRE_HARNESS_TEST === '1' && process.env.RRE_LEDGER_FILE ? process.env.RRE_LEDGER_FILE : join(HERE, 'spend-ledger.json');
   const summary = { mode, model: MODEL, prompt_version: EXTRACT_PROMPT_VERSION, commit: process.env.GITHUB_SHA ?? null, calls: 0,
-    prompt_tokens: 0, completion_tokens: 0, estimated_input_tokens: 0, actual_usd: 0, result: 'FAIL', stop: null };
+    prompt_tokens: 0, completion_tokens: 0, estimated_input_tokens: 0, actual_usd: 0, result: 'FAIL', technical_result: 'FAIL', accuracy_result: 'NOT_RUN', stop: null };
   let spent = 0;
   try {
     log(`== Kimi vision harness: ${mode} (synthetic screenshots only; no Supabase, no analysis)`);
     const perm = ledgerPermission(loadLedger(ledgerFile), mode);
     if (!perm.ok) throw new Stop(perm.reason);
-    const cap = perm.cap;
-    log(`budget cap ${usd(cap)}; prices ${KIMI.in}/${KIMI.out} USD per M tokens; max_completion_tokens ${MAX_OUT[mode]}`);
+    const cap = perm.cap; summary.authorization = perm.authorization;
+    log(`budget cap ${usd(cap)}; prices ${KIMI.in}/${KIMI.out} USD per M tokens (application constants); max_completion_tokens ${MAX_OUT[mode]} (provider-enforced); authorisation ${perm.authorization}`);
 
     // 1. images and ground truth, validated before any request
     const ids = mode === 'capability' ? [CAPABILITY_SCENARIO] : readdirScenarios();
@@ -114,6 +131,9 @@ async function main() {
       work.push({ truth: t, image: im, bytes, check: c });
     }
     log(`PASS  ${work.length} image(s) validated server-side (structure, dimensions, size, SHA-256)`);
+    const guard = await checkOneTime({ mode, authorization: perm.authorization, baseUrl: githubBase() });
+    if (!guard.ok) throw new Stop(`one-time guard: ${guard.reason}`);
+    log(`PASS  one-time guard: authorisation ${perm.authorization} unused in ${guard.checkedRuns} earlier run(s); attempt 1; no harness running elsewhere`);
 
     // 2. the model id is listed (free)
     const models = await api('/v1/models');
@@ -130,9 +150,11 @@ async function main() {
       const est = await api('/v1/tokenizers/estimate-token-count', { method: 'POST', body: { model: MODEL, messages } });
       const estTokens = tok(est.json?.data?.total_tokens);
       if (!est.ok || estTokens === null || estTokens === 0) throw new Stop(`token estimate unavailable for ${w.image.file} (HTTP ${est.status}); no paid request sent`);
-      const worst = estTokens * PRICE_IN + MAX_OUT[mode] * PRICE_OUT;
+      const worstIn = Math.ceil(estTokens * 1.25) + 256; // the estimate is not the bill: margin
+      const worst = worstIn * PRICE_IN + MAX_OUT[mode] * PRICE_OUT;
       if (spent + worst > cap) throw new Stop(`next request could cost up to ${usd(worst)}; spent ${usd(spent)} of ${usd(cap)}: stopped before sending`);
       summary.estimated_input_tokens += estTokens;
+      durable(`${marker(mode, perm.authorization)} image=${w.image.file} worst_case_usd=${worst.toFixed(4)}`);
       const t0 = Date.now();
       const res = await api('/v1/chat/completions', { method: 'POST', timeoutMs: TIMEOUT_MS[mode], body: {
         model: MODEL, messages, max_completion_tokens: MAX_OUT[mode], reasoning_effort: 'low',
@@ -146,35 +168,63 @@ async function main() {
       }
       const cost = pIn * PRICE_IN + pOut * PRICE_OUT;
       spent += cost; summary.prompt_tokens += pIn; summary.completion_tokens += pOut; summary.actual_usd = spent;
+      if (pIn > worstIn) summary.estimate_margin_exceeded = true;
       let parsed = null; let problems = [];
       try { parsed = JSON.parse(unwrap(res.json?.choices?.[0]?.message?.content)); problems = validateExtraction(parsed); } catch { problems = ['answer is not JSON']; }
       const reasoning = tok(u?.completion_tokens_details?.reasoning_tokens);
       log(`call ${summary.calls}: ${w.image.file}: estimate ${estTokens} / actual input ${pIn} tokens, output ${pOut}${reasoning !== null ? ` (reasoning ${reasoning})` : ''}, ${seconds.toFixed(1)} s, ${usd(cost)}, finish ${res.json?.choices?.[0]?.finish_reason ?? '?'}, ${problems.length ? `INVALID: ${problems.slice(0, 3).join('; ')}` : 'schema valid'}`);
-      results.set(`${w.truth.id}#${w.image.position}`, { extraction: problems.length ? null : parsed, problems, seconds, estTokens, pIn, pOut, cost });
+      results.set(`${w.truth.id}#${w.image.position}`, { extraction: problems.length ? null : parsed, problems, seconds, estTokens, pIn, pOut, cost,
+        reasoning, finish: res.json?.choices?.[0]?.finish_reason ?? null, requestId: typeof res.json?.id === 'string' ? res.json.id.slice(0, 100) : null,
+        raw_answer: String(res.json?.choices?.[0]?.message?.content ?? '').slice(0, 60_000) });
+      if (pOut > MAX_OUT[mode]) { summary.provider_cap_exceeded = true; throw new Stop(`provider reported ${pOut} completion tokens above max_completion_tokens ${MAX_OUT[mode]}: the provider limit did not hold; stopped`); }
     }
 
-    // 4. assemble and score each scenario
-    let critical = 0; let invalid = 0;
+    // 4. TECHNICAL CAPABILITY (did the integration work?), reported separately from accuracy
+    const all = [...results.values()];
+    const technical = {
+      model_listed: true, image_input_accepted: all.length === work.length, token_estimate_accepts_images: true,
+      usage_reported: all.every((r) => r.pIn !== null && r.pOut !== null), structured_output_valid: all.every((r) => r.problems.length === 0),
+      finished_normally: all.every((r) => r.finish === 'stop'), provider_cap_held: !summary.provider_cap_exceeded,
+      estimate_within_margin: !summary.estimate_margin_exceeded, estimate_vs_actual_input: `${summary.estimated_input_tokens}/${summary.prompt_tokens}`,
+      seconds: all.map((r) => r.seconds),
+    };
+    summary.technical_result = technical.image_input_accepted && technical.usage_reported && technical.structured_output_valid
+      && technical.finished_normally && technical.provider_cap_held ? 'PASS' : 'FAIL';
+    log('== TECHNICAL CAPABILITY');
+    for (const [k, v] of Object.entries(technical)) log(`      ${k}: ${JSON.stringify(v)}`);
+    log(`      technical result: ${summary.technical_result}`);
+
+    // 5. EXTRACTION ACCURACY (is the transcript right?): a schema-valid answer is not evidence of accuracy
+    log('== EXTRACTION ACCURACY (zero critical failures required; quality metrics reported)');
+    let critical = 0; let unscored = 0; const review = [];
     for (const t of truths) {
       const imgs = t.images.map((im) => ({ position: im.position, sha256: im.sha256, owner_role: t.screenshot_owner_role, extraction: results.get(`${t.id}#${im.position}`)?.extraction ?? null }));
-      if (imgs.some((i) => !i.extraction)) { invalid++; log(`${t.id}: not scored (an image answer was invalid)`); continue; }
+      const raw = t.images.map((im) => {
+        const r = results.get(`${t.id}#${im.position}`);
+        return r ? { position: im.position, raw_answer: r.raw_answer, problems: r.problems, seconds: r.seconds, estimate_tokens: r.estTokens, prompt_tokens: r.pIn,
+          completion_tokens: r.pOut, reasoning_tokens: r.reasoning, finish_reason: r.finish, request_id: r.requestId, cost_usd: +r.cost.toFixed(6) } : null;
+      });
+      if (imgs.some((x) => !x.extraction)) { unscored++; log(`${t.id}: NOT SCORED (an answer was invalid)`); review.push({ scenario: t.id, images: raw, scored: false }); continue; }
       const transcript = assemble(imgs);
       const r = score(t, transcript);
       critical += r.critical.length;
-      log(`${t.id}: ${r.pass ? 'PASS' : 'FAIL'}  ${JSON.stringify(r.metrics)}${r.critical.length ? `  CRITICAL ${JSON.stringify(r.critical)}` : ''}`);
-      if (mode === 'capability') log(`transcript: ${JSON.stringify(transcript)}`);
+      log(`${t.id}: ${r.pass ? 'PASS' : 'FAIL'} ${JSON.stringify(r.metrics)}${r.critical.length ? ` CRITICAL ${JSON.stringify(r.critical)}` : ''}`);
+      review.push({ scenario: t.id, images: raw, transcript, ground_truth_file: `benchmarks/screenshot-extraction/scenarios/${t.id}.json`, score: r, diff: messageDiff(t, transcript) });
     }
-    summary.critical_failures = critical; summary.unscored_scenarios = invalid;
-    summary.result = invalid === 0 ? 'PASS' : 'FAIL';
-    if (mode === 'capability') summary.capability = { model_listed: true, image_input_accepted: true, token_estimate_supports_images: true,
-      structured_output_valid: invalid === 0, estimate_vs_actual_input: `${summary.estimated_input_tokens}/${summary.prompt_tokens}` };
+    summary.critical_failures = critical; summary.unscored_scenarios = unscored;
+    summary.accuracy_result = unscored === 0 && critical === 0 ? 'PASS' : 'FAIL';
+    log(`      accuracy result: ${summary.accuracy_result} (${critical} critical failure(s), ${unscored} unscored)`);
+    summary.result = summary.technical_result;
+    log('RRE_RESULT_JSON_BEGIN');
+    log(JSON.stringify({ schema: 'rre-vision-run/1', mode, prompt_version: EXTRACT_PROMPT_VERSION, model: MODEL, max_completion_tokens: MAX_OUT[mode], technical, review }));
+    log('RRE_RESULT_JSON_END');
   } catch (e) {
     summary.stop = e instanceof Stop ? e.message : 'unexpected error';
     log(`STOPPED: ${summary.stop}`);
   }
   summary.date = new Date().toISOString().slice(0, 10);
   summary.actual_usd = +spent.toFixed(6);
-  log(`RESULT: ${summary.result} — ${summary.calls} paid request(s), ${usd(spent)} computed from reported usage`);
+  log(`RESULT: technical ${summary.technical_result}, accuracy ${summary.accuracy_result} — ${summary.calls} paid request(s), ${usd(spent)} computed from reported usage`);
   log(`LEDGER_RECORD ${JSON.stringify(summary)}`);
   const file = process.env.GITHUB_STEP_SUMMARY;
   if (file) { try { appendFileSync(file, `\n\`\`\`\n${out.join('\n')}\n\`\`\`\n`); } catch { /* optional */ } }

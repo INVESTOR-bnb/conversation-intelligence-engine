@@ -1,5 +1,11 @@
 {
-  "purpose": "Kimi vision benchmark (synthetic screenshots only). Separate from the analysis spending allowance. Records are added by a reviewed commit after each approved run, from the run's LEDGER_RECORD line.",
-  "approved_usd": { "capability": 0.10, "benchmark": 0.90 },
-  "runs": []
+  "purpose": "Kimi vision benchmark (synthetic screenshots only). Separate from the analysis spending allowance. A run needs an authorisation id here (added only by a reviewed commit after the founder approves); runGuard.mjs refuses any id already used in this workflow's GitHub run history. Records are added from each run's LEDGER_RECORD line.",
+  "approved_usd": {
+    "capability": 0.1,
+    "benchmark": 0.9
+  },
+  "runs": [],
+  "authorizations": {
+    "capability": "cap-2026-11-30-1"
+  }
 }

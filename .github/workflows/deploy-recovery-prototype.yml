@@ -325,6 +325,7 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      actions: read # read-only: the vision harness's one-time guard reads this workflow's run history and logs
     defaults:
       run:
         working-directory: recovery-prototype
@@ -383,6 +384,7 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           case "$TARGET" in
             paid-vision-capability) mode=capability ;;

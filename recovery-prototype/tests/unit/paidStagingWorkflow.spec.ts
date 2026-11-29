@@ -153,6 +153,8 @@ test('paid-vision-* targets run only the isolated harness: Kimi key only, synthe
   expect(v).toContain("if: startsWith(inputs.target, 'paid-vision-')");
   expect(v).toContain('KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}');
   expect(v).not.toMatch(/SUPABASE_ACCESS_TOKEN|deploy-analyze-case|paid-staging\.mjs/);
+  expect(v).toContain('GITHUB_TOKEN: ${{ github.token }}'); // read-only (actions: read) for the one-time guard
+  expect(JOB).toMatch(/\n {4}permissions:\n {6}contents: read\n {6}actions: read /);
   expect(v).toMatch(/paid-vision-capability\) mode=capability ;;\n\s+paid-vision-benchmark\) mode=benchmark ;;\n\s+\*\) echo "::error::unknown target"; exit 1 ;;/);
   expect(v).toContain('node benchmarks/screenshot-extraction/kimi-harness.mjs "$mode"');
   const main = steps.find((x) => x.startsWith('Run the chosen paid-staging action'))!;
