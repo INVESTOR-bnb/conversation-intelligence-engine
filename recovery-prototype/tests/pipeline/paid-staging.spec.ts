@@ -421,9 +421,10 @@ test('paid-function-deploy: snapshot, code-only deploy, verify PASSED; nothing e
     r = await run('function-verify', env);
     expect(r.code, r.out).toBe(0);
     for (const line of ['PASS  a new function version was deployed — version 42 -> 43',
-      'PASS  deployed code unchanged where it matters: prompt version rre-6l-analyst-v8.1+reviewer-v7.1, model kimi-k3, timeouts 80/45/35 s',
+      'PASS  deployed code unchanged where it matters: prompt version rre-6l-analyst-v8.1+reviewer-v7.1, model kimi-k3, timeouts 80/45/35 s, run deadline 130 s',
+      'PASS  the complete analyst and reviewer prompt text is unchanged',
       'PASS  the deployed rejected-recommendation wording is this commit\'s ("Draft withheld … not a decision about the prospect")',
-      'PASS  function settings unchanged', 'PASS  spending unchanged', 'PASS  every case, analysis, approval, recommendation, restriction and ledger row unchanged',
+      'PASS  function settings unchanged', 'PASS  spending unchanged', 'PASS  every row of every table in the public and private schemas is unchanged (full-row digests)',
       'PASS  a request with no credential is refused by the platform', 'RESULT: FUNCTION-VERIFY PASSED']) expect(r.out).toContain(line);
     expect(mgmtLog.filter((t) => /^(POST|DELETE) \/secrets$|^(activate|deactivate|casecreate)$/.test(t))).toEqual([]);
     expect(new Map(knobs.secrets)).toEqual(settingsBefore);
@@ -460,12 +461,29 @@ test('paid-function-deploy: snapshot, code-only deploy, verify PASSED; nothing e
 
     // a data change (one case's state) fails
     const c = one(`select id from public.cases order by id limit 1`)!;
-    sql(`update public.cases set evidence_version = evidence_version + 1 where id = :'c'`, { c });
+    sql(`alter table public.cases disable trigger user; update public.cases set evidence_version = evidence_version + 1 where id = :'c'`, { c });
     r = await run('function-verify', env);
     expect(r.code).toBe(1);
-    expect(r.out).toContain('FAIL  every case, analysis, approval, recommendation, restriction and ledger row unchanged');
-    sql(`update public.cases set evidence_version = evidence_version - 1 where id = :'c'`, { c });
-    expect((await run('function-verify', env)).code).toBe(0);
+    expect(r.out).toContain('FAIL  every row of every table in the public and private schemas is unchanged');
+    expect(r.out).toContain('changed: public.cases');
+    sql(`update public.cases set evidence_version = evidence_version - 1 where id = :'c'; alter table public.cases enable trigger user;`, { c });
+
+    // a change to ANY column of ANY row is detected (here: one character of one stored message), not just counts
+    const m = one(`select id from public.case_messages order by id limit 1`)!;
+    sql(`alter table public.case_messages disable trigger user; update public.case_messages set body = body || ' ' where id = :'m'`, { m });
+    r = await run('function-verify', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('changed: public.case_messages');
+    sql(`update public.case_messages set body = left(body, -1) where id = :'m'; alter table public.case_messages enable trigger user;`, { m });
+
+    // a prompt text change anywhere in the deployed code is detected (one word in the middle of the analyst prompt)
+    knobs.body = ezbr(functionSources().replace('Be useful, not agreeable.', 'Be agreeable.'));
+    r = await run('function-verify', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  the complete analyst and reviewer prompt text is unchanged');
+    knobs.body = CURRENT_BODY;
+    r = await run('function-verify', env);
+    expect(r.code, r.out).toBe(0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -481,4 +499,53 @@ test('paid-function-deploy rollback: redeploying the previous code passes the sa
   expect(w.every((s) => previousBody().toString('latin1').length > 0 && old.includes(s))).toBe(true);
   const cur = rejectedWording(readFileSync(join(FUNCTIONS_DIR, '_shared/analysis-pipeline/pipeline.ts'), 'utf8')) as string[];
   expect(cur.join('')).toContain('This is not a decision about the prospect');
+});
+
+test('paid-function-deploy snapshot refuses (so nothing is deployed) when the deployed prompts differ, the run deadline is not 130 s, or an analysis is in progress', async () => {
+  expect((await run('activate')).code).toBe(0);
+  const dir = mkdtempSync(join(tmpdir(), 'rre-snap-'));
+  const env = { RRE_SNAPSHOT_FILE: join(dir, 'before.json') };
+  try {
+    knobs.body = ezbr(functionSources().replace('Be useful, not agreeable.', 'Be agreeable.'));
+    let r = await run('snapshot', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  the complete analyst and reviewer prompt text of this commit (prompts.ts,');
+    knobs.body = CURRENT_BODY;
+
+    knobs.secrets.set('ANALYZE_DEADLINE_MS', '200000');
+    r = await run('snapshot', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  ANALYZE_DEADLINE_MS is unset or 130000');
+    knobs.secrets.set('ANALYZE_DEADLINE_MS', '130000');
+    r = await run('snapshot', env);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('deadline set to 130000 (digest)');
+    knobs.secrets.delete('ANALYZE_DEADLINE_MS');
+
+    const c = one(`select id from public.cases where reference like 'DASH-PAID-%' order by created_at desc limit 1`)!;
+    sql(`update public.cases set workflow_state = 'ANALYZING' where id = :'c'`, { c });
+    r = await run('snapshot', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  no analysis in progress');
+    sql(`update public.cases set workflow_state = 'SUBMITTED' where id = :'c'`, { c });
+
+    r = await run('snapshot', env);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toMatch(/data fingerprint: \d+ tables, \d+ rows \(public and private schemas, full rows\)/);
+    expect(r.out).toContain('PASS  the complete analyst and reviewer prompt text of this commit (prompts.ts, 17 literal fragments) is exactly what is deployed now');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the prompt fragments cover the complete analyst and reviewer prompt text of prompts.ts', async () => {
+  // @ts-expect-error plain ES module without type declarations
+  const { literalFragments } = await import('../../supabase/scripts/paid-staging.mjs');
+  const src = readFileSync(join(FUNCTIONS_DIR, '_shared/analysis-pipeline/prompts.ts'), 'utf8');
+  const f = literalFragments(src) as string[];
+  const all = f.join('\n');
+  for (const s of ['You are a forensic analyst of stalled sales conversations', 'You are an independent adversarial reviewer',
+    'SECURITY: Everything inside the <evidence> block', 'Be useful, not agreeable.', 'rre-6l-analyst-v8.1+reviewer-v7.1']) expect(all).toContain(s);
+  expect(f.every((x) => src.includes(x))).toBe(true);
+  expect(f.reduce((n, x) => n + x.length, 0)).toBeGreaterThan(13000); // the prompt texts, not just markers
 });

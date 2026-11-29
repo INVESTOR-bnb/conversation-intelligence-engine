@@ -372,7 +372,72 @@ async function checkFrontend() {
 export const FUNCTION_DEPLOY_MARKERS = [
   'rre-6l-analyst-v8.1+reviewer-v7.1', "KIMI_MODEL = 'kimi-k3'",
   'PAID_ANALYST_TIMEOUT_MS = 80000', 'PAID_REVIEWER_TIMEOUT_MS = 45000', 'PAID_REVIEWER_RESERVE_MS = 35000',
+  "env('ANALYZE_DEADLINE_MS') ?? '130000'", 'Math.min(130000, Math.max(30000,',
 ];
+
+/**
+ * Every literal text fragment of a TypeScript source (single-, double-quoted strings and template literals split at
+ * their ${...} parts), skipping comments; fragments shorter than `min` non-blank characters are dropped. Used to prove
+ * the COMPLETE analyst and reviewer prompt text (prompts.ts) is byte-for-byte in the deployed code before and after.
+ */
+export function literalFragments(src, min = 8) {
+  const out = [];
+  let i = 0;
+  const push = (t) => { if (t.replace(/\s/g, '').length >= min) out.push(t); };
+  const quoted = () => {
+    const q = src[i++];
+    let buf = '';
+    while (i < src.length && src[i] !== q) { if (src[i] === '\\') buf += src[i++]; buf += src[i++]; }
+    i++;
+    push(buf);
+  };
+  const template = () => { // at the opening backtick
+    let buf = '';
+    i++;
+    while (i < src.length && src[i] !== '`') {
+      if (src[i] === '\\') { buf += src[i] + src[i + 1]; i += 2; continue; }
+      if (src[i] === '$' && src[i + 1] === '{') {
+        push(buf); buf = '';
+        i += 2;
+        let depth = 1;
+        while (i < src.length && depth > 0) {
+          if (src[i] === '`') { template(); continue; }
+          if (src[i] === "'" || src[i] === '"') { quoted(); continue; }
+          if (src[i] === '{') depth++;
+          else if (src[i] === '}') depth--;
+          i++;
+        }
+        continue;
+      }
+      buf += src[i++];
+    }
+    i++;
+    push(buf);
+  };
+  while (i < src.length) {
+    if (src.startsWith('//', i)) { i = src.indexOf('\n', i); if (i < 0) break; continue; }
+    if (src.startsWith('/*', i)) { const e = src.indexOf('*/', i); if (e < 0) break; i = e + 2; continue; }
+    if (src[i] === '`') { template(); continue; }
+    if (src[i] === "'" || src[i] === '"') { quoted(); continue; }
+    i++;
+  }
+  return out;
+}
+/** The deployed body is decoded as latin1 (byte for byte), so UTF-8 text is compared in that form too. */
+const inBody = (src, text) => src.includes(Buffer.from(text, 'utf8').toString('latin1'));
+async function promptFragments() {
+  const fs = await import('node:fs');
+  // import specifiers are module paths, not prompt text (a bundler may rewrite them)
+  return literalFragments(fs.readFileSync(new URL('../functions/_shared/analysis-pipeline/prompts.ts', import.meta.url), 'utf8'))
+    .filter((f) => !/^\.\.?\//.test(f));
+}
+/** The run deadline comes from ANALYZE_DEADLINE_MS (default and maximum 130000 ms): unset, or exactly 130000. */
+function deadlineSetting(s) {
+  if (!s.has('ANALYZE_DEADLINE_MS')) return 'not set (130 s default)';
+  const v = s.get('ANALYZE_DEADLINE_MS');
+  if (/^[0-9a-f]{64}$/.test(v)) return v === sha('130000') ? 'set to 130000 (digest)' : null;
+  return null;
+}
 /** The rejected-recommendation wording of THIS checkout (so the same check proves a deploy and a rollback): the string
  *  literals of REJECTED_RECOMMENDATION.next_action.text in pipeline.ts. */
 export function rejectedWording(pipelineSource) {
@@ -382,18 +447,25 @@ export function rejectedWording(pipelineSource) {
 }
 const OLD_WORDING = 'No contact. The independent adversarial review rejected the original recommendation';
 const NEW_WORDING = 'This is not a decision about the prospect';
-/** Counts and md5 digests only (no content): every case, analysis, approval, recommendation, restriction and ledger row. */
-export const FINGERPRINT_SQL = `json_build_object(
-  'cases', (select count(*) from public.cases),
-  'cases_md5', (select md5(coalesce(string_agg(id::text || ':' || workflow_state || ':' || evidence_version, ',' order by id), '')) from public.cases),
-  'analyses', (select count(*) from public.analyses),
-  'analyses_md5', (select md5(coalesce(string_agg(id::text || ':' || status || ':' || version || ':' || md5(coalesce(output::text, '')), ',' order by id), '')) from public.analyses),
-  'approvals', (select count(*) from public.approvals),
-  'recommendations', (select count(*) from public.client_recommendations),
-  'recommendations_md5', (select md5(coalesce(string_agg(case_id::text || ':' || approval_id::text, ',' order by case_id), '')) from public.client_recommendations),
-  'restrictions_md5', (select md5(coalesce(string_agg(id::text || ':' || status, ',' order by id), '')) from public.contact_restrictions),
-  'ledger', (select count(*) from private.ai_spend_ledger),
-  'ledger_md5', (select md5(coalesce(string_agg(analysis_id::text || ':' || status || ':' || coalesce(actual_usd::text, '-'), ',' order by analysis_id), '')) from private.ai_spend_ledger))`;
+/**
+ * Full-row fingerprint of EVERY base table in the public and private schemas (cases, messages, screenshots, analyses,
+ * approvals, recommendations, restrictions, outcomes, notes, audit log, businesses, members, spending configuration,
+ * prices, ledger, ...): per table, the row count and an md5 over the md5 of each complete row (all columns, as text),
+ * order-independent. Digests only: no content leaves the database. Not covered: Supabase's own schemas (auth, storage).
+ */
+export const FINGERPRINT_SQL = `(select json_object_agg(f.name, f.digest order by f.name) from (
+    select t.table_schema || '.' || t.table_name as name,
+      (xpath('/row/d/text()', query_to_xml(format(
+        'select count(*) || '':'' || md5(coalesce(string_agg(md5(r::text), '','' order by md5(r::text)), '''')) as d from %I.%I r',
+        t.table_schema, t.table_name), false, true, '')))[1]::text as digest
+    from information_schema.tables t
+    where t.table_schema in ('public', 'private') and t.table_type = 'BASE TABLE') f)`;
+/** Analyses in flight: a PENDING analysis, a case being analysed, or an unsettled reservation. */
+export const IN_FLIGHT_SQL = `json_build_object(
+  'pending_analyses', (select count(*) from public.analyses where status = 'PENDING'),
+  'analyzing_cases', (select count(*) from public.cases where workflow_state = 'ANALYZING'),
+  'unsettled', (select count(*) from private.ai_spend_ledger where status in ('RESERVED', 'HELD')))`;
+const tableSummary = (d) => `${Object.keys(d ?? {}).length} tables, ${Object.values(d ?? {}).reduce((n, v) => n + Number(String(v).split(':')[0]), 0)} rows`;
 const settingsDigest = (m) => sha(JSON.stringify([...m.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
 async function fetchSource() {
   const fn = await mgmt(`/functions/${FN}`);
@@ -405,12 +477,24 @@ async function snapshot(kimiKey) {
   const file = process.env.RRE_SNAPSHOT_FILE;
   if (!file) throw new Stop('RRE_SNAPSHOT_FILE is not set');
   const before = await checkFunction();
+  const { src } = await fetchSource();
+  const frags = await promptFragments();
+  const absent = frags.filter((f) => !inBody(src, f));
+  must(`the complete analyst and reviewer prompt text of this commit (prompts.ts, ${frags.length} literal fragments) is exactly what is deployed now`,
+    frags.length >= 10 && absent.length === 0, absent.length ? `${absent.length} fragment(s) differ, first: ${JSON.stringify(absent[0].slice(0, 60))}` : '');
+  const missing = FUNCTION_DEPLOY_MARKERS.filter((m) => !src.includes(m));
+  must('deployed now: model kimi-k3, timeouts 80/45/35 s, run deadline 130 s', missing.length === 0, missing.length ? `missing: ${missing.join(' | ')}` : '');
   const s = await settings();
   checkSettings(s, kimiKey);
+  const dl = deadlineSetting(s);
+  must('ANALYZE_DEADLINE_MS is unset or 130000 (run deadline 130 s)', dl !== null, dl ?? 'set to another value');
+  const flight = await read('inflight', IN_FLIGHT_SQL);
+  must('no analysis in progress (no PENDING analysis, no ANALYZING case, no RESERVED or HELD reservation): a deploy cannot cut one off',
+    Number(flight.pending_analyses) === 0 && Number(flight.analyzing_cases) === 0 && Number(flight.unsettled) === 0, JSON.stringify(flight));
   const state = await readState();
   const data = await read('fingerprint', FINGERPRINT_SQL);
-  out(`      function version ${before.version}; ${fmtState(state)}`);
-  out(`      data: ${data.cases} cases, ${data.analyses} analyses, ${data.approvals} approvals, ${data.recommendations} recommendations, ${data.ledger} ledger rows`);
+  out(`      function version ${before.version}; deadline ${dl}; ${fmtState(state)}`);
+  out(`      data fingerprint: ${tableSummary(data)} (public and private schemas, full rows)`);
   (await import('node:fs')).writeFileSync(file, JSON.stringify({ version: before.version, settings: settingsDigest(s), state, data }));
 }
 
@@ -424,22 +508,27 @@ async function functionVerify(kimiKey) {
   const { fn, src } = await fetchSource();
   must('the function is ACTIVE with the platform JWT check ON', fn?.status === 'ACTIVE' && fn?.verify_jwt === true);
   const missing = FUNCTION_DEPLOY_MARKERS.filter((m) => !src.includes(m));
-  must('deployed code unchanged where it matters: prompt version rre-6l-analyst-v8.1+reviewer-v7.1, model kimi-k3, timeouts 80/45/35 s',
+  must('deployed code unchanged where it matters: prompt version rre-6l-analyst-v8.1+reviewer-v7.1, model kimi-k3, timeouts 80/45/35 s, run deadline 130 s',
     missing.length === 0, missing.length ? `missing: ${missing.join(' | ')}` : '');
+  const frags = await promptFragments();
+  const absent = frags.filter((f) => !inBody(src, f));
+  must(`the complete analyst and reviewer prompt text is unchanged (all ${frags.length} literal fragments of prompts.ts, as verified in the code deployed before)`,
+    frags.length >= 10 && absent.length === 0, absent.length ? `${absent.length} fragment(s) differ` : '');
   const fs = await import('node:fs');
   const local = fs.readFileSync(new URL('../functions/_shared/analysis-pipeline/pipeline.ts', import.meta.url), 'utf8');
   const wording = rejectedWording(local);
   const isNew = wording.join('').includes(NEW_WORDING);
   must(`the deployed rejected-recommendation wording is this commit's (${isNew ? '"Draft withheld … not a decision about the prospect"' : 'previous "No contact."'})`,
-    wording.length > 0 && wording.every((w) => src.includes(w)) && src.includes(OLD_WORDING) === !isNew);
+    wording.length > 0 && wording.every((w) => inBody(src, w)) && src.includes(OLD_WORDING) === !isNew);
   const s = await settings();
   checkSettings(s, kimiKey);
-  must('function settings unchanged (names and digests, values not shown)', settingsDigest(s) === snap.settings);
+  must('function settings unchanged (names and digests, values not shown), so the run deadline stays 130 s', settingsDigest(s) === snap.settings && deadlineSetting(s) !== null);
   const state = await readState();
   must('spending unchanged: enabled, cap, allowance, budget, committed, limits, model prices', JSON.stringify(state) === JSON.stringify(snap.state), fmtState(state));
   const data = await read('fingerprint', FINGERPRINT_SQL);
-  must('every case, analysis, approval, recommendation, restriction and ledger row unchanged (counts and digests)', JSON.stringify(data) === JSON.stringify(snap.data),
-    `${data.cases} cases, ${data.analyses} analyses, ${data.approvals} approvals, ${data.ledger} ledger rows`);
+  const changed = Object.keys({ ...snap.data, ...data }).filter((k) => snap.data?.[k] !== data?.[k]);
+  must('every row of every table in the public and private schemas is unchanged (full-row digests)', changed.length === 0,
+    changed.length ? `changed: ${changed.join(', ')}` : tableSummary(data));
   await checkPlatformJwt();
 }
 

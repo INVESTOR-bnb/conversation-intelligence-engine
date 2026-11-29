@@ -23,14 +23,31 @@ Unchanged (no file changed between `75c8102` and the deploy commit): analyst and
 activation and may create a synthetic case, so it is not used. `paid-function-deploy`:
 1. `paid-gate` (no secret): manual dispatch, this branch, `expected_sha` = branch head, protected environment.
 2. `paid-staging` waits for the founder's approval of the `staging-paid` environment.
-3. **Snapshot (read-only):** the deployed function must already be the reviewed version; records its version, a digest
-   of the function settings, the spending state, and counts/md5 digests of every case, analysis, approval,
-   recommendation, restriction and ledger row.
+3. **Snapshot (read-only); refuses before anything is deployed unless:** the deployed function is the reviewed version;
+   the **complete analyst and reviewer prompt text** of this commit (every literal text fragment of `prompts.ts`: both
+   system prompts, the security preamble, the evidence wrappers and the task lines, about 13,700 characters) is present
+   byte for byte in the code deployed now; model `kimi-k3`, timeouts 80/45/35 s and the 130 s run deadline (code default
+   and cap 130000 ms; function setting `ANALYZE_DEADLINE_MS` unset or exactly 130000) are in place; no analysis is in
+   progress (no PENDING analysis, no ANALYZING case, no RESERVED or HELD reservation). It then records the function
+   version, a digest of the function settings, the spending state, and a **full-row fingerprint of every table in the
+   `public` and `private` schemas** (per table: row count and an md5 over the md5 of each complete row, all columns).
 4. **Deploy:** `deploy-analyze-case-2a6d.sh` — only `analyze-case`, JWT check ON, settings untouched.
-5. **Verify (read-only):** new function version; prompt version, model and the three timeouts present unchanged in the
-   deployed code; the deployed wording equals the checked-out commit's; settings digest, spending state and the data
-   fingerprint identical to the snapshot; a request without credentials is refused by the platform. No provider
-   call, no analysis.
+5. **Verify (read-only):** new function version; the same prompt text, model, timeouts and deadline checks on the newly
+   deployed code; the deployed rejected-recommendation wording equals the checked-out commit's; settings digest, spending
+   state and every table fingerprint identical to the snapshot; a request without credentials is refused by the
+   platform. No provider call, no analysis.
+
+What the fingerprint does and does not cover: every row and every column of every base table in `public` and `private`
+(cases, messages, screenshots, analyses, approvals, recommendations, restrictions, outcomes, notes, audit log,
+businesses, members, spending configuration, prices, ledger). Not covered: Supabase's own `auth` and `storage` schemas
+(sign-ins write there) and the function's code itself (checked separately above). Prompt check limit: it compares the
+literal text of `prompts.ts`, not the code between the literals; `prompts.ts` is byte-identical between `75c8102` and
+the deploy commit (git), and its text is proven identical to the deployed code before the deploy.
+
+Concurrency: during the run (about 2 minutes after the environment approval) nobody may submit a case, approve, release,
+analyse, record an outcome or change settings. Any such write changes a fingerprint, and the verification FAILS (a false
+alarm, not damage). Viewing pages and signing in write nothing in these schemas. An analysis already running stops the
+run before the deploy.
 If step 5 fails after step 4, the code is deployed but nothing else was changed: report it and decide on rollback.
 
 ## Rollback (separate approval)
