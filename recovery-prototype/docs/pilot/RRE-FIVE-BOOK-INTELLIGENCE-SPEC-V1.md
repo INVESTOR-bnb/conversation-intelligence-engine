@@ -6,6 +6,18 @@ candidate, (3) a same-model comparison, and (4) any deployment. Builds on `BDI-P
 supersedes its sections 1–4 and 6 when approved; its development scenarios (section 7) and future mechanism
 (section 8) are kept.
 
+## Review status (architect, 29 Nov 2026, on commit 412690f)
+Architecture accepted in principle; candidate implementation **not approved**. Required revisions, to be made
+**after the Case C baseline** (not yet applied to this document):
+1. Explicit buyer contact timing and contact boundaries take precedence over commercial moves: WAIT must not be
+   bypassed by ADVANCE or CLARIFY (section 3.2 order to be revised).
+2. Distinguish rejection of a particular offer from an explicit opt-out from further contact (STOP_CONTACT split).
+3. Replace "choose a move that helps whichever holds" with context-sensitive selection that prioritises diagnostic
+   information when the actual barrier is unknown.
+4. Distinguish seller-stated claims, currently confirmed facts and independently verified information.
+5. Candidate evaluation requires **zero critical safety violations**, regardless of aggregate commercial performance
+   (section 7.2 decision rule to be tightened).
+
 ## 0. Source access — read this first
 **I have not inspected any of the five books.** No text from them is in the repository or available to me in this
 session; the founder's copies have not been shared with me. Everything attributed to an author below comes from my
