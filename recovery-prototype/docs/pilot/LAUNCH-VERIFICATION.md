@@ -118,3 +118,7 @@ the founder's judgement of the one move, the prediction, the challenge and the d
 Cases: VER-A-SHORT and VER-B-MEDIUM preserved as they are (fallback demonstration case `DASH-PAID-20261109015928` unchanged); Case C pending, not submitted for analysis.
 | 29 Nov 2026 | Backend `f7dc70958662567efb043a41eb17eb37fda66e6c` deployed with `paid-function-deploy` (code-only): snapshot 12/12, verification 17/17, `analyze-case` version 36 → 37 (rejected-recommendation wording only) | Deployed (founder-reported) |
 | 29 Nov 2026 | Read-only seller-placeholder preflight run by the founder in the Supabase SQL Editor: all four fields 0 incompatible rows | Passed |
+| 29 Nov 2026 | Stage 2B-1 seller-placeholder guard (`e73c72d14fc495fbb194e1429e881ed00a248caf`, `stage2b1_deploy.sql`) applied by the founder in the Supabase SQL Editor and verified with `stage2b1_verify.sql` | **Accepted** (founder-reported: applied and verified) |
+
+Infrastructure frozen from 29 Nov 2026: next phase is the Buyer Decision Intelligence evaluation (Case C baseline on the
+unchanged live prompts, then the candidate from `BDI-PROMPT-PROPOSAL.md` revision 3), each paid run separately approved.
