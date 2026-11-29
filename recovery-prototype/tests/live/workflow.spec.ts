@@ -391,3 +391,27 @@ test('an unresolved [SELLER: …] placeholder cannot be approved from the form',
   await expect(decision.getByText('Replace the [SELLER: …] placeholder with the confirmed fact before approving.')).toBeVisible();
   expect(mock.recommendations.get(CASE)).toBeUndefined();
 });
+
+// ---------------------------------------------------------------- screenshot safeguard (until extraction exists)
+test('screenshot safeguard: a business cannot choose screenshots (notice shown); pasted text still works', async ({ page }) => {
+  await login(page, 'client');
+  const form = page.locator('form', { has: page.getByRole('heading', { name: 'New case' }) });
+  await expect(form.getByRole('button', { name: 'Upload screenshots' })).toBeDisabled();
+  await expect(form.getByTestId('screenshot-unavailable')).toHaveText('Screenshot reading is coming soon. Please paste the conversation text for now.');
+  await expect(form.getByRole('button', { name: 'Paste conversation' })).toBeEnabled();
+  await expect(form.getByLabel('Pasted conversation')).toBeVisible();
+});
+
+test('screenshot safeguard: the founder cannot start a paid analysis of a screenshot case; nothing is sent; text cases unchanged', async ({ page }) => {
+  const c = mock.cases.find((x) => x.id === CASE)!;
+  c.conversation_source = 'SCREENSHOTS';
+  await login(page, 'founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  await expect(page.getByTestId('run-analysis')).toHaveAttribute('data-gate', 'screenshots-only');
+  await expect(page.getByTestId('run-analysis-screenshots')).toContainText('The AI can read pasted text only, so a paid analysis cannot run (nothing is started or charged)');
+  await expect(page.getByRole('button', { name: 'Run paid analysis' })).toHaveCount(0);
+  expect(mock.functionCalls).toEqual([]);
+  c.conversation_source = 'TEXT';
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Run paid analysis' })).toBeVisible();
+});

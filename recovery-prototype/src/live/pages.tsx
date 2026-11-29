@@ -12,6 +12,7 @@ import { navigate, safeNext } from './router';
 import { DRAFT_KEY, FounderScreenshots, releaseShots, resultMessage, ResumeDraft, ScreenshotPicker } from './screenshotUi';
 import { completeScreenshotCase, fetchStatus, type ShotState } from './screenshotUpload';
 import { SHOT_MESSAGES, summarizeStatus, type ProcessedShot } from './screenshots';
+import { SCREENSHOT_TEXT, screenshotUploadEnabled } from './workflow';
 import { ClientCasePage, FounderCaseTimeline, FounderDecision, FounderRunAnalysis } from './workflowUi';
 
 export const MIN_PASSWORD_LENGTH = 10;
@@ -494,7 +495,7 @@ export function FounderCasePage({ caseId }: { caseId: string }) {
               {conversation === null ? <EmptyState title="No pasted conversation." /> : <pre className="message-card prospect" data-testid="case-conversation">{conversation}</pre>}
             </Card>
           )}
-          <FounderRunAnalysis caseId={row.id} workflowState={row.workflow_state} onDone={refresh} />
+          <FounderRunAnalysis caseId={row.id} workflowState={row.workflow_state} conversationSource={row.conversation_source} onDone={refresh} />
           <FounderAnalysis key={`analysis-${reload}`} caseId={row.id} evidenceVersion={row.evidence_version} />
           {row.workflow_state === 'AWAITING_ADMIN_REVIEW' && <FounderDecision key={`decision-${reload}`} caseId={row.id} evidenceVersion={row.evidence_version} onDone={refresh} />}
           <FounderCaseTimeline key={`timeline-${reload}`} caseId={row.id} currency={row.businesses?.currency ?? 'NGN'} />
@@ -618,6 +619,7 @@ function NewCaseForm({ onSaved }: { onSaved: () => Promise<void> }) {
   const requestId = useRef(newRequestId());
   const { profile } = useAuth();
   const [mode, setMode] = useState<'TEXT' | 'SCREENSHOTS'>('TEXT');
+  const [screenshotsOn] = useState(() => screenshotUploadEnabled(typeof window === 'undefined' ? null : window.localStorage));
   const [shots, setShots] = useState<ProcessedShot[]>([]);
   const [shotStates, setShotStates] = useState<Record<string, ShotState>>({});
   const [startOver, setStartOver] = useState(false);
@@ -767,8 +769,9 @@ function NewCaseForm({ onSaved }: { onSaved: () => Promise<void> }) {
       </Field>
       <div className="mode-toggle" role="group" aria-label="How will you share the conversation?">
         <button type="button" className={`btn btn-small ${mode === 'TEXT' ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={mode === 'TEXT'} disabled={busy} onClick={() => setMode('TEXT')}>Paste conversation</button>
-        <button type="button" className={`btn btn-small ${mode === 'SCREENSHOTS' ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={mode === 'SCREENSHOTS'} disabled={busy} onClick={() => setMode('SCREENSHOTS')}>Upload screenshots</button>
+        <button type="button" className={`btn btn-small ${mode === 'SCREENSHOTS' ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={mode === 'SCREENSHOTS'} disabled={busy || !screenshotsOn} onClick={() => setMode('SCREENSHOTS')}>Upload screenshots</button>
       </div>
+      {!screenshotsOn && <p className="muted small" data-testid="screenshot-unavailable">{SCREENSHOT_TEXT.businessNotice}</p>}
       {mode === 'TEXT' ? (
         <Field label="Pasted conversation" hint="Paste a sample WhatsApp conversation, oldest message first. No real customer chats." error={errors.conversation}>
           {(id, d) => <textarea id={id} aria-describedby={d} rows={8} value={form.conversation} onChange={set('conversation')} />}

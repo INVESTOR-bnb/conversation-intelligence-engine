@@ -178,3 +178,19 @@ export function actionErrorMessage(err: unknown): string {
   if (/^VALIDATION: (.+)/.test(msg)) return `Not accepted: ${msg.replace(/^VALIDATION: /, '')}.`;
   return caseErrorMessage(err);
 }
+
+// ---------------------------------------------------------------- screenshot cases (safeguard until extraction exists)
+/**
+ * Paid analysis reads pasted text only. Until screenshot extraction is built, new screenshot submissions are
+ * switched off for businesses and the founder cannot start a paid analysis of a screenshot case (the server would
+ * refuse it anyway, before any spending: PAID_PROVIDER_TEXT_ONLY). The screenshot upload code stays for the
+ * extraction phase; a developer preview can switch it on in one browser (localStorage key below).
+ */
+export const SCREENSHOT_PREVIEW_KEY = 'rre.preview.screenshot-upload';
+export const SCREENSHOT_TEXT = {
+  businessNotice: 'Screenshot reading is coming soon. Please paste the conversation text for now.',
+  founderBlocked: 'This case has screenshots only. The AI can read pasted text only, so a paid analysis cannot run (nothing is started or charged). Ask the business to submit the conversation as pasted text.',
+} as const;
+export function screenshotUploadEnabled(storage: Pick<Storage, 'getItem'> | null): boolean {
+  try { return storage?.getItem(SCREENSHOT_PREVIEW_KEY) === '1'; } catch { return false; }
+}

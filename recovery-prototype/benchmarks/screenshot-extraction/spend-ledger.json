@@ -1,0 +1,5 @@
+{
+  "purpose": "Kimi vision benchmark (synthetic screenshots only). Separate from the analysis spending allowance. Records are added by a reviewed commit after each approved run, from the run's LEDGER_RECORD line.",
+  "approved_usd": { "capability": 0.10, "benchmark": 0.90 },
+  "runs": []
+}

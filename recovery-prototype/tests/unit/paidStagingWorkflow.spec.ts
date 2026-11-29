@@ -35,7 +35,7 @@ test('manual only: no push, pull request, fork, schedule or other trigger; read-
   expect(FILE).toMatch(/^permissions:\n {2}contents: read$/m);
   expect(FILE).not.toMatch(/:\s*write\b/);
   for (const job of [GATE, JOB]) expect(job).toMatch(/\n {4}permissions:\n {6}contents: read\n/);
-  expect(FILE).toContain('options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy]');
+  expect(FILE).toContain('options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark]');
   expect(FILE).toMatch(/expected_sha:\n {8}description: [^\n]+\n {8}type: string\n/);
 });
 
@@ -63,6 +63,7 @@ test('the gate job has no environment and no secret; secrets exist only in the p
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // snapshot before a code-only deploy (read-only)
     'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}', //                   compared by digest only
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}',
+    'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}', // vision harness: the Kimi key only, no Supabase token
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}',
     'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}',
   ]);
@@ -144,4 +145,17 @@ test('paid-function-deploy is code-only: read-only snapshot, the plain deploy sc
   expect(steps[d]).toContain('run: bash supabase/scripts/deploy-analyze-case-2a6d.sh\n');
   expect(steps[d]).not.toMatch(/--set-fake|--rollback/);
   expect(JOB).toContain('paid-function-deploy) action=function-verify ;;');
+});
+
+test('paid-vision-* targets run only the isolated harness: Kimi key only, synthetic screenshots, the main action skipped', () => {
+  const steps = JOB.split('\n      - name: ').slice(1);
+  const v = steps.find((x) => x.startsWith('Run the Kimi vision harness'))!;
+  expect(v).toContain("if: startsWith(inputs.target, 'paid-vision-')");
+  expect(v).toContain('KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}');
+  expect(v).not.toMatch(/SUPABASE_ACCESS_TOKEN|deploy-analyze-case|paid-staging\.mjs/);
+  expect(v).toMatch(/paid-vision-capability\) mode=capability ;;\n\s+paid-vision-benchmark\) mode=benchmark ;;\n\s+\*\) echo "::error::unknown target"; exit 1 ;;/);
+  expect(v).toContain('node benchmarks/screenshot-extraction/kimi-harness.mjs "$mode"');
+  const main = steps.find((x) => x.startsWith('Run the chosen paid-staging action'))!;
+  expect(main).toContain("if: ${{ !startsWith(inputs.target, 'paid-vision-') }}");
+  expect(GATE).toContain('tests/unit/kimiVisionHarness.spec.ts tests/unit/screenshotBenchmark.spec.ts');
 });

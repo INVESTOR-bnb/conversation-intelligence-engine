@@ -91,7 +91,7 @@ export function score(truth, transcript) {
 export function perfectTranscript(truth) {
   return {
     schema: 'rre-transcript/1', screenshot_owner_role: truth.screenshot_owner_role, chat_type: truth.chat_type,
-    images: truth.images.map((im) => ({ position: im.position, sha256: im.sha256, theme: truth.theme, readable: 'YES' })),
+    images: truth.images.map((im) => ({ position: im.position, sha256: im.sha256, owner_role: truth.screenshot_owner_role, theme: truth.theme, readable: 'YES' })),
     messages: truth.expected_messages.map((e) => ({
       seq: e.seq, side: e.side, speaker: e.speaker, sender_label: e.sender_label, text: e.fully_visible === false ? visiblePart(e) : e.text,
       time_raw: e.fully_visible === false && e.flags.includes('CROPPED_BOTTOM') ? null : e.time_raw, date_label: e.date_label, kind: e.kind,

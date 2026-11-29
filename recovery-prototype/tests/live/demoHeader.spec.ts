@@ -40,6 +40,9 @@ test('business: the sample-only rule sits in the submission form, for pasted tex
   await expect(form.getByTestId('demo-submit-rule')).toContainText('Use sample conversations only');
   await expect(form.getByTestId('demo-submit-rule')).toContainText('never paste or upload a real customer');
   await expect(form).toContainText('No real customer chats.');
+  await expect(form.getByRole('button', { name: 'Upload screenshots' })).toBeDisabled(); // switched off until extraction exists
+  await page.evaluate(() => window.localStorage.setItem('rre.preview.screenshot-upload', '1'));
+  await page.reload();
   await form.getByRole('button', { name: 'Upload screenshots' }).click();
   await expect(form).toContainText('Sample screenshots only');
   await expect(form.getByText('Demo workspace · sample conversations only')).toBeVisible(); // right above Submit

@@ -16,6 +16,10 @@
 #   paid-deactivate                spending OFF (the Kimi key is kept)
 #   paid-deactivate-and-remove-key spending OFF and the paid provider settings deleted
 #   paid-diagnose                  read-only: stored metadata of the latest synthetic analysis (no content)
+#   paid-vision-capability         Kimi vision harness: ONE synthetic screenshot (hard cap USD 0.10); Kimi key only,
+#                                  no Supabase access, no analysis; benchmarks/screenshot-extraction/kimi-harness.mjs
+#   paid-vision-benchmark          the same for all 13 synthetic screenshots (hard cap USD 0.90), only after a
+#                                  capability PASS recorded in benchmarks/screenshot-extraction/spend-ledger.json
 #   paid-function-deploy           CODE-ONLY analyze-case deploy: read-only snapshot → deploy the code (settings untouched)
 #                                  → read-only verification that prompts, model, timeouts, JWT check, settings, spending
 #                                  and all case/analysis/approval/ledger data are unchanged. No Kimi settings written,
@@ -50,7 +54,7 @@ on:
         type: choice
         required: true
         default: frontend
-        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy]
+        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark]
       expected_sha:
         description: Paid targets only — the full 40-character commit hash this run must execute
         type: string
@@ -301,7 +305,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund --ignore-scripts
           npm run typecheck
-          npx playwright test --config playwright.unit.config.ts tests/unit/stage2a6d.spec.ts tests/unit/paidStagingWorkflow.spec.ts tests/unit/paidStagingGate.spec.ts
+          npx playwright test --config playwright.unit.config.ts tests/unit/stage2a6d.spec.ts tests/unit/paidStagingWorkflow.spec.ts tests/unit/paidStagingGate.spec.ts tests/unit/kimiVisionHarness.spec.ts tests/unit/screenshotBenchmark.spec.ts
 
   paid-staging:
     needs: paid-gate
@@ -353,7 +357,7 @@ jobs:
         run: |
           fail=0
           [ "$HAS_SUPABASE_ACCESS_TOKEN" = "true" ] || { echo "::error::Missing secret SUPABASE_ACCESS_TOKEN in environment staging-paid"; fail=1; }
-          if [ "$TARGET" = "paid-activate" ] && [ "$HAS_KIMI_API_KEY" != "true" ]; then echo "::error::Missing secret KIMI_API_KEY in environment staging-paid"; fail=1; fi
+          case "$TARGET" in paid-activate|paid-vision-*) [ "$HAS_KIMI_API_KEY" = "true" ] || { echo "::error::Missing secret KIMI_API_KEY in environment staging-paid"; fail=1; } ;; esac
           exit $fail
 
       # Code only: the deploy script writes NO provider setting in its default mode.
@@ -373,7 +377,22 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: bash supabase/scripts/deploy-analyze-case-2a6d.sh
 
+      # Synthetic screenshots only; receives the Kimi key and nothing else (no Supabase token).
+      - name: Run the Kimi vision harness (synthetic screenshots only)
+        if: startsWith(inputs.target, 'paid-vision-')
+        env:
+          TARGET: ${{ inputs.target }}
+          KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
+        run: |
+          case "$TARGET" in
+            paid-vision-capability) mode=capability ;;
+            paid-vision-benchmark) mode=benchmark ;;
+            *) echo "::error::unknown target"; exit 1 ;;
+          esac
+          node benchmarks/screenshot-extraction/kimi-harness.mjs "$mode"
+
       - name: Run the chosen paid-staging action
+        if: ${{ !startsWith(inputs.target, 'paid-vision-') }}
         env:
           TARGET: ${{ inputs.target }}
           RRE_SNAPSHOT_FILE: ${{ runner.temp }}/rre-before-function-deploy.json

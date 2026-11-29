@@ -11,7 +11,7 @@ import { useAuth } from './auth';
 import { clientStatusLabel } from './cases';
 import { navigate } from './router';
 import {
-  actionErrorMessage, analysisRunMessage, approvalType, canRunAnalysis, CLIENT_TEXT_DEFAULTS, DECISION_LIMITS, decisionStart, OUTCOME_LABELS, OUTCOME_STATES,
+  actionErrorMessage, analysisRunMessage, SCREENSHOT_TEXT, approvalType, canRunAnalysis, CLIENT_TEXT_DEFAULTS, DECISION_LIMITS, decisionStart, OUTCOME_LABELS, OUTCOME_STATES,
   SPEND_GATE_TEXT, spendGate, validateDecision, validateOutcome, whatsappLink, type Decision, type DecisionErrors, type OutcomeErrors, type OutcomeInput, type OutcomeState, type SpendGate,
 } from './workflow';
 
@@ -25,14 +25,15 @@ const today = () => new Date().toISOString().slice(0, 10);
  * spending is enabled; while that is loading, unreadable or off, no active button is shown.
  * The database enforces the same switch on every run; this only avoids offering a refused run.
  */
-export function FounderRunAnalysis({ caseId, workflowState, onDone }: { caseId: string; workflowState: string; onDone: () => void }) {
+export function FounderRunAnalysis({ caseId, workflowState, conversationSource = 'TEXT', onDone }: { caseId: string; workflowState: string; conversationSource?: 'TEXT' | 'SCREENSHOTS'; onDone: () => void }) {
   const { supabase } = useAuth();
   const [confirming, setConfirming] = useState(false);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<{ tone: 'info' | 'warn'; text: string } | null>(null);
   const [gate, setGate] = useState<SpendGate>('loading');
   const inFlight = useRef(false); // a second tap before the first request returns sends nothing
-  const analysable = canRunAnalysis(workflowState);
+  const screenshotsOnly = conversationSource === 'SCREENSHOTS';
+  const analysable = canRunAnalysis(workflowState) && !screenshotsOnly;
 
   const checkGate = useCallback(async () => {
     setGate('loading');
@@ -48,6 +49,15 @@ export function FounderRunAnalysis({ caseId, workflowState, onDone }: { caseId: 
     if (analysable) void checkGate();
   }, [analysable, checkGate]);
 
+  if (screenshotsOnly && canRunAnalysis(workflowState)) {
+    return (
+      <Card title="Analysis">
+        <div data-testid="run-analysis" data-gate="screenshots-only">
+          <Notice tone="warn"><span data-testid="run-analysis-screenshots">{SCREENSHOT_TEXT.founderBlocked}</span></Notice>
+        </div>
+      </Card>
+    );
+  }
   if (!analysable && !result) return null;
 
   const run = async () => {

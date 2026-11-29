@@ -1,0 +1,16 @@
+{
+  "scenarios": [
+    "S01-light-basic",
+    "S02-dark-pidgin",
+    "S03-quoted-reply",
+    "S04-cropped",
+    "S05-overlap",
+    "S06-buyer-phone",
+    "S07-owner-unknown",
+    "S08-group",
+    "S09-media-deleted",
+    "S10-lowquality",
+    "S11-naira-dates",
+    "S12-edited-forwarded"
+  ]
+}

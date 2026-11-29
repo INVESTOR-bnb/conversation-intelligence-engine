@@ -16,6 +16,9 @@ let fx: Record<'png1' | 'png2' | 'jpegExif' | 'noisy' | 'wide' | 'fake' | 'gif',
 test.beforeEach(async ({ context, browser }) => {
   mock = new MockSupabase();
   await mock.install(context);
+  // Screenshot submission is switched off for businesses until extraction exists; these tests exercise the kept
+  // upload code through the developer preview switch.
+  await context.addInitScript(() => window.localStorage.setItem('rre.preview.screenshot-upload', '1'));
   if (!fx) fx = await makeFixtures(browser);
 });
 
