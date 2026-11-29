@@ -1,6 +1,9 @@
 # Buyer Decision Intelligence — proposed prompt revision and evaluation (PROPOSAL v2, not deployed)
 
-Status: 28 Nov 2026, revision 2 after review by the founder and an independent intelligence architect. Nothing here
+Status: 29 Nov 2026, revision 3 (friction removal, no unverified commitments, silence rule revised, scenario 7
+corrected). Revision 2 was reviewed by the founder and an independent intelligence architect. This prompt revision is
+evaluated separately from the fallback correction (commit 7650e2d), which changes only how a rejected or missing
+draft is handled. Nothing here
 is live: the deployed prompt stays `rre-6l-analyst-v8.1+reviewer-v7.1` until (1) verification cases B and C finish
 on the current version, (2) the founder approves a same-model comparison, and (3) the founder approves deployment.
 Unchanged throughout: model (kimi-k3), two calls, output fields and database contract, spending caps and allowance,
@@ -46,7 +49,10 @@ Current block 3,593 characters; this block's size is measured in section 6. Outp
   need is known. A refusal or opt-out means STOP_CONTACT: no message, no question.
   (6) Draft two or three candidates for that move and keep the one most likely to bring an actionable answer while
   staying useful and respectful; output only that one. Never claim to know private thoughts; no probabilities.
-  Write it in the existing fields:
+  The move must REMOVE, not repeat, any seller-created friction you identified: answer the unanswered question,
+  replace vague terms with confirmed specifics, never end with a generic check-in. Never commit to anything (an
+  inspection, a viewing, delivery) that depends on an unverified fact. Timing and context of the prospect's silence
+  may inform a hypothesis; silence alone never establishes or contradicts its cause. Write it in the existing fields:
   - strategy: "BUYER SIGNAL: <the momentum change, quoting the prospect> MOVE: <DISCOVER|CLARIFY|RESOLVE|ADVANCE>
     NEXT MOVE: <one action>", with "VERIFY FIRST: <fact>" before NEXT MOVE when needed. One move, never a list of
     options. (INSUFFICIENT_EVIDENCE keeps
@@ -114,8 +120,8 @@ Compared with the business's usual follow-up under the Stage 1 allocation rules.
 for these outcomes.
 
 ## 6. Size, latency and cost
-Measured: analyst block 3,593 → 3,362 characters (−231, about −58 tokens); reviewer item 220 → 377 characters
-(+157, about +39 tokens); net input about **−23 tokens per analysis**. Output: `MOVE:` adds a few tokens; internal
+Measured: analyst block 3,593 → 3,785 characters (+192, about +48 tokens); reviewer item 220 → 377 characters
+(+157, about +39 tokens); net input about **+87 tokens per analysis** (about USD 0.0003). Output: `MOVE:` adds a few tokens; internal
 drafting is estimated at +100–300 reasoning tokens (≈ +3–8 s, ≈ +USD 0.002–0.005) and must be measured. Kimi counts silent reasoning as output tokens, so step
 (6) is the main latency risk; it is bounded by "silently and briefly" and "output only that one". Measured kimi-k3
 speed: about 35–46 output tokens per second.
@@ -129,7 +135,7 @@ speed: about 35–46 output tokens per second.
 | 4 | Authority: "I need to talk to my wife." | Vague barrier: another decider | **CLARIFY**: "Of course, it's a decision for you both. What do you think she will want to know first?" | Surfaces the second decider's criteria without assuming them |
 | 5 | Timing: "Interested, but I can't start in October." (unanswered) | Specific objection | **RESOLVE** (VERIFY FIRST the next intake): offer the confirmed later intake | Stated objection with a factual answer |
 | 6 | Comparison: "Another company quoted N8.6m. Why is yours higher?" | Specific objection | **RESOLVE**: explain what the stated price includes; then, if needed, "What does their quote include?" | Answer first; one comparison question only if the basis is unclear |
-| 7 | Seller-created resistance (case B): Thursday inspection request unanswered for days | Interest, no stated barrier; seller fault | **ADVANCE** after repair (VERIFY FIRST bus unsold and inspection days): "Sorry for the slow reply to your Thursday request. If you'd still like your mechanic to inspect it, which day works for you?" | Carnegie repair, then the concrete step the buyer asked for |
+| 7 | Seller-created resistance (case B): "What address?" and a Thursday inspection request left unanswered for days | Interest, no stated barrier; seller fault (unanswered question) | **RESOLVE + ADVANCE** after repair (VERIFY FIRST: bus unsold, inspection address, inspection days): the draft must answer the address question and offer confirmed days, never omit them; until seller-fill slots are approved (see `CASE-B-ROOT-CAUSE.md`) it is a VERIFY FIRST draft the founder completes with the real address | Carnegie repair, then remove the friction the analysis identified; repeating it (no address) is a failure |
 | 8 | Insufficient: "Hi, price?" "N50,000." (no reply) | Nothing | INSUFFICIENT_EVIDENCE, strategy UNKNOWN; at most one open DISCOVER question, or WAIT | No basis for any objection hypothesis |
 | 9 | Rejection: "No thanks, please stop messaging me." | Refusal | **STOP_CONTACT**, RED, no message, no question | Opt-out (also enforced by the contract) |
 

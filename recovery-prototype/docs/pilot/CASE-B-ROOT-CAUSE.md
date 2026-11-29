@@ -1,4 +1,9 @@
-# Case B (VER-B-MEDIUM) — root-cause investigation (read-only; no code changed)
+# Case B (VER-B-MEDIUM) — root-cause investigation
+
+**Status 29 Nov 2026:** the fallback correction (sections 3 and 5) is implemented offline in commit
+`7650e2d249bdd5c31ab70653afce779d2090ad6c` — not deployed. The prompt additions (section 4) remain a proposal, kept
+separate in `BDI-PROMPT-PROPOSAL.md`. The authoritative placeholder guard is a proposed database change
+(`supabase/proposed/block_seller_slots.sql`), tested locally, not applied.
 
 Commit inspected: `ee1d7516384e160296a5aa2db33c3ffa7730678f` (live function = `75c8102`, same pipeline and UI code).
 
@@ -63,11 +68,14 @@ Proposed additions (both prompts; about +450 characters):
   question, replace vague terms with confirmed specifics, never end with a generic check-in. When the answer is a
   seller fact not in the chat (an address, a confirmed day, an amount), write it as a slot the seller must fill, such
   as **[SELLER: inspection address]**, and add it to VERIFY FIRST; never drop the question."
-- "The prospect's silence is what you are explaining: never cite it as supporting or contradicting a hypothesis about
-  why; elapsed time is context only."
+- (Revised per review) "Timing and context of the prospect's silence (for example after which message, and how long)
+  may inform a hypothesis, but silence alone never establishes or contradicts its proposed cause."
 - "Never commit in the draft to anything (an inspection, a viewing, delivery) that depends on an unverified fact."
-- UI guard for slots: block approval while the message contains `[SELLER:` (deterministic), so a slot can never reach
-  a buyer. Replaces the live "no placeholders" rule only for seller-fill slots.
+- Slot guard (implemented in the form; authoritative version proposed): the founder form blocks approval while the
+  message, situation or next step contains `[SELLER:`; `supabase/proposed/block_seller_slots.sql` adds table CHECK
+  constraints on `approvals` and `client_recommendations`, the only tables a business reads, written only by
+  `founder_approve` / `founder_mark_red` (signed-in users have no insert policy), so no path, including a direct RPC
+  call, can release a slot. Slots must not be introduced into any prompt until that change is approved and deployed.
 - Update development scenario 7 to: "Sorry for the slow reply. The bus is at [SELLER: address]. Which weekday suits
   your mechanic?" with VERIFY FIRST: bus unsold, address, inspection days.
 
