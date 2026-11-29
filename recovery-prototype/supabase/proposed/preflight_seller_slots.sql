@@ -1,4 +1,5 @@
--- READ-ONLY PREFLIGHT for supabase/proposed/block_seller_slots.sql. One SELECT; changes nothing.
+-- READ-ONLY PREFLIGHT for the Stage 2B-1 seller-placeholder guard (migration 20261129120000_stage2b1_seller_slot_guard.sql;
+-- deployment file supabase/deploy/stage2b1_deploy.sql, which repeats this check and refuses if any row matches). One SELECT; changes nothing.
 -- Run it (Supabase dashboard → SQL Editor) before the guard is approved. Expected result: four rows, every
 -- "incompatible_rows" = 0. Any non-zero row is an existing record the guard would refuse; ADD CONSTRAINT would then
 -- fail and change nothing, and the record must be reviewed by the founder first (never edited automatically).

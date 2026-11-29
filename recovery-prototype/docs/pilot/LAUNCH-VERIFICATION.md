@@ -116,3 +116,5 @@ the founder's judgement of the one move, the prediction, the challenge and the d
 | 29 Nov 2026 | Founder opened the existing **VER-B-MEDIUM** (stored rejected analysis, old wording; not re-analysed, nothing released): YELLOW pre-selected; message empty; notice distinguishes draft rejection from prospect rejection; next step no longer instructs permanent abandonment; recommendation reads "Draft withheld" instead of "No contact" | **Accepted — all five criteria passed** (verified personally by the founder) |
 
 Cases: VER-A-SHORT and VER-B-MEDIUM preserved as they are (fallback demonstration case `DASH-PAID-20261109015928` unchanged); Case C pending, not submitted for analysis.
+| 29 Nov 2026 | Backend `f7dc70958662567efb043a41eb17eb37fda66e6c` deployed with `paid-function-deploy` (code-only): snapshot 12/12, verification 17/17, `analyze-case` version 36 → 37 (rejected-recommendation wording only) | Deployed (founder-reported) |
+| 29 Nov 2026 | Read-only seller-placeholder preflight run by the founder in the Supabase SQL Editor: all four fields 0 incompatible rows | Passed |

@@ -3,7 +3,7 @@
 **Status 29 Nov 2026:** the fallback correction (sections 3 and 5) is implemented offline in commit
 `7650e2d249bdd5c31ab70653afce779d2090ad6c` — not deployed. The prompt additions (section 4) remain a proposal, kept
 separate in `BDI-PROMPT-PROPOSAL.md`. The authoritative placeholder guard is a proposed database change
-(`supabase/proposed/block_seller_slots.sql`), tested locally, not applied.
+(migration `20261129120000_stage2b1_seller_slot_guard.sql`, deployment file `supabase/deploy/stage2b1_deploy.sql`), prepared and tested, not applied until the founder applies it.
 
 Commit inspected: `ee1d7516384e160296a5aa2db33c3ffa7730678f` (live function = `75c8102`, same pipeline and UI code).
 
@@ -72,7 +72,7 @@ Proposed additions (both prompts; about +450 characters):
   may inform a hypothesis, but silence alone never establishes or contradicts its proposed cause."
 - "Never commit in the draft to anything (an inspection, a viewing, delivery) that depends on an unverified fact."
 - Slot guard (implemented in the form; authoritative version proposed): the founder form blocks approval while the
-  message, situation or next step contains `[SELLER:`; `supabase/proposed/block_seller_slots.sql` adds table CHECK
+  message, situation or next step contains `[SELLER:`; the Stage 2B-1 migration adds table CHECK
   constraints on `approvals` and `client_recommendations`, the only tables a business reads, written only by
   `founder_approve` / `founder_stop_contact` (signed-in users have no insert policy), so no path, including a direct
   RPC call, can release a slot. Read-only preflight for existing rows: `supabase/proposed/preflight_seller_slots.sql`. Slots must not be introduced into any prompt until that change is approved and deployed.

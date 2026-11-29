@@ -10,7 +10,7 @@ import {
 } from '../../supabase/functions/_shared/analysis-pipeline/index.ts';
 import { analystAnswer, BODY1, BODY2, CONFIG, DRAFT, FakeProvider, MemoryLogger, ok, reviewAnswer } from './fakes';
 // @ts-expect-error plain ES module without type declarations
-import { DIAGNOSE_SQL, HISTORY_SQL } from '../../supabase/scripts/paid-staging.mjs';
+import { DIAGNOSE_SQL, FINGERPRINT_SQL, HISTORY_SQL } from '../../supabase/scripts/paid-staging.mjs';
 import { BIZ_A, CLIENT_A, CLIENT_B, enableTestSpending, FOUNDER, makeRoomForCase, one, PsqlFounderDb, PsqlServiceDb, spend, sql } from './psqlDb';
 
 const storage = new Map<string, Uint8Array>();
@@ -581,51 +581,127 @@ test('a rejected recommendation is stored with the new "draft withheld - not a d
   expect(one(`select count(*) from public.contact_restrictions where case_id = :'c'`, { c })).toBe('0');
 });
 
-test('PROPOSED read-only preflight (supabase/proposed/preflight_seller_slots.sql): four zero rows on clean data; reports an incompatible record by case id; changes nothing', async () => {
-  const pre = readFileSync(fileURLToPath(new URL('../../supabase/proposed/preflight_seller_slots.sql', import.meta.url)), 'utf8');
-  expect(pre.replace(/--.*$/gm, '')).not.toMatch(/\b(insert|update|delete|alter|drop|create|grant|truncate)\b/i);
-  expect(sql(pre)).toEqual(['approvals|approved_message|0|', 'client_recommendations|approved_message|0|',
-    'client_recommendations|deal_situation|0|', 'client_recommendations|next_action|0|']);
+// ---------------------------------------------------------------- Stage 2B-1: seller-placeholder guard (migration 20261129120000)
+const DEPLOY_DIR = (f: string) => readFileSync(fileURLToPath(new URL(`../../supabase/deploy/${f}`, import.meta.url)), 'utf8');
+const PREFLIGHT = readFileSync(fileURLToPath(new URL('../../supabase/proposed/preflight_seller_slots.sql', import.meta.url)), 'utf8');
+const guardCount = () => one(`select count(*) from pg_constraint where conname in ('approvals_no_seller_slot', 'client_recommendations_no_seller_slot')`);
+const fingerprint = () => JSON.parse(one(`select ${FINGERPRINT_SQL}`)!) as Record<string, string>;
+const withoutAudit = (f: Record<string, string>) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'public.audit_log'));
+const verify2b1 = () => Object.fromEntries(sql(DEPLOY_DIR('stage2b1_verify.sql')).map((l) => { const [ord, , status, detail] = l.split('|'); return [ord, `${status} ${detail}`]; }));
+const founderAs = { role: 'authenticated', sub: FOUNDER } as const;
+const approveAs = (c: string, a: string, message: string | null, cls = 'YELLOW', deal = 'Synthetic deal', next = 'Send the message below once.') => sql(
+  `select public.founder_approve(:'c', :'a', (select evidence_version from public.cases where id = :'c'), :'cls', :'deal', :'next', nullif(:'m', ''), 'EDITED')`,
+  { c, a, m: message ?? '', cls, deal, next }, founderAs);
+const analysedCase = async () => {
   const { c, m1, m2 } = textCase();
   const r = await run(c, new FakeProvider({ ANALYST: ok(analystAnswer(m1, m2)), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) }));
-  // in one rolled-back transaction: an approval with a slot (possible today, before the guard), then the preflight
+  return { c, a: r.analysisId! };
+};
+
+test('read-only preflight (supabase/proposed/preflight_seller_slots.sql): four zero rows on clean data; reports an incompatible record by case id; changes nothing', async () => {
+  expect(PREFLIGHT.replace(/--.*$/gm, '')).not.toMatch(/\b(insert|update|delete|alter|drop|create|grant|truncate)\b/i);
+  expect(sql(PREFLIGHT)).toEqual(['approvals|approved_message|0|', 'client_recommendations|approved_message|0|',
+    'client_recommendations|deal_situation|0|', 'client_recommendations|next_action|0|']);
+  const { c, a } = await analysedCase();
+  // in one rolled-back transaction: the guard removed (as on staging before 2B-1), an approval with a slot, the preflight
   const out = sql(`begin;
+    alter table public.client_recommendations drop constraint client_recommendations_no_seller_slot;
+    alter table public.approvals drop constraint approvals_no_seller_slot;
     select set_config('request.jwt.claims', :'claims', true) \\g /dev/null
     set local role authenticated;
     select public.founder_approve(:'c', :'a', (select evidence_version from public.cases where id = :'c'), 'YELLOW', 'Synthetic deal',
       'Send once.', 'The bus is at [SELLER: inspection address].', 'EDITED') \\g /dev/null
     reset role;
-    ${pre}
-    rollback;`, { c, a: r.analysisId!, claims: JSON.stringify({ sub: FOUNDER, role: 'authenticated' }) });
+    ${PREFLIGHT}
+    rollback;`, { c, a, claims: JSON.stringify({ sub: FOUNDER, role: 'authenticated' }) });
   expect(out).toEqual(['approvals|approved_message|1|' + c, 'client_recommendations|approved_message|1|' + c,
     'client_recommendations|deal_situation|0|', 'client_recommendations|next_action|0|']);
-  expect(sql(pre)[0]).toBe('approvals|approved_message|0|'); // rolled back: nothing was kept
+  expect(sql(PREFLIGHT)[0]).toBe('approvals|approved_message|0|'); // rolled back: nothing was kept
+  expect(guardCount()).toBe('2');
 });
 
-test('PROPOSED authoritative guard (supabase/proposed/block_seller_slots.sql, not a migration): founder_approve cannot release a [SELLER: …] placeholder by any path; clean approvals still work', async () => {
-  const guard = readFileSync(fileURLToPath(new URL('../../supabase/proposed/block_seller_slots.sql', import.meta.url)), 'utf8');
-  sql(guard);
-  try {
-    const founder = { role: 'authenticated', sub: FOUNDER } as const;
-    const approve = (c: string, a: string, message: string, next = 'Send the message below once.') => sql(
-      `select public.founder_approve(:'c', :'a', (select evidence_version from public.cases where id = :'c'), 'YELLOW', 'Synthetic deal', :'next', :'m', 'EDITED')`,
-      { c, a, m: message, next }, founder);
-    const ready = async () => {
-      const { c, m1, m2 } = textCase();
-      const r = await run(c, new FakeProvider({ ANALYST: ok(analystAnswer(m1, m2)), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) }));
-      return { c, a: r.analysisId! };
-    };
-    const x = await ready();
-    expect(() => approve(x.c, x.a, 'The bus is at [SELLER: inspection address]. Which day suits your mechanic?')).toThrow(/no_seller_slot/);
-    expect(() => approve(x.c, x.a, 'The bus is at 12 Synthetic Road.', 'Confirm [ seller : address ] first')).toThrow(/no_seller_slot/);
-    expect(one(`select count(*) from public.client_recommendations where case_id = :'c'`, { c: x.c })).toBe('0'); // nothing reached the business
-    approve(x.c, x.a, 'The bus is at 12 Synthetic Road. Which weekday suits your mechanic?');
-    expect(one(`select count(*) from public.client_recommendations where case_id = :'c'`, { c: x.c })).toBe('1');
-    // signed-in users cannot write the business-facing table directly (no insert policy)
-    expect(() => sql(`insert into public.client_recommendations (case_id, business_id, approval_id, classification, deal_situation, next_action, approved_message)
-      select case_id, business_id, approval_id, 'YELLOW', 'x', 'y', '[SELLER: z]' from public.client_recommendations where case_id = :'c'`, { c: x.c }, founder)).toThrow();
-  } finally {
-    sql(`alter table public.client_recommendations drop constraint if exists client_recommendations_no_seller_slot;
-         alter table public.approvals drop constraint if exists approvals_no_seller_slot;`);
-  }
+test('Stage 2B-1 deployment file: one transaction; refuses with an incompatible record or when applied; adds exactly the two validated constraints and changes no record; verification PASS; rollback removes only them', async () => {
+  const deploy = DEPLOY_DIR('stage2b1_deploy.sql');
+  const rollback = DEPLOY_DIR('stage2b1_rollback.sql');
+  expect(deploy.match(/^begin;$/gm)).toHaveLength(1);
+  expect(deploy.match(/^commit;$/gm)).toHaveLength(1);
+  expect(deploy).toContain(readFileSync(fileURLToPath(new URL('../../supabase/migrations/20261129120000_stage2b1_seller_slot_guard.sql', import.meta.url)), 'utf8'));
+  await analysedCase().then(({ c, a }) => approveAs(c, a, 'The bus is at 12 Synthetic Road. Which weekday suits your mechanic?')); // a real record
+
+  // already applied (the local database has every migration): the deployment refuses, nothing changes
+  let before = fingerprint();
+  expect(() => sql(deploy)).toThrow(/DEPLOYMENT REFUSED \(nothing changed\): the seller-placeholder guard already exists/);
+  expect(fingerprint()).toEqual(before);
+
+  // rollback: only the two constraints go; records unchanged (one audit entry added)
+  before = fingerprint();
+  sql(rollback);
+  expect(guardCount()).toBe('0');
+  expect(withoutAudit(fingerprint())).toEqual(withoutAudit(before));
+  expect(() => sql(rollback)).toThrow(/ROLLBACK REFUSED \(nothing changed\)/);
+  expect(verify2b1()['0']).toMatch(/^FAIL /);
+
+  // an incompatible record (possible without the guard): the deployment repeats the preflight and refuses
+  const bad = await analysedCase();
+  approveAs(bad.c, bad.a, 'The bus is at [SELLER: inspection address].');
+  before = fingerprint();
+  expect(() => sql(deploy)).toThrow(/DEPLOYMENT REFUSED \(nothing changed\): 2 existing record\(s\) contain a \[SELLER: …\] placeholder/);
+  expect(fingerprint()).toEqual(before);
+  expect(guardCount()).toBe('0');
+  // (test cleanup only: make that synthetic record clean again)
+  sql(`alter table public.approvals disable trigger approvals_immutable;
+       update public.approvals set approved_message = 'The bus is at 12 Synthetic Road.' where case_id = :'c';
+       alter table public.approvals enable trigger approvals_immutable;
+       update public.client_recommendations set approved_message = 'The bus is at 12 Synthetic Road.' where case_id = :'c';`, { c: bad.c });
+
+  // the deployment: both constraints, validated, reviewed definitions; no record changed except one audit entry
+  before = fingerprint();
+  const out = sql(deploy).join('\n');
+  expect(guardCount()).toBe('2');
+  expect(withoutAudit(fingerprint())).toEqual(withoutAudit(before));
+  expect(Number(fingerprint()['public.audit_log'].split(':')[0])).toBe(Number(before['public.audit_log'].split(':')[0]) + 1);
+  expect(out).not.toMatch(/ERROR/);
+  const v = verify2b1();
+  expect(v['0']).toBe('PASS 5 pass, 0 fail');
+  for (const k of ['1', '2', '3', '4', '5']) expect(v[k]).toMatch(/^PASS /);
 });
+
+test('Stage 2B-1 guard in place: every valid approval path still works; a [SELLER: …] placeholder is refused on every path (approve, stop contact, update, direct insert)', async () => {
+  expect(guardCount()).toBe('2');
+  // founder_approve, clean: YELLOW and GREEN with a message; the business then records "I sent it" (copies the message)
+  const y = await analysedCase();
+  approveAs(y.c, y.a, 'Thanks for waiting. The car is still available. Which day suits you to view it?');
+  expect(one(`select classification || '|' || approved_message from public.client_recommendations where case_id = :'c'`, { c: y.c }))
+    .toBe('YELLOW|Thanks for waiting. The car is still available. Which day suits you to view it?');
+  sql(`select public.client_record_sent(:'c')`, { c: y.c }, { role: 'authenticated', sub: CLIENT_A });
+  expect(one(`select body from public.case_messages where case_id = :'c' and kind = 'RECOVERY_SENT'`, { c: y.c }))
+    .toBe('Thanks for waiting. The car is still available. Which day suits you to view it?');
+  const g = await analysedCase();
+  approveAs(g.c, g.a, 'The car is still available at 9,500. Which weekday suits you?', 'GREEN');
+  expect(one(`select classification from public.client_recommendations where case_id = :'c'`, { c: g.c })).toBe('GREEN');
+  // founder_approve RED (no message) and founder_stop_contact with its default texts
+  const r = await analysedCase();
+  approveAs(r.c, r.a, null, 'RED', 'Not recommended.', 'Do not contact this prospect again about this enquiry.');
+  expect(one(`select classification from public.client_recommendations where case_id = :'c'`, { c: r.c })).toBe('RED');
+  const s = textCase();
+  sql(`select public.founder_stop_contact(:'c')`, { c: s.c }, founderAs);
+  expect(one(`select classification from public.client_recommendations where case_id = :'c'`, { c: s.c })).toBe('RED');
+
+  // placeholders refused on every path, and nothing reaches the business
+  for (const [m, deal, next] of [['The bus is at [SELLER: address].', 'Synthetic deal', 'Send once.'], ['Clean message.', 'Waiting on [seller : price]', 'Send once.'],
+    ['Clean message.', 'Synthetic deal', 'Confirm [ SELLER: day ] first.']]) {
+    const x = await analysedCase();
+    expect(() => approveAs(x.c, x.a, m, 'YELLOW', deal, next)).toThrow(/no_seller_slot/);
+    expect(one(`select count(*) from public.client_recommendations where case_id = :'c'`, { c: x.c })).toBe('0');
+    expect(one(`select count(*) from public.approvals where case_id = :'c'`, { c: x.c })).toBe('0');
+  }
+  const t = textCase();
+  expect(() => sql(`select public.founder_stop_contact(:'c', 'Not recommended.', 'Wait for [SELLER: reply]')`, { c: t.c }, founderAs)).toThrow(/no_seller_slot/);
+  expect(() => sql(`update public.client_recommendations set next_action = 'Call [SELLER: number]' where case_id = :'c'`, { c: y.c })).toThrow(/no_seller_slot/);
+  expect(() => sql(`insert into public.client_recommendations (case_id, business_id, approval_id, classification, deal_situation, next_action, approved_message)
+      select gen_random_uuid(), business_id, approval_id, 'YELLOW', 'x', 'y', '[SELLER: z]' from public.client_recommendations where case_id = :'c'`, { c: y.c },
+    { role: 'service_role' })).toThrow();
+  expect(() => sql(`insert into public.client_recommendations (case_id, business_id, approval_id, classification, deal_situation, next_action, approved_message)
+      select case_id, business_id, approval_id, 'YELLOW', 'x', 'y', 'clean' from public.client_recommendations where case_id = :'c'`, { c: y.c }, founderAs)).toThrow();
+});
+
