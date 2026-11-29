@@ -108,3 +108,11 @@ the founder's judgement of the one move, the prediction, the challenge and the d
 |---|---|---|---|
 | FILM-DEMO-DAVID-DANIEL-001, 2026-11-28 18:33 UTC (timeout) | 0.3849 (unverified upper bound) | | |
 
+
+## 5. Live founder acceptance record
+| Date (UTC) | What | Result |
+|---|---|---|
+| 29 Nov 2026 | Frontend `4747d8abad7576f012844e8ccd1b26e0142ca455` deployed (run 41, https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46242831914; unit 317, e2e 18 incl. "No console errors", live 101; Cloudflare deployment e10b8677) | Deployed |
+| 29 Nov 2026 | Founder opened the existing **VER-B-MEDIUM** (stored rejected analysis, old wording; not re-analysed, nothing released): YELLOW pre-selected; message empty; notice distinguishes draft rejection from prospect rejection; next step no longer instructs permanent abandonment; recommendation reads "Draft withheld" instead of "No contact" | **Accepted — all five criteria passed** (verified personally by the founder) |
+
+Cases: VER-A-SHORT and VER-B-MEDIUM preserved as they are (fallback demonstration case `DASH-PAID-20261109015928` unchanged); Case C pending, not submitted for analysis.

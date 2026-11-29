@@ -35,7 +35,7 @@ test('manual only: no push, pull request, fork, schedule or other trigger; read-
   expect(FILE).toMatch(/^permissions:\n {2}contents: read$/m);
   expect(FILE).not.toMatch(/:\s*write\b/);
   for (const job of [GATE, JOB]) expect(job).toMatch(/\n {4}permissions:\n {6}contents: read\n/);
-  expect(FILE).toContain('options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose]');
+  expect(FILE).toContain('options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy]');
   expect(FILE).toMatch(/expected_sha:\n {8}description: [^\n]+\n {8}type: string\n/);
 });
 
@@ -60,6 +60,8 @@ test('the gate job has no environment and no secret; secrets exist only in the p
   expect(secretLines.map((l) => l.trim())).toEqual([
     "HAS_SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}",
     "HAS_KIMI_API_KEY: ${{ secrets.KIMI_API_KEY != '' }}",
+    'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // snapshot before a code-only deploy (read-only)
+    'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}', //                   compared by digest only
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}',
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}',
     'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}',
@@ -95,7 +97,7 @@ test('no input or secret is interpolated into a shell command; the target maps t
   expect(runs.length).toBeGreaterThanOrEqual(8);
   for (const r of runs) expect(r, r).not.toMatch(/\$\{\{/);
   const last = runs[runs.length - 1];
-  expect(last).toMatch(/case "\$TARGET" in\n\s+paid-readiness\) action=readiness ;;\n\s+paid-activate\) action=activate ;;\n\s+paid-deactivate\) action=deactivate ;;\n\s+paid-deactivate-and-remove-key\) action=deactivate-and-remove-key ;;\n\s+paid-diagnose\) action=diagnose ;;\n\s+\*\) echo "::error::unknown target"; exit 1 ;;\n\s+esac\n\s+node supabase\/scripts\/paid-staging\.mjs "\$action"/);
+  expect(last).toMatch(/case "\$TARGET" in\n\s+paid-readiness\) action=readiness ;;\n\s+paid-activate\) action=activate ;;\n\s+paid-deactivate\) action=deactivate ;;\n\s+paid-deactivate-and-remove-key\) action=deactivate-and-remove-key ;;\n\s+paid-diagnose\) action=diagnose ;;\n\s+paid-function-deploy\) action=function-verify ;;\n\s+\*\) echo "::error::unknown target"; exit 1 ;;\n\s+esac\n\s+node supabase\/scripts\/paid-staging\.mjs "\$action"/);
 });
 
 test('no tracing, no artifact, no cache, no install scripts in the gate, and no install at all in the secret job', () => {
@@ -127,4 +129,19 @@ test('frontend-check runs the frontend tests and build only: no secret, no envir
     'npm run test:e2e', 'npm run test:live', 'npm run build']);
   // the deploy job runs the same test commands
   for (const cmd of ['npm run test:unit', 'npm run test:e2e', 'npm run test:live', 'npm run build']) expect(FRONTEND.split('\n  frontend-check:\n')[0]).toContain(`run: ${cmd}`);
+});
+
+test('paid-function-deploy is code-only: read-only snapshot, the plain deploy script, read-only verification; no settings, spending or case change', () => {
+  const steps = JOB.split('\n      - name: ').slice(1);
+  const names = steps.map((s) => s.split('\n')[0]);
+  const i = names.indexOf('Snapshot before the code-only deploy (read-only)');
+  const d = names.indexOf('Deploy analyze-case code (provider settings untouched)');
+  expect(i).toBeGreaterThan(-1);
+  expect(d).toBe(i + 1); // snapshot immediately before the deploy
+  expect(steps[i]).toContain("if: inputs.target == 'paid-function-deploy'");
+  expect(steps[i]).toContain('run: node supabase/scripts/paid-staging.mjs snapshot');
+  expect(steps[d]).toContain("if: inputs.target == 'paid-activate' || inputs.target == 'paid-function-deploy'");
+  expect(steps[d]).toContain('run: bash supabase/scripts/deploy-analyze-case-2a6d.sh\n');
+  expect(steps[d]).not.toMatch(/--set-fake|--rollback/);
+  expect(JOB).toContain('paid-function-deploy) action=function-verify ;;');
 });

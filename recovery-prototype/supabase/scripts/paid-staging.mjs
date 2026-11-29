@@ -9,6 +9,12 @@
 //   node supabase/scripts/paid-staging.mjs deactivate-and-remove-key  spending OFF and the paid settings deleted
 //   node supabase/scripts/paid-staging.mjs diagnose                   read-only: the latest synthetic analysis's stored metadata
 //                                                                     (status, contract error, tokens, cost, ledger, limits); no content
+//   node supabase/scripts/paid-staging.mjs snapshot                   read-only, BEFORE a code-only function deploy: the function,
+//                                                                     settings (digest), spending state and a data fingerprint, to
+//                                                                     the file named by RRE_SNAPSHOT_FILE
+//   node supabase/scripts/paid-staging.mjs function-verify            read-only, AFTER it: the new code is deployed (wording marker),
+//                                                                     and prompts, model, timeouts, JWT check, settings, spending and
+//                                                                     every case, analysis, approval and ledger row are unchanged
 //
 // Environment: SUPABASE_ACCESS_TOKEN (all), KIMI_API_KEY (activate; readiness compares its digest).
 // Neither is ever printed: every line of output passes through redact().
@@ -361,6 +367,82 @@ async function checkFrontend() {
     scripts.length > 0 && missing.length === 0, missing.length ? `missing: ${missing.join(' | ')}` : `${scripts.length} script(s)`);
 }
 
+// ---------------------------------------------------------------- code-only function deploy (paid-function-deploy)
+/** Must be in the deployed bundle after the deploy, unchanged: prompt version, model and the paid timeouts. */
+export const FUNCTION_DEPLOY_MARKERS = [
+  'rre-6l-analyst-v8.1+reviewer-v7.1', "KIMI_MODEL = 'kimi-k3'",
+  'PAID_ANALYST_TIMEOUT_MS = 80000', 'PAID_REVIEWER_TIMEOUT_MS = 45000', 'PAID_REVIEWER_RESERVE_MS = 35000',
+];
+/** The rejected-recommendation wording of THIS checkout (so the same check proves a deploy and a rollback): the string
+ *  literals of REJECTED_RECOMMENDATION.next_action.text in pipeline.ts. */
+export function rejectedWording(pipelineSource) {
+  const block = /REJECTED_RECOMMENDATION = \{[\s\S]*?\} as const;/.exec(pipelineSource)?.[0] ?? '';
+  const text = /text: ([\s\S]*?),\n\s*\},/.exec(block)?.[1] ?? '';
+  return [...text.matchAll(/'([^']{20,})'/g)].map((m) => m[1]);
+}
+const OLD_WORDING = 'No contact. The independent adversarial review rejected the original recommendation';
+const NEW_WORDING = 'This is not a decision about the prospect';
+/** Counts and md5 digests only (no content): every case, analysis, approval, recommendation, restriction and ledger row. */
+export const FINGERPRINT_SQL = `json_build_object(
+  'cases', (select count(*) from public.cases),
+  'cases_md5', (select md5(coalesce(string_agg(id::text || ':' || workflow_state || ':' || evidence_version, ',' order by id), '')) from public.cases),
+  'analyses', (select count(*) from public.analyses),
+  'analyses_md5', (select md5(coalesce(string_agg(id::text || ':' || status || ':' || version || ':' || md5(coalesce(output::text, '')), ',' order by id), '')) from public.analyses),
+  'approvals', (select count(*) from public.approvals),
+  'recommendations', (select count(*) from public.client_recommendations),
+  'recommendations_md5', (select md5(coalesce(string_agg(case_id::text || ':' || approval_id::text, ',' order by case_id), '')) from public.client_recommendations),
+  'restrictions_md5', (select md5(coalesce(string_agg(id::text || ':' || status, ',' order by id), '')) from public.contact_restrictions),
+  'ledger', (select count(*) from private.ai_spend_ledger),
+  'ledger_md5', (select md5(coalesce(string_agg(analysis_id::text || ':' || status || ':' || coalesce(actual_usd::text, '-'), ',' order by analysis_id), '')) from private.ai_spend_ledger))`;
+const settingsDigest = (m) => sha(JSON.stringify([...m.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
+async function fetchSource() {
+  const fn = await mgmt(`/functions/${FN}`);
+  return { fn, src: decodeBody(await mgmt(`/functions/${FN}/body`, { raw: true })) ?? '' };
+}
+
+async function snapshot(kimiKey) {
+  out('== Snapshot before a code-only function deploy (read-only; nothing changed)');
+  const file = process.env.RRE_SNAPSHOT_FILE;
+  if (!file) throw new Stop('RRE_SNAPSHOT_FILE is not set');
+  const before = await checkFunction();
+  const s = await settings();
+  checkSettings(s, kimiKey);
+  const state = await readState();
+  const data = await read('fingerprint', FINGERPRINT_SQL);
+  out(`      function version ${before.version}; ${fmtState(state)}`);
+  out(`      data: ${data.cases} cases, ${data.analyses} analyses, ${data.approvals} approvals, ${data.recommendations} recommendations, ${data.ledger} ledger rows`);
+  (await import('node:fs')).writeFileSync(file, JSON.stringify({ version: before.version, settings: settingsDigest(s), state, data }));
+}
+
+async function functionVerify(kimiKey) {
+  out('== Verify the code-only function deploy (read-only; no provider call, no analysis)');
+  const file = process.env.RRE_SNAPSHOT_FILE;
+  let snap;
+  try { snap = JSON.parse((await import('node:fs')).readFileSync(file ?? '', 'utf8')); } catch { throw new Stop('no snapshot from before the deploy'); }
+  const after = await checkFunction();
+  must('a new function version was deployed', Number(after.version) > Number(snap.version), `version ${snap.version} -> ${after.version}`);
+  const { fn, src } = await fetchSource();
+  must('the function is ACTIVE with the platform JWT check ON', fn?.status === 'ACTIVE' && fn?.verify_jwt === true);
+  const missing = FUNCTION_DEPLOY_MARKERS.filter((m) => !src.includes(m));
+  must('deployed code unchanged where it matters: prompt version rre-6l-analyst-v8.1+reviewer-v7.1, model kimi-k3, timeouts 80/45/35 s',
+    missing.length === 0, missing.length ? `missing: ${missing.join(' | ')}` : '');
+  const fs = await import('node:fs');
+  const local = fs.readFileSync(new URL('../functions/_shared/analysis-pipeline/pipeline.ts', import.meta.url), 'utf8');
+  const wording = rejectedWording(local);
+  const isNew = wording.join('').includes(NEW_WORDING);
+  must(`the deployed rejected-recommendation wording is this commit's (${isNew ? '"Draft withheld … not a decision about the prospect"' : 'previous "No contact."'})`,
+    wording.length > 0 && wording.every((w) => src.includes(w)) && src.includes(OLD_WORDING) === !isNew);
+  const s = await settings();
+  checkSettings(s, kimiKey);
+  must('function settings unchanged (names and digests, values not shown)', settingsDigest(s) === snap.settings);
+  const state = await readState();
+  must('spending unchanged: enabled, cap, allowance, budget, committed, limits, model prices', JSON.stringify(state) === JSON.stringify(snap.state), fmtState(state));
+  const data = await read('fingerprint', FINGERPRINT_SQL);
+  must('every case, analysis, approval, recommendation, restriction and ledger row unchanged (counts and digests)', JSON.stringify(data) === JSON.stringify(snap.data),
+    `${data.cases} cases, ${data.analyses} analyses, ${data.approvals} approvals, ${data.ledger} ledger rows`);
+  await checkPlatformJwt();
+}
+
 // ---------------------------------------------------------------- the commands
 async function readState() {
   const schema = await read('schema', SCHEMA_SQL);
@@ -491,8 +573,8 @@ async function diagnose() {
 
 async function main() {
   const cmd = process.argv[2];
-  if (!['readiness', 'activate', 'deactivate', 'deactivate-and-remove-key', 'diagnose'].includes(cmd ?? '')) {
-    console.error('usage: paid-staging.mjs readiness|activate|deactivate|deactivate-and-remove-key|diagnose');
+  if (!['readiness', 'activate', 'deactivate', 'deactivate-and-remove-key', 'diagnose', 'snapshot', 'function-verify'].includes(cmd ?? '')) {
+    console.error('usage: paid-staging.mjs readiness|activate|deactivate|deactivate-and-remove-key|diagnose|snapshot|function-verify');
     return 2;
   }
   const pat = accessToken(process.env.SUPABASE_ACCESS_TOKEN);
@@ -509,6 +591,8 @@ async function main() {
     if (cmd === 'readiness') await readiness(kimiKey || null);
     else if (cmd === 'activate') await activate(kimiKey);
     else if (cmd === 'diagnose') await diagnose();
+    else if (cmd === 'snapshot') await snapshot(kimiKey || null);
+    else if (cmd === 'function-verify') await functionVerify(kimiKey || null);
     else await deactivate(cmd === 'deactivate-and-remove-key');
     out(`RESULT: ${cmd.toUpperCase()} PASSED (${results.filter((r) => r.ok).length} checks)`);
     return 0;

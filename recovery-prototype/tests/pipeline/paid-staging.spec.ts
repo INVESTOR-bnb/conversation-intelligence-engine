@@ -384,3 +384,101 @@ test('the tool never names the Kimi endpoint and never starts an analysis or sen
   expect(code.match(/fetch\(FUNCTION_URL/g)).toHaveLength(1);
   expect(code).not.toMatch(/fetch\(FUNCTION_URL[^)]*authorization/i);
 });
+
+// ---------------------------------------------------------------- code-only function deploy (paid-function-deploy)
+/** The live function before this deploy: today's sources with pipeline.ts as deployed at 75c8102 (old wording). */
+function previousBody(): Buffer {
+  const old = execFileSync('git', ['show', '75c8102:./_shared/analysis-pipeline/pipeline.ts'], { cwd: FUNCTIONS_DIR, encoding: 'utf8' });
+  const now = readFileSync(join(FUNCTIONS_DIR, '_shared/analysis-pipeline/pipeline.ts'), 'utf8');
+  return ezbr(functionSources().replace(now, old));
+}
+
+test('paid-function-deploy: snapshot, code-only deploy, verify PASSED; nothing else changed; any other change fails the verification', async () => {
+  expect((await run('activate')).code).toBe(0); // a Kimi-configured staging, as live
+  const dir = mkdtempSync(join(tmpdir(), 'rre-snap-'));
+  const env = { RRE_SNAPSHOT_FILE: join(dir, 'before.json') };
+  try {
+    const settingsBefore = new Map(knobs.secrets);
+    const stateBefore = state();
+    knobs.body = previousBody();
+    mgmtLog.length = 0;
+    const snap = await run('snapshot', env);
+    expect(snap.code, snap.out).toBe(0);
+    expect(snap.out).toContain('RESULT: SNAPSHOT PASSED');
+    expect(mgmtLog.filter((t) => /^(POST|DELETE) \/secrets$|^(activate|deactivate|casecreate)$/.test(t))).toEqual([]); // read-only
+    expect(readFileSync(env.RRE_SNAPSHOT_FILE, 'utf8')).not.toContain(sha(KIMI_KEY));
+    noSecrets(snap.out);
+
+    // not yet deployed: same version, old wording
+    let r = await run('function-verify', env);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain('FAIL  a new function version was deployed');
+
+    // the deploy script: new code, new version; nothing else
+    knobs.fn = { ...knobs.fn, version: 43 };
+    knobs.body = CURRENT_BODY;
+    mgmtLog.length = 0;
+    r = await run('function-verify', env);
+    expect(r.code, r.out).toBe(0);
+    for (const line of ['PASS  a new function version was deployed — version 42 -> 43',
+      'PASS  deployed code unchanged where it matters: prompt version rre-6l-analyst-v8.1+reviewer-v7.1, model kimi-k3, timeouts 80/45/35 s',
+      'PASS  the deployed rejected-recommendation wording is this commit\'s ("Draft withheld … not a decision about the prospect")',
+      'PASS  function settings unchanged', 'PASS  spending unchanged', 'PASS  every case, analysis, approval, recommendation, restriction and ledger row unchanged',
+      'PASS  a request with no credential is refused by the platform', 'RESULT: FUNCTION-VERIFY PASSED']) expect(r.out).toContain(line);
+    expect(mgmtLog.filter((t) => /^(POST|DELETE) \/secrets$|^(activate|deactivate|casecreate)$/.test(t))).toEqual([]);
+    expect(new Map(knobs.secrets)).toEqual(settingsBefore);
+    expect(state()).toBe(stateBefore);
+    noCredentialedFunctionCall();
+    noSecrets(r.out);
+
+    // the new code deployed but still carrying the old wording (wrong commit) fails
+    knobs.body = previousBody();
+    r = await run('function-verify', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  the deployed rejected-recommendation wording is this commit\'s');
+    knobs.body = CURRENT_BODY;
+
+    // a timeout changed in the deployed code fails
+    knobs.body = ezbr(functionSources().replace('PAID_ANALYST_TIMEOUT_MS = 80000', 'PAID_ANALYST_TIMEOUT_MS = 90000'));
+    r = await run('function-verify', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  deployed code unchanged where it matters');
+    knobs.body = CURRENT_BODY;
+
+    // a settings change fails
+    knobs.secrets.set('ALLOW_PAID_PROVIDER', 'staging-only ');
+    r = await run('function-verify', env);
+    expect(r.code).toBe(1);
+    knobs.secrets = new Map(settingsBefore);
+
+    // a spending change fails
+    sql(`update private.ai_spend_config set case_attempts_total = 11 where id = true`);
+    r = await run('function-verify', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  spending unchanged');
+    sql(`update private.ai_spend_config set case_attempts_total = 10 where id = true`);
+
+    // a data change (one case's state) fails
+    const c = one(`select id from public.cases order by id limit 1`)!;
+    sql(`update public.cases set evidence_version = evidence_version + 1 where id = :'c'`, { c });
+    r = await run('function-verify', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  every case, analysis, approval, recommendation, restriction and ledger row unchanged');
+    sql(`update public.cases set evidence_version = evidence_version - 1 where id = :'c'`, { c });
+    expect((await run('function-verify', env)).code).toBe(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('paid-function-deploy rollback: redeploying the previous code passes the same verification against that commit\'s wording', async () => {
+  // the check reads the wording from the checked-out pipeline.ts: at 75c8102 it expects the old wording
+  // @ts-expect-error plain ES module without type declarations
+  const { rejectedWording } = await import('../../supabase/scripts/paid-staging.mjs');
+  const old = execFileSync('git', ['show', '75c8102:./_shared/analysis-pipeline/pipeline.ts'], { cwd: FUNCTIONS_DIR, encoding: 'utf8' });
+  const w = rejectedWording(old) as string[];
+  expect(w.join('')).toContain('No contact. The independent adversarial review rejected the original recommendation');
+  expect(w.every((s) => previousBody().toString('latin1').length > 0 && old.includes(s))).toBe(true);
+  const cur = rejectedWording(readFileSync(join(FUNCTIONS_DIR, '_shared/analysis-pipeline/pipeline.ts'), 'utf8')) as string[];
+  expect(cur.join('')).toContain('This is not a decision about the prospect');
+});

@@ -16,6 +16,10 @@
 #   paid-deactivate                spending OFF (the Kimi key is kept)
 #   paid-deactivate-and-remove-key spending OFF and the paid provider settings deleted
 #   paid-diagnose                  read-only: stored metadata of the latest synthetic analysis (no content)
+#   paid-function-deploy           CODE-ONLY analyze-case deploy: read-only snapshot → deploy the code (settings untouched)
+#                                  → read-only verification that prompts, model, timeouts, JWT check, settings, spending
+#                                  and all case/analysis/approval/ledger data are unchanged. No Kimi settings written,
+#                                  no spending change, no case created, no analysis.
 # A paid target also needs expected_sha: the full 40-character hash of the branch commit to run.
 # Job "paid-gate" (no environment, no secret) refuses unless the run is a manual dispatch of this
 # repository's authorised branch at exactly expected_sha, and the environment "staging-paid" is
@@ -46,7 +50,7 @@ on:
         type: choice
         required: true
         default: frontend
-        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose]
+        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy]
       expected_sha:
         description: Paid targets only — the full 40-character commit hash this run must execute
         type: string
@@ -353,8 +357,16 @@ jobs:
           exit $fail
 
       # Code only: the deploy script writes NO provider setting in its default mode.
+      - name: Snapshot before the code-only deploy (read-only)
+        if: inputs.target == 'paid-function-deploy'
+        env:
+          RRE_SNAPSHOT_FILE: ${{ runner.temp }}/rre-before-function-deploy.json
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
+        run: node supabase/scripts/paid-staging.mjs snapshot
+
       - name: Deploy analyze-case code (provider settings untouched)
-        if: inputs.target == 'paid-activate'
+        if: inputs.target == 'paid-activate' || inputs.target == 'paid-function-deploy'
         env:
           RRE_NONINTERACTIVE: '1'
           CONFIRM_PROJECT_REF: aqwdwswpmbnzmkvyuqil
@@ -364,6 +376,7 @@ jobs:
       - name: Run the chosen paid-staging action
         env:
           TARGET: ${{ inputs.target }}
+          RRE_SNAPSHOT_FILE: ${{ runner.temp }}/rre-before-function-deploy.json
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
         run: |
@@ -373,6 +386,7 @@ jobs:
             paid-deactivate) action=deactivate ;;
             paid-deactivate-and-remove-key) action=deactivate-and-remove-key ;;
             paid-diagnose) action=diagnose ;;
+            paid-function-deploy) action=function-verify ;;
             *) echo "::error::unknown target"; exit 1 ;;
           esac
           node supabase/scripts/paid-staging.mjs "$action"
