@@ -208,3 +208,25 @@ screenshots), USD 0.052053 (S04); all 13 = USD 0.785553 > 0.704395 → **staged*
    requested again; accuracy then covers all 12 scenarios.
 Expected total ≈ USD 0.25–0.28 (cumulative ≈ USD 0.55–0.58 of 1.00). The Kimi balance (USD 9.12) covers it with no
 recharge; the tier is unchanged.
+
+## 12. Stage 1 readiness (11 images, S01–S10) — prepared, not run
+**Authorisation:** `bench-s1-2026-11-30-1` (mode benchmark, one time), images exactly: S01, S02, S03, S04, S05 (2
+images), S06, S07, S08, S09, S10 (JPEG) = 11. **Cap USD 0.70** (remaining cumulative USD 0.704395); up-front
+worst case with run-53 estimates USD 0.663303. Prompt `rre-extract-v0.2`, policy `rre-score-v2`, frozen inputs
+unchanged (inputs fingerprint and prompt fingerprint identical to run 53's freeze). Tier 0 limits enforced: 25 s
+between Kimi request starts, one request at a time; 23 Kimi requests ≈ 10–14 minutes.
+
+**How completed answers survive a cancel or a runner failure (honest limits):**
+| Event | Log (written per answer, before the next request) | Artifact (`always()` step) | Spend record |
+|---|---|---|---|
+| Provider error, timeout, our stop | kept | uploaded | complete |
+| Workflow cancelled / step timeout | kept (GitHub keeps partial logs) | uploaded (`always()` runs on cancel) | written on SIGINT/SIGTERM |
+| Runner terminated abruptly (machine lost) | kept up to what had streamed: lines are streamed live while the step runs (run 53's log was complete to the second of its stop), and each answer precedes the next request by at least ~25 s of pacing | **not uploaded** | reconstructed from the per-request markers, each carrying its worst case (never under-counted) |
+The log is therefore the primary channel and does not depend on the end-of-run artifact; the artifact is a second
+copy. Not testable offline: GitHub's own log streaming on an abrupt runner loss; the worst case is losing the last
+answer written seconds before the loss (its cost is still counted at its worst case from its marker).
+
+**Results:** every answer is a `RRE_CHECKPOINT` line (raw output, usage, latency, cost, request id). Each scenario is
+scored as soon as its last image is preserved (`RRE_RESULT_SCENARIO … "immediate":true`, before the next request).
+The record separates **`stage_accuracy`** (over the 10 scenarios in scope; a partial result) from **`accuracy_result`**
+(the full 12-scenario benchmark, which stays **INCOMPLETE** after stage 1) and `benchmark_complete: false`.

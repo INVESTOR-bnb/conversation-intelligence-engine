@@ -141,7 +141,7 @@ async function main() {
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { s.stop = `interrupted by ${sig}`; finish(); process.exit(143); });
 
   const newRecords = [];
-  let fingerprint = null; let reused = [];
+  let fingerprint = null; let reused = []; let plannedFiles = null;
   try {
     log(`== Kimi vision harness v2: ${mode} (synthetic screenshots only; no Supabase, no analysis)`);
     const perm = ledgerPermission(JSON.parse(readFileSync(ledgerFile, 'utf8')), mode);
@@ -161,6 +161,7 @@ async function main() {
     const all = truths.flatMap((t) => t.images.map((im) => ({ truth: t, image: im })));
     if (perm.images && perm.images.some((f) => !all.some((w) => w.image.file === f))) throw new Stop('the authorisation names an image outside the frozen set');
     const planned = perm.images ? all.filter((w) => perm.images.includes(w.image.file)) : all;
+    plannedFiles = planned.map((w) => w.image.file);
     for (const w of planned) {
       w.bytes = readFileSync(join(HERE, w.image.file)); w.check = checkImage(w.bytes, w.image.sha256);
       if (!w.check.ok) throw new Stop(`image ${w.image.file} refused before any request: ${w.check.reason}`);
@@ -241,6 +242,11 @@ async function main() {
           raw_answer: content.slice(0, 60_000) };
         newRecords.push(rec); writeCheckpoint(rec, cpFile); // persisted BEFORE the next request
         s.images_completed.push(w.image.file);
+        // score the scenario now if this was its last image, so its result is in the log before the next request
+        if (w.truth.images.every((im) => [...reused, ...newRecords].some((r) => r.status === 'OK' && r.image === im.file))) {
+          const one = scoreCheckpoints([...reused, ...newRecords], { fingerprint, scenarios: [w.truth.id] }).results[0];
+          writeSync(1, `RRE_RESULT_SCENARIO ${JSON.stringify({ ...one, scored_at: new Date().toISOString(), immediate: true })}\n`);
+        }
         let valid = false; try { valid = !(await import('./prompt.mjs')).validateExtraction(JSON.parse(unwrap(content))).length; } catch { valid = false; }
         log(`call ${s.calls}: ${w.image.file}: estimate ${w.est} / input ${pIn}, output ${pOut}${rec.reasoning_tokens !== null ? ` (reasoning ${rec.reasoning_tokens})` : ''}, ${seconds} s, ${usd(cost)}, finish ${rec.finish_reason}, ${valid ? 'schema valid' : 'INVALID answer (kept; scenario will be unscored)'}`);
         if (pOut > MAX_OUT[mode]) throw new Stop(`provider reported ${pOut} completion tokens above max_completion_tokens ${MAX_OUT[mode]}; stopped`);
@@ -256,9 +262,20 @@ async function main() {
   if (fingerprint) {
     const set = mode === 'capability' ? [CAPABILITY_SCENARIO] : JSON.parse(readFileSync(join(HERE, 'benchmark-set.json'), 'utf8')).scenarios;
     const acc = scoreCheckpoints([...reused, ...newRecords], { fingerprint, scenarios: set });
+    // stage scope: the scenarios whose every image this authorisation (or earlier preserved answers) covers
+    const covered = new Set([...(plannedFiles ?? []), ...reused.map((r) => r.image)]);
+    const inScope = set.filter((id) => JSON.parse(readFileSync(join(HERE, 'scenarios', `${id}.json`), 'utf8')).images.every((im) => covered.has(im.file)));
+    const scoped = acc.results.filter((r) => inScope.includes(r.scenario));
+    const stageCritical = scoped.reduce((n, r) => n + (r.score?.critical?.length ?? 0), 0);
+    s.benchmark_complete = acc.scenarios_scored === acc.scenarios_total;
+    s.stage_scope = { scenarios_in_scope: inScope, images_in_scope: covered.size, scenarios_total: acc.scenarios_total };
+    s.stage_accuracy = stageCritical > 0 || scoped.some((r) => r.status === 'UNSCORED_INVALID_ANSWER') ? 'FAIL'
+      : scoped.some((r) => r.status === 'MISSING') ? 'INCOMPLETE' : inScope.length ? 'PASS' : 'NOT_RUN';
     s.accuracy_result = acc.accuracy_result; s.critical_failures = acc.critical_failures; s.fidelity_errors = acc.fidelity_errors;
     s.messages_requiring_review = acc.messages_requiring_review; s.scenarios_scored = acc.scenarios_scored; s.scenarios_missing = acc.scenarios_missing;
-    log(`== EXTRACTION ACCURACY (${SCORING_POLICY}): ${acc.accuracy_result} — ${acc.scenarios_scored}/${acc.scenarios_total} scenarios scored, ${acc.critical_failures} critical, ${acc.fidelity_errors} fidelity, ${acc.messages_requiring_review} to review`);
+    log(`== EXTRACTION ACCURACY (${SCORING_POLICY})`);
+    log(`      this stage: ${s.stage_accuracy} over ${inScope.length} scenario(s) in scope (${covered.size} image(s)) — a PARTIAL result, not the benchmark result`);
+    log(`      full benchmark: ${acc.accuracy_result} — ${acc.scenarios_scored}/${acc.scenarios_total} scenarios scored${s.benchmark_complete ? '' : ' (complete only when every scenario is scored)'}; ${acc.critical_failures} critical, ${acc.fidelity_errors} fidelity, ${acc.messages_requiring_review} to review`);
     for (const r of acc.results) {
       log(r.score ? `${r.scenario}: ${r.status} ${JSON.stringify(r.score.metrics)}${r.score.critical.length ? ` CRITICAL ${JSON.stringify(r.score.critical)}` : ''}${(r.score.fidelity_errors ?? []).length ? ` FIDELITY ${JSON.stringify(r.score.fidelity_errors)}` : ''}` : `${r.scenario}: ${r.status}`);
       log(`RRE_RESULT_SCENARIO ${JSON.stringify(r)}`);

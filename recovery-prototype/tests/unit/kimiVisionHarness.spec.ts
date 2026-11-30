@@ -341,3 +341,36 @@ test('one-time guard (durable, from GitHub run history): refuses before ANY Kimi
   gh.listStatus = 200;
   r = await run('capability', { ledger: L() }); expect(r.code, r.out).toBe(0); expect(paid()).toBe(1);
 });
+
+test('Stage 1 shape (11 images, S01–S10): each scenario scored as soon as its last image is preserved; stage accuracy is reported separately from the full benchmark, which stays INCOMPLETE', async () => {
+  const s1 = ALL.filter((f) => !/S1[12]-/.test(f));
+  expect(s1).toHaveLength(11);
+  const r = await run('benchmark', { ledger: ledger({ id: 'bench-s1-test', cap: 0.7, images: s1 }) });
+  expect(r.code, r.out).toBe(0);
+  expect(paid()).toBe(11);
+  const rec = record(r.out);
+  expect(rec).toMatchObject({ technical_result: 'PASS', stage_accuracy: 'PASS', accuracy_result: 'INCOMPLETE', benchmark_complete: false, scenarios_scored: 10, scenarios_missing: 2 });
+  expect(rec.stage_scope).toMatchObject({ images_in_scope: 11, scenarios_total: 12 });
+  expect(rec.stage_scope.scenarios_in_scope).toHaveLength(10);
+  expect(r.out).toContain('this stage: PASS over 10 scenario(s) in scope (11 image(s)) — a PARTIAL result, not the benchmark result');
+  // the S01 result is logged immediately, before the request for the next image
+  const lines = r.out.split('\n');
+  const s01 = lines.findIndex((l) => l.startsWith('RRE_RESULT_SCENARIO ') && l.includes('"scenario":"S01-light-basic"') && l.includes('"immediate":true'));
+  const nextMarker = lines.findIndex((l) => l.startsWith('RRE_PAID_REQUEST') && l.includes('S02-dark-pidgin'));
+  expect(s01).toBeGreaterThan(-1);
+  expect(s01).toBeLessThan(nextMarker);
+  // S05 (two images) is scored only after its second image
+  const s05 = lines.findIndex((l) => l.startsWith('RRE_RESULT_SCENARIO ') && l.includes('"scenario":"S05-overlap"') && l.includes('"immediate":true'));
+  expect(s05).toBeGreaterThan(lines.findIndex((l) => l.startsWith('RRE_PAID_REQUEST') && l.includes('S05-overlap-2')));
+});
+
+test('the committed Stage 1 authorisation: exactly the 11 images of S01–S10, cap USD 0.70 within the remaining USD 0.704395; worst case fits', () => {
+  const real = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
+  expect(real.active_authorization).toEqual({ id: 'bench-s1-2026-11-30-1', mode: 'benchmark', stage: 'Stage 1 of 2 (S01-S10)', cap_usd: 0.7,
+    images: ALL.filter((f) => !/S1[12]-/.test(f)) });
+  expect(ledgerPermission(real, 'benchmark')).toEqual({ ok: true, authorization: 'bench-s1-2026-11-30-1', cap: 0.7, images: real.active_authorization.images, committed: 0.295605, remaining: 0.704395 });
+  expect(real.consumed_authorizations.map((a: { id: string }) => a.id)).not.toContain('bench-s1-2026-11-30-1');
+  const worst = (e: number) => (Math.ceil(e * 1.25) + 256) * 3e-6 + 3000 * 15e-6;
+  const w = real.active_authorization.images.map((f: string) => worst(f.includes('S04') ? 1676 : 4095)); // run-53 estimates
+  expect(largestStage(w, 0.7)).toEqual({ images: 11, worst_usd: 0.663303 });
+});
