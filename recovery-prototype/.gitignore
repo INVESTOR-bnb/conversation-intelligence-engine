@@ -1,6 +1,7 @@
 node_modules
 dist
 dist-live
+dist-review
 test-results
 playwright-report
 .env

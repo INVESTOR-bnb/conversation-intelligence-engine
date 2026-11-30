@@ -6,8 +6,8 @@ import { Button, Card, ErrorBanner, Notice } from '../components/ui';
 import { useAuth } from './auth';
 import { newRequestId } from './cases';
 import {
-  addMessage, canRemove, confirmBlockers, editSummary, editText, EVENT_LABELS, groupMembers, isEvent, keepAllInGroup, keepOnlyThis, needsDecision, removeMessage,
-  reviewQueue, reviewReasons, setSpeaker, speakerLabel, useReading,
+  addMessage, canRemove, confirmBlockers, confirmOrder, currentOrder, editSummary, editText, EVENT_LABELS, groupMembers, isEvent, keepAllInGroup, keepOnlyThis,
+  moveInOrder, needsDecision, placeBefore, removeMessage, reviewQueue, reviewReasons, setSpeaker, speakerLabel, useReading,
   type Speaker, type TMessage, type Transcript,
 } from './transcript';
 
@@ -20,6 +20,7 @@ export interface TranscriptState {
 
 const ERR: Record<string, string> = {
   STALE_VERSION: 'The transcript changed since you opened it. It has been reloaded — please check it again.',
+  RATE_LIMITED_ORDER: 'The order of these screenshots has been changed too many times.',
   VALIDATION: 'Something still needs your check before confirming.',
   INVALID_STATE: 'This case cannot be changed right now.',
   RATE_LIMITED: 'Too many screenshot views. Please try again in a while.',
@@ -51,11 +52,13 @@ export function ClientTranscriptReview({ caseId }: { caseId: string }) {
   const [agree, setAgree] = useState(false);
   const [shots, setShots] = useState<Record<number, string> | null>(null);
   const [showShot, setShowShot] = useState<number | null>(null);
+  const [order, setOrder] = useState<number[] | null>(null);
 
   useEffect(() => {
     if (state?.latest && state.latest.status_at_creation === 'DRAFT') {
       setBase({ version: state.latest.version, sha256: state.latest.sha256, transcript: state.latest.transcript });
       setDraft(state.latest.transcript);
+      setOrder(currentOrder(state.latest.transcript));
     }
   }, [state]);
 
@@ -93,6 +96,24 @@ export function ClientTranscriptReview({ caseId }: { caseId: string }) {
     setBase({ version: v.version, sha256: v.sha256, transcript: draft });
     setNotice('Changes saved.');
     return v;
+  };
+
+  const built = currentOrder(base.transcript);
+  const proposed = order ?? built;
+  const orderChanged = proposed.join(',') !== built.join(',');
+  const rebuild = async () => {
+    if (dirty && !window.confirm('Rebuilding uses the readings already made (nothing is sent to the AI again) and replaces your unsaved changes. Continue?')) return;
+    setError(null); setBusy(true);
+    const { data, error: err } = await supabase.functions.invoke('rebuild-transcript', { body: { case_id: caseId, order: proposed, based_on_version: base.version } });
+    setBusy(false);
+    if (err || typeof (data as { version?: unknown })?.version !== 'number') {
+      let c = '';
+      try { c = String(((await (err as { context?: Response })?.context?.json?.()) as { code?: string })?.code ?? ''); } catch { /* no body */ }
+      setError(c === 'RATE_LIMITED' ? ERR.RATE_LIMITED_ORDER : errText(c ? `${c}:` : ''));
+      await load(); return;
+    }
+    setNotice('Transcript rebuilt in the new order. Please check it again.');
+    await load();
   };
 
   const confirm = async () => {
@@ -168,6 +189,42 @@ export function ClientTranscriptReview({ caseId }: { caseId: string }) {
     <Card title="Check the conversation from your screenshots">
       <Notice tone="warn">Please check every message against your screenshots. The AI only reads the conversation after you confirm it.</Notice>
       {queue.length > 0 && <p data-testid="tr-queue-count"><strong>{queue.length} item{queue.length === 1 ? ' needs' : 's need'} your check</strong> — shown first.</p>}
+      {built.length > 1 && (
+        <section className="tr-order" data-testid="tr-order" aria-label="Order of your screenshots">
+          <h3 className="small">Order of your screenshots</h3>
+          {(draft.order_conflicts ?? []).length > 0 && !draft.order_confirmed && !orderChanged && (
+            <div className="tr-order-warning" data-testid="tr-order-warning">
+              {(draft.order_conflicts ?? []).map((c) => (
+                <p key={`${c.position}-${c.before}`} className="small">
+                  Screenshot {c.position} seems to come before screenshot {c.before}: its end repeats the start of screenshot {c.before}.{' '}
+                  <Button small variant="secondary" onClick={() => setOrder(placeBefore(proposed, c.position, c.before))}>Move screenshot {c.position} before {c.before}</Button>
+                </p>
+              ))}
+              <Button small variant="secondary" onClick={() => setDraft(confirmOrder(draft))}>The order is right</Button>
+            </div>
+          )}
+          <ol className="tr-order-list">
+            {proposed.map((p, i) => (
+              <li key={p} data-testid={`tr-order-item-${i}`}>
+                <span>Screenshot {p}</span>
+                <span className="btn-row">
+                  <Button small variant="secondary" disabled={i === 0} aria-label={`Move screenshot ${p} up`} onClick={() => setOrder(moveInOrder(proposed, i, -1))}>↑</Button>
+                  <Button small variant="secondary" disabled={i === proposed.length - 1} aria-label={`Move screenshot ${p} down`} onClick={() => setOrder(moveInOrder(proposed, i, 1))}>↓</Button>
+                  <Button small variant="secondary" onClick={() => void openShot(p)}>View</Button>
+                </span>
+              </li>
+            ))}
+          </ol>
+          {orderChanged && (
+            <div className="btn-row">
+              <Button disabled={busy} onClick={() => void rebuild()}>Rebuild the transcript in this order</Button>
+              <Button small variant="secondary" disabled={busy} onClick={() => setOrder(built)}>Undo</Button>
+              <p className="muted small">Uses the readings already made — nothing is sent to the AI again.</p>
+            </div>
+          )}
+          {draft.order_confirmed && <p className="muted small">You confirmed the order is right.</p>}
+        </section>
+      )}
       <ol className="tr-list" data-testid="tr-attention">{draft.messages.filter((m) => reviewReasons(m).length).map(card)}</ol>
       <h3 className="small">Whole conversation</h3>
       <ol className="tr-list" data-testid="tr-all">{draft.messages.filter((m) => !reviewReasons(m).length).map(card)}</ol>

@@ -132,18 +132,22 @@ export async function runExtractionStep(jobId: string, d: StepDeps): Promise<Ste
   }
 }
 
-/** When the job is COMPLETE: deterministic merge of the latest attempt per position → draft v1 (idempotent). */
-async function finishJob(jobId: string, status: string, d: StepDeps): Promise<StepResult> {
-  if (status === 'STOPPED') return { state: 'STOPPED', status };
-  const r = await d.db.results(jobId);
+/** The stored readings of a job (internal_extraction_results) as merge inputs, in upload order. No provider call. */
+export function inputsFromResults(r: Record<string, unknown>): ImageInput[] {
   const images = (Array.isArray(r.images) ? r.images : []) as { position: number; sha256: string; state: string; raw_answer: string | null }[];
-  const inputs: ImageInput[] = images.map((im) => {
+  return images.map((im) => {
     let ex: Extraction | null = null;
     if (im.state === 'DONE' && im.raw_answer) {
       try { const x = JSON.parse(unwrapExtraction(im.raw_answer)); if (validateExtraction(x).length === 0) ex = x as Extraction; } catch { ex = null; }
     }
     return { position: im.position, sha256: im.sha256, owner_role: r.owner_role as OwnerRole, extraction: ex };
   });
+}
+
+/** When the job is COMPLETE: deterministic merge of the latest attempt per position → draft v1 (idempotent). */
+async function finishJob(jobId: string, status: string, d: StepDeps): Promise<StepResult> {
+  if (status === 'STOPPED') return { state: 'STOPPED', status };
+  const inputs = inputsFromResults(await d.db.results(jobId));
   if (!inputs.length) return { state: 'COMPLETE', draftVersion: null, status };
   const saved = await d.db.saveTranscript(jobId, buildDraftTranscript(inputs));
   d.log('extraction.draft_saved', { replayed: saved.replayed === true });

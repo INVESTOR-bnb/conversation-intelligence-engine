@@ -15,7 +15,11 @@ export interface TMessage {
   speaker_not_sure?: boolean; added_by_business?: boolean; original_text?: string; original_speaker?: Speaker;
   readings?: { position: number; text: string; kind: string }[]; review_group?: string; review_resolved?: boolean;
 }
-export interface Transcript { schema: 'rre-transcript/1'; messages: TMessage[]; [k: string]: unknown }
+export interface Transcript {
+  schema: 'rre-transcript/1'; messages: TMessage[];
+  images?: { position: number }[]; screenshot_order?: number[]; order_conflicts?: { position: number; before: number }[]; order_confirmed?: boolean;
+  [k: string]: unknown;
+}
 
 export const OWNER_QUESTION = {
   label: 'Whose phone took these screenshots?',
@@ -68,6 +72,7 @@ export function confirmBlockers(t: Transcript): string[] {
   const unclear = t.messages.filter((m) => m.speaker === 'UNCLEAR' && !m.speaker_not_sure).length;
   if (unread) b.push(`${unread} screenshot${unread === 1 ? '' : 's'} could not be read: type the messages or remove ${unread === 1 ? 'it' : 'them'}.`);
   if (unclear) b.push(`${unclear} message${unclear === 1 ? ' has' : 's have'} no speaker: choose one, or mark “Not sure”.`);
+  if (orderNeedsDecision(t)) b.push('The screenshots may be out of order: put them in order, or confirm the order is right.');
   const groups = new Set(t.messages.filter(needsDecision).map((m) => m.review_group ?? `seq-${m.seq}`)).size;
   if (groups) b.push(`${groups} possible duplicate${groups === 1 ? '' : 's'} or conflicting reading${groups === 1 ? '' : 's'}: decide each one.`);
   if (!t.messages.length) b.push('The transcript is empty.');
@@ -158,3 +163,23 @@ export function editSummary(before: Transcript, after: Transcript): string {
   if (edited) parts.push(`${edited} edited`);
   return parts.join(', ') || 'Reviewed';
 }
+
+// ---------------------------------------------------------------- screenshot order
+/** The order the draft was built in (upload numbers). */
+export const currentOrder = (t: Transcript): number[] => t.screenshot_order?.length ? [...t.screenshot_order] : (t.images ?? []).map((i) => i.position).sort((a, b) => a - b);
+export const orderNeedsDecision = (t: Transcript) => (t.order_conflicts?.length ?? 0) > 0 && !t.order_confirmed;
+/** Move one screenshot up (-1) or down (+1) in a proposed order. */
+export function moveInOrder(order: number[], index: number, d: -1 | 1): number[] {
+  const j = index + d;
+  if (index < 0 || index >= order.length || j < 0 || j >= order.length) return order;
+  const out = [...order]; [out[index], out[j]] = [out[j], out[index]];
+  return out;
+}
+/** Apply one piece of ordering evidence: put screenshot `position` directly before `before`. */
+export function placeBefore(order: number[], position: number, before: number): number[] {
+  const rest = order.filter((p) => p !== position);
+  const i = rest.indexOf(before);
+  return i < 0 ? order : [...rest.slice(0, i), position, ...rest.slice(i)];
+}
+/** "The order is right": an explicit decision recorded in the saved version (the database checks it). */
+export function confirmOrder(t: Transcript): Transcript { return { ...clone(t), order_confirmed: true }; }

@@ -20,7 +20,7 @@ trap cleanup EXIT
 PSQL=("${RUNAS[@]}" "$PGBIN/psql" -h "$WORK" -p "$PORT" -U postgres -d postgres -X -q -v ON_ERROR_STOP=1)
 
 # Feed SQL on stdin so the postgres OS user needs no read access to the checkout.
-run() { "${PSQL[@]}" < "$1" 2>&1; }
+run() { (cd "$(dirname "$1")" && "${PSQL[@]}" < "$1") 2>&1; } # from the file's folder, so \ir includes resolve
 
 load() { out="$(run "$1")" || { echo "$out"; exit 1; }; }
 

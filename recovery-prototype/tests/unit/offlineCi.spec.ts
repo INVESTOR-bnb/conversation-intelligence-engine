@@ -11,6 +11,7 @@ test('offline database CI: no secrets, no environment, read-only token, nothing 
   expect(wf).toContain('persist-credentials: false');
   expect(wf).not.toMatch(/wrangler|supabase functions deploy|paid-staging|db push/i);
   expect(wf).toContain('run: npm run test:db');
+  expect(wf).toContain('run: npx playwright install --with-deps chromium'); // mobile review tests run against the local app and database
 });
 
 test('offline database CI: the paid providers and the staging project resolve to 127.0.0.1 on the runner', () => {
@@ -24,4 +25,6 @@ test('the test:db chain includes the Stage 3A rehearsal and the generated deploy
   expect(pkg.scripts['test:db']).toContain('bash supabase/scripts/test-deploy-3a.sh');
   expect(pkg.scripts['test:db']).toContain('bash supabase/scripts/build-deploy-3a.sh --check');
   expect(pkg.scripts['test:db']).toContain('test-pipeline-db.sh && INSTALL=deploy bash supabase/scripts/test-pipeline-db.sh');
+  const pipeline = readFileSync(new URL('../../supabase/scripts/test-pipeline-db.sh', import.meta.url), 'utf8');
+  expect(pipeline).toContain('npx playwright test --config playwright.review.config.ts'); // the phone-viewport review tests, both install modes
 });

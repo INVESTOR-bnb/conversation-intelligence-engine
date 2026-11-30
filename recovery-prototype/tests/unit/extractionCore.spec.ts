@@ -80,8 +80,12 @@ test('REPLAY: runs 58 + 60 through the ported merge give exactly the frozen merg
     const input = t.images.map((im: { position: number; sha256: string; file: string }) => ({ position: im.position, sha256: im.sha256, owner_role: t.screenshot_owner_role, extraction: byImage.get(im.file) }));
     const mine = assemble(input as ImageInput[]);
     expect(mine).toEqual(frozenMerge.assemble(input));
-    // the stored draft adds nothing for these scenarios (no gaps, no unreadable images)
-    expect(buildDraftTranscript(input as ImageInput[])).toEqual(frozenMerge.assemble(input));
+    // the stored draft (conservative reconstruction) adds nothing for these scenarios — no gaps, no unreadable images,
+    // no candidates — apart from recording the screenshot order it was built in (and no ordering conflict)
+    const { screenshot_order: order, order_conflicts: oc, ...draft } = buildDraftTranscript(input as ImageInput[]);
+    expect(draft).toEqual(frozenMerge.assemble(input));
+    expect(order).toEqual(t.images.map((im: { position: number }) => im.position));
+    expect(oc).toEqual([]);
   }
 });
 
@@ -100,15 +104,16 @@ test('overlap: a block of ≥ 2 at the boundary is merged once with both sources
   expect(t.messages.map((m) => m.speaker)).toEqual(['PROSPECT', 'SELLER', 'PROSPECT', 'PROSPECT', 'SELLER']);
 });
 
-test('real-world gap (SYN-PROPERTY P3): a cut-off first message breaks the boundary match — nothing is deleted, each repeat is linked to its counterpart for a decision, POSSIBLE_GAP marks the boundary', () => {
+test('real-world gap (SYN-PROPERTY P3): a cut-off first bubble anchored by agreeing neighbours — the overlap is proven, the fragment is kept and linked to its full message for a decision', () => {
   const a = ext([msg('LEFT', 'It was beautiful! She finished with a 2:1 😄 Thanks for remembering', '19:40'), msg('RIGHT', 'Congratulations to her! 👏🏾', '19:41'), msg('LEFT', 'Thank you Kemi. You\'re very kind.', '19:42')]);
   const b = ext([msg('LEFT', 'with a 2:1 😄 Thanks for remembering', '19:40', { flags: ['CROPPED_TOP'] }), msg('RIGHT', 'Congratulations to her! 👏🏾', '19:41'), msg('LEFT', 'Thank you Kemi. You\'re very kind.', '19:42')]);
   expect(boundaryOverlap(a.messages, b.messages)).toBe(0);
   const t = buildDraftTranscript([{ position: 1, sha256: 'a'.repeat(64), owner_role: 'SELLER', extraction: a }, { position: 2, sha256: 'b'.repeat(64), owner_role: 'SELLER', extraction: b }]);
-  expect(t.messages).toHaveLength(6); // nothing removed
-  expect(t.messages[3].flags).toEqual(expect.arrayContaining(['CROPPED_TOP', 'POSSIBLE_GAP']));
-  expect(t.messages.filter((m) => m.flags.includes('DUPLICATE_CANDIDATE')).map((m) => m.seq)).toEqual([1, 2, 3, 4, 5, 6]); // the fragment too
-  expect(t.messages.map((m) => m.review_group)).toEqual(['g1', 'g2', 'g3', 'g1', 'g2', 'g3']);
+  expect(t.messages.map((m) => m.text)).toEqual(['It was beautiful! She finished with a 2:1 😄 Thanks for remembering', 'with a 2:1 😄 Thanks for remembering',
+    'Congratulations to her! 👏🏾', 'Thank you Kemi. You\'re very kind.']); // fragment kept right after its full message
+  expect(t.messages[1].flags).toEqual(expect.arrayContaining(['CROPPED_TOP', 'DUPLICATE_CANDIDATE']));
+  expect(t.messages.map((m) => m.review_group ?? null)).toEqual(['g1', 'g1', null, null]);
+  expect(t.messages[2].sources.map((s) => s.position)).toEqual([1, 2]); // the rest of the overlap is merged
 });
 
 test('an unreadable image becomes a placeholder the business must resolve; empty text is never dropped', () => {

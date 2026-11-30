@@ -382,3 +382,12 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .tr-shot { position: fixed; inset: 0; background: rgba(0,0,0,0.85); padding: 12px; overflow: auto; z-index: 50; display: grid; gap: 10px; align-content: start; }
 .tr-agree { display: flex; align-items: center; gap: 10px; min-height: 48px; }
 .tr-blockers { color: #8a1f11; }
+
+/* Stage 3A — screenshot order editor (thumb-sized controls on Android) */
+.tr-order { margin: 12px 0; }
+.tr-order-list { list-style: none; padding: 0; margin: 8px 0; }
+.tr-order-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #e5e7eb; }
+.tr-order-list button { min-width: 44px; min-height: 44px; }
+.tr-order-warning { background: #fff7e6; border: 1px solid #f3c15f; border-radius: 8px; padding: 8px 10px; }
+.tr-readings ul { padding-left: 18px; }
+.tr-decision button { min-height: 44px; }

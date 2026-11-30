@@ -34,9 +34,9 @@ function truthIndex(m, truth) {
 export function simulateReview(draft, truth) {
   let t = structuredClone(draft);
   const log = { groups: 0, kept_one: 0, kept_all: 0, readings_chosen: 0, text_corrections: [] };
-  const fixToTruth = (seq) => {
+  const fixToTruth = (seq, known = -1) => {
     const m = t.messages.find((x) => x.seq === seq);
-    const tr = truth[truthIndex(m, truth)];
+    const tr = truth[known >= 0 ? known : truthIndex(m, truth)];
     if (!tr || sameAsTruth(m, tr)) return;
     const r = (m.readings ?? []).findIndex((x) => sameAsTruth({ ...m, text: x.text, kind: x.kind }, tr));
     if (r >= 0) { t = useReading(t, seq, r); log.readings_chosen++; return; }
@@ -49,9 +49,13 @@ export function simulateReview(draft, truth) {
     log.groups++;
     const members = groupMembers(t, g);
     const idx = members.map((m) => truthIndex(m, truth));
-    if (idx.every((i) => i >= 0 && i === idx[0])) { // all copies are one message: keep the earliest, correct it if needed
+    const known = [...new Set(idx.filter((i) => i >= 0))];
+    // a reading that matches nothing on the screenshot, at the same side and time as the one message the others are,
+    // is a misreading of that bubble (what a person sees when they open the screenshot)
+    const misread = (m, i) => i < 0 && known.length === 1 && m.side === truth[known[0]].side && (m.time_raw ?? null) === (truth[known[0]].time_raw ?? null);
+    if (known.length === 1 && idx.every((i, n) => i === known[0] || misread(members[n], i))) { // all copies are one message: keep the earliest, correct it if needed
       const keeper = members[0].seq;
-      fixToTruth(keeper);
+      fixToTruth(keeper, known[0]);
       t = keepOnlyThis(t, keeper);
       log.kept_one++;
     } else { // different messages that only look alike: keep all, correct each if needed

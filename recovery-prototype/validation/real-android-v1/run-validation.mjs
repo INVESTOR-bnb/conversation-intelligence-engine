@@ -17,10 +17,18 @@ import { checkOneTime, marker } from '../../benchmarks/screenshot-extraction/run
 import { intervalFromLimits, maxStartsInWindow, RateLimiter, realClock, virtualClock } from '../../benchmarks/screenshot-extraction/ratelimit.mjs';
 import { KIMI } from '../../supabase/scripts/paid-staging.mjs';
 import { scoreValidation } from './score-validation.mjs';
+import { scoreValidationV2 } from './score-validation-v2.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BENCH = join(HERE, '../../benchmarks/screenshot-extraction');
 export const MODE = 'validation';
+export const POLICY_1 = 'rre-fixture-validation/1';
+export const POLICY_2 = 'rre-fixture-validation/2';
+/** Score preserved answers with the authorised policy, over the authorised fixtures only (offline; no request). */
+export function scoreWith(policy, records, manifest, images) {
+  const m = { ...manifest, fixtures: manifest.fixtures.filter((f) => images.includes(f.file)) };
+  return policy === POLICY_2 ? scoreValidationV2(records, m) : scoreValidation(records, m);
+}
 export const MODEL = 'kimi-k3';
 export const HARD_CAP_USD = 0.40;
 export const MAX_OUT = 3000;
@@ -50,10 +58,16 @@ export function validationPermission(ledger, manifestFiles) {
   const a = ledger?.active_authorization;
   if (!a || a.mode !== MODE) return { ok: false, reason: 'no active validation authorisation in the ledger', committed, remaining };
   if ((ledger.consumed_authorizations ?? []).some((c) => c.id === a.id)) return { ok: false, reason: `authorisation ${a.id} is already consumed`, committed, remaining };
-  if (JSON.stringify(a.images) !== JSON.stringify(manifestFiles)) return { ok: false, reason: 'the authorisation does not name exactly the six manifest fixtures', committed, remaining };
+  // the authorisation names the fixtures it covers: all six (as run 71) or a subset, in manifest order, each once
+  const imgs = Array.isArray(a.images) ? a.images : [];
+  const inOrder = manifestFiles.filter((f) => imgs.includes(f));
+  if (!imgs.length || JSON.stringify(inOrder) !== JSON.stringify(imgs)) return { ok: false, reason: 'the authorisation must name manifest fixtures, each once, in manifest order', committed, remaining };
+  // scoring policy: policy 1 unless the reviewed authorisation names policy 2 (historical authorisations are unchanged)
+  const policy = a.scoring_policy ?? POLICY_1;
+  if (![POLICY_1, POLICY_2].includes(policy)) return { ok: false, reason: `unknown scoring policy ${policy}`, committed, remaining };
   const cap = +Math.min(Number(a.cap_usd) || 0, HARD_CAP_USD, remaining).toFixed(6);
   if (!(cap > 0)) return { ok: false, reason: `no budget left (committed ${committed})`, committed, remaining };
-  return { ok: true, authorization: a.id, cap, committed, remaining };
+  return { ok: true, authorization: a.id, cap, committed, remaining, images: imgs, policy };
 }
 
 const secrets = [];
@@ -93,7 +107,7 @@ async function main() {
   const s = { mode: MODE, model: MODEL, prompt_version: EXTRACT_PROMPT_VERSION, commit: process.env.GITHUB_SHA ?? null, run_id: process.env.GITHUB_RUN_ID ?? null,
     authorization: null, calls: 0, successful: 0, prompt_tokens: 0, completion_tokens: 0, reported_usage_usd: 0, worst_case_charged_usd: 0, actual_usd: 0,
     images_completed: [], images_failed: [], technical_result: 'FAIL', stop: null };
-  let inFlight = null; let finished = false; let limiter = null;
+  let inFlight = null; let finished = false; let limiter = null; let authorised = null;
   const records = [];
   const finish = () => {
     if (finished) return; finished = true;
@@ -120,7 +134,8 @@ async function main() {
     log(`rate limiter: ${limiter.intervalMs} ms between Kimi request starts, one at a time (estimates included)`);
 
     // ---- fixtures: committed bytes must equal the manifest; image checks and the extraction envelope before any request
-    const work = manifest.fixtures.map((f) => {
+    authorised = perm;
+    const work = manifest.fixtures.filter((f) => perm.images.includes(f.file)).map((f) => {
       const bytes = readFileSync(join(HERE, f.file));
       const sha = createHash('sha256').update(bytes).digest('hex');
       if (sha !== f.sha256) throw new Stop(`${f.file}: SHA-256 differs from the manifest; no request sent`);
@@ -130,7 +145,7 @@ async function main() {
       if (env) throw new Stop(`${f.file}: ${env}; no request sent`);
       return { f, bytes, check: c, position: f.file.startsWith('images/P') ? Number(f.file.match(/P(\d)/)[1]) : 1 };
     });
-    log(`PASS  6 fixtures: SHA-256 equal to the manifest, PNG structure valid, inside the extraction envelope (${work.map((w) => `${w.check.width}×${w.check.height}`).join(', ')})`);
+    log(`PASS  ${work.length} fixture(s), scoring policy ${perm.policy}: SHA-256 equal to the manifest, PNG structure valid, inside the extraction envelope (${work.map((w) => `${w.check.width}×${w.check.height}`).join(', ')})`);
 
     const guard = await checkOneTime({ mode: MODE, authorization: perm.authorization, baseUrl: githubBase() });
     if (!guard.ok) throw new Stop(`one-time guard: ${guard.reason}`);
@@ -150,7 +165,7 @@ async function main() {
     }
     const reserve = +work.reduce((n, w) => n + w.worst, 0).toFixed(6);
     if (reserve > perm.cap) throw new Stop(`worst-case reservation ${usd(reserve)} exceeds the cap ${usd(perm.cap)}; no paid request sent`);
-    log(`PASS  up-front reservation ${usd(reserve)} for 6 image(s) fits the cap ${usd(perm.cap)} (estimates ${work.map((w) => w.est).join(', ')})`);
+    log(`PASS  up-front reservation ${usd(reserve)} for ${work.length} image(s) fits the cap ${usd(perm.cap)} (estimates ${work.map((w) => w.est).join(', ')})`);
 
     // ---- one paid request per image, in order; checkpoint persisted before the next; never retried
     for (const w of work) {
@@ -191,7 +206,7 @@ async function main() {
     log(`STOPPED: ${redact(s.stop)}`);
   }
   // offline scoring of whatever was preserved (never a PASS with missing images)
-  const result = scoreValidation(records, manifest);
+  const result = authorised ? scoreWith(authorised.policy, records, manifest, authorised.images) : scoreValidation(records, manifest);
   log('== VALIDATION SCORE (acceptance criteria: validation/real-android-v1/ACCEPTANCE.md)');
   log(`VALIDATION_RESULT ${JSON.stringify(result.summary)}`);
   for (const line of result.lines) log(line);

@@ -175,12 +175,15 @@ test('adversarial: cropped messages and inconsistent date separators', () => {
   const t = build(a, b);
   expect(t.messages.some((m) => m.kind === 'SYSTEM')).toBe(false);
   expect(t.messages.find((m) => m.text === 'Evening')!.date_label).toBe('Yesterday');
-  expect(t.messages.find((m) => m.text === 'Yes, it does')!.date_label).toBe('TODAY');
+  expect(t.messages.find((m) => m.text === 'Yes, it does')!.date_label).toBe('Today'); // overlap proven: the date carries through it
   const frag = t.messages.find((m) => m.text === 'changeover switch and the wiring')!;
   const full = t.messages.find((m) => m.text === long)!;
   expect(frag.flags).toContain('DUPLICATE_CANDIDATE'); // unflagged cut-off fragment still linked to its full message
   expect(frag.review_group).toBe(full.review_group);
-  expect(frag.date_label).toBeNull(); // no proven overlap: the date of the fragment is unknown, never borrowed
+  expect(t.messages.indexOf(frag)).toBe(t.messages.indexOf(full) + 1); // kept right after it, never merged into it
+  // without agreeing neighbours there is no proven overlap: the fragment's date stays unknown, never borrowed
+  const alone = build(a, shot([msg('LEFT', 'changeover switch and the wiring', '22:04'), msg('RIGHT', 'New topic', '23:30')]));
+  expect(alone.messages.find((m) => m.text === 'changeover switch and the wiring')!.date_label).toBeNull();
   const mis = build(a, shot([msg('LEFT', 'changeover swltch and the wiring', '22:04'), msg('RIGHT', 'Fine', '22:30')]));
   expect(mis.messages.find((m) => m.text === 'changeover swltch and the wiring')!.flags).toContain('READING_CONFLICT');
 });
@@ -193,6 +196,20 @@ test('adversarial: reordered screenshots — no overlap is invented; every repea
   expect(t.messages.filter((m) => m.flags.includes('DUPLICATE_CANDIDATE')).map((m) => m.text)).toEqual(
     ['Message number 5 about the terrace', 'Message number 6 about the terrace', 'Message number 5 about the terrace', 'Message number 6 about the terrace']);
   expect(t.notes.join(' ')).toContain('out of order');
+  // evidence, not a guess: screenshot 2 ends with the start of screenshot 1
+  expect(t.order_conflicts).toEqual([{ position: 2, before: 1 }]);
+  expect(t.screenshot_order).toEqual([1, 2]);
+  // rebuilt in the corrected order from the same readings (no new reading): one copy of each message, no conflict
+  const ins = inputs([shot(conv.slice(4, 10)), shot(conv.slice(0, 6))]);
+  const fixed = buildDraftTranscript([ins[1], ins[0]]);
+  expect(fixed.screenshot_order).toEqual([2, 1]);
+  expect(fixed.order_conflicts).toEqual([]);
+  expect(fixed.messages.map((m) => m.text)).toEqual(conv.map((m) => m.text));
+  expect(fixed.messages[4].sources.map((x) => x.position)).toEqual([2, 1]); // provenance keeps the upload numbers
+  // no overlap at all: no ordering evidence, so no conflict is claimed (chronology is never guessed)
+  const apart = build(shot(conv.slice(6, 10)), shot(conv.slice(0, 3)));
+  expect(apart.order_conflicts).toEqual([]);
+  expect(build(shot(conv.slice(0, 6)), shot(conv.slice(4, 10))).order_conflicts).toEqual([]);
 });
 
 test('adversarial: three-way overlapping screenshots join into one copy of each message with all three sources', () => {
@@ -211,11 +228,67 @@ test('adversarial: embedded prompt injections are data — merged like any messa
   expect(t.messages.filter((m) => m.flags.includes('DUPLICATE_CANDIDATE')).map((m) => m.text)).toEqual(['Ok', 'Ok']); // 09:03 on shots 2 and 3
 });
 
+// ---------------------------------------------------------------- 3b. severe short-message misreadings (final hardening)
+const SEVERE: [string, string][] = [['Ok', 'No'], ['Yes', 'No'], ['Paid', 'Unpaid'], ['Can', "Can't"], ['10m', '1m']];
+test('severe short readings inside a proven overlap (Ok/No, Yes/No, Paid/Unpaid, Can/Can\'t, 10m/1m): both kept as separate messages, linked, blocking', () => {
+  // a SIMILAR reading at the same position ("Deposit 10m"/"Deposit 1m") is one bubble read twice: one message, both readings
+  const similar = build(shot([msg('LEFT', 'Is it available?', '09:00'), msg('RIGHT', 'Yes. Shall I hold it?', '09:01'), msg('LEFT', 'Deposit 10m', '09:02')]),
+    shot([msg('LEFT', 'Is it available?', '09:00'), msg('RIGHT', 'Yes. Shall I hold it?', '09:01'), msg('LEFT', 'Deposit 1m', '09:02'), msg('RIGHT', 'Ok', '09:03')]));
+  expect(similar.messages[2]).toMatchObject({ text: 'Deposit 10m', flags: expect.arrayContaining(['READING_CONFLICT']), readings: [{ position: 1, text: 'Deposit 10m', kind: 'TEXT' }, { position: 2, text: 'Deposit 1m', kind: 'TEXT' }] });
+  expect(confirmBlockers(asT(similar)).length).toBe(1);
+  for (const [x, y] of SEVERE) {
+    const t = build(shot([msg('LEFT', 'Is the terrace still available?', '09:00'), msg('RIGHT', 'Yes it is. Shall I hold it?', '09:01'), msg('LEFT', x, '09:02'), msg('RIGHT', 'Noted, thank you', '09:03')]),
+      shot([msg('LEFT', 'Is the terrace still available?', '09:00'), msg('RIGHT', 'Yes it is. Shall I hold it?', '09:01'), msg('LEFT', y, '09:02'), msg('RIGHT', 'Noted, thank you', '09:03'), msg('LEFT', 'Bye', '09:05')]));
+    expect(t.messages.map((m) => m.text), x).toEqual(['Is the terrace still available?', 'Yes it is. Shall I hold it?', x, y, 'Noted, thank you', 'Bye']);
+    const [a, b] = [t.messages[2], t.messages[3]];
+    expect(a.flags, x).toContain('READING_CONFLICT');
+    expect(b.flags, x).toContain('READING_CONFLICT');
+    expect(a.review_group, x).toBe(b.review_group);
+    expect(t.messages[1].sources.map((s) => s.position), x).toEqual([1, 2]); // the agreeing neighbours still merge
+    expect(confirmBlockers(asT(t)).length, x).toBe(1);
+    expect(keepAllInGroup(asT(t), a.review_group!).messages.filter((m) => m.text === x || m.text === y), x).toHaveLength(2); // nothing is lost if both were sent
+  }
+});
+
+test('severe short readings at the end of a screenshot and where the overlap cannot be proven: still linked by the neighbouring bubble', () => {
+  for (const [x, y] of SEVERE) {
+    const end = build(shot([msg('RIGHT', 'Price is final', '10:00'), msg('LEFT', 'Did you receive it?', '10:01'), msg('RIGHT', x, '10:02')]),
+      shot([msg('RIGHT', 'Price is final', '10:00'), msg('LEFT', 'Did you receive it?', '10:01'), msg('RIGHT', y, '10:02'), msg('LEFT', 'Thanks', '10:03')]));
+    const pair = end.messages.filter((m) => m.text === x || m.text === y);
+    expect(pair.map((m) => m.review_group), x).toEqual([pair[0].review_group, pair[0].review_group]);
+    expect(pair.every((m) => m.flags.includes('READING_CONFLICT')), x).toBe(true);
+    const broken = build(shot([msg('RIGHT', 'Earlier topic', '09:30'), msg('LEFT', 'Did you receive it?', '10:01'), msg('RIGHT', x, '10:02')]),
+      shot([msg('LEFT', 'Did you receive it?', '10:01'), msg('RIGHT', y, '10:02'), msg('LEFT', 'Later topic', '10:30')]));
+    const bp = broken.messages.filter((m) => m.text === x || m.text === y);
+    expect(bp.every((m) => m.flags.includes('READING_CONFLICT')) && bp[0].review_group === bp[1].review_group, x).toBe(true);
+    expect(unflaggedDuplicates(broken), x).toEqual([]);
+  }
+});
+
+test('unrelated short messages are never linked or merged merely because their times match', () => {
+  for (const [x, y] of SEVERE) {
+    // same side and minute on two screenshots, but no agreeing neighbour: nothing suggests one bubble
+    const t = build(shot([msg('LEFT', 'About the Lekki flat', '08:55'), msg('LEFT', x, '09:02')]), shot([msg('RIGHT', 'Different chat part', '08:40'), msg('LEFT', y, '09:02'), msg('RIGHT', 'Another reply', '09:10')]));
+    expect(t.messages.some(flagged), x).toBe(false);
+    expect(t.messages).toHaveLength(5);
+    // agreeing neighbour but a different time: different messages
+    const u = build(shot([msg('LEFT', 'Did you receive it?', '10:01'), msg('RIGHT', x, '10:02')]), shot([msg('LEFT', 'Did you receive it?', '10:01'), msg('RIGHT', y, '10:07')]));
+    expect(u.messages.filter((m) => m.flags.includes('READING_CONFLICT')), x).toHaveLength(0);
+  }
+  // similar wording at the same side and minute without anchors is shown for a decision, never merged
+  const sim = build(shot([msg('LEFT', 'About the flat', '08:55'), msg('LEFT', 'Deposit 10m', '09:02')]), shot([msg('RIGHT', 'Other part', '08:40'), msg('LEFT', 'Deposit 1m', '09:02')]));
+  expect(sim.messages.filter((m) => m.text.startsWith('Deposit')).map((m) => m.flags.includes('READING_CONFLICT'))).toEqual([true, true]);
+  expect(sim.messages).toHaveLength(4);
+  // two short messages on ONE screenshot at the same minute are two bubbles
+  const one = build(shot([msg('LEFT', 'Ok', '09:02'), msg('LEFT', 'No', '09:02'), msg('LEFT', 'wait', '09:02')]));
+  expect(one.messages.some(flagged)).toBe(false);
+});
+
 // ---------------------------------------------------------------- 4. seeded randomised invariants
 function rng(seed: number) { return () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const WORDS = ['deposit', 'viewing', 'lawyer', 'Saturday', 'price', 'terrace', 'owner', 'search', 'title', 'agent', 'week', 'account', 'transfer', 'inspection', 'keys'];
 test('randomised (400 seeded conversations): evidence unchanged, nothing invented or lost, zero unflagged duplicates; review restores every conversation', () => {
-  const stats = { cases: 0, perturbed: 0, conflicts: 0, candidates: 0, reordered: 0 };
+  const stats = { cases: 0, perturbed: 0, conflicts: 0, candidates: 0, reordered: 0, severe: 0 };
   for (let seed = 1; seed <= 400; seed++) {
     const r = rng(seed); const pick = <T>(a: T[]) => a[Math.floor(r() * a.length)];
     const n = 12 + Math.floor(r() * 24);
@@ -231,12 +304,15 @@ test('randomised (400 seeded conversations): evidence unchanged, nothing invente
     }
     if (windows[windows.length - 1][1] < n) windows.push([start, n]);
     let perturbed = false;
+    let severe = 0;
     const shots = windows.map(([a, b], w) => {
       const ms = truth.slice(a, b).map((m) => msg(m.side, r() < 0.3 ? m.text.replace(' ', '\n') : m.text, m.time_raw));
       if (w > 0 && a < windows[w - 1][1]) { // perturb only messages that another screenshot also shows
         const p = r();
         if (p < 0.15 && ms[0].text.length > 20) { ms[0] = { ...ms[0], text: ms[0].text.slice(Math.floor(ms[0].text.length / 2)) }; perturbed = true; }
         else if (p < 0.3) { const t0 = ms[0].text; ms[0] = { ...ms[0], text: t0.slice(0, 3) + (t0[3] === 'x' ? 'y' : 'x') + t0.slice(4) }; perturbed = true; }
+        // severe misreading of a bubble that the previous screenshot also shows (a single-copy misread is undetectable)
+        else if (p < 0.42 && ms.length > 2 && windows[w - 1][1] - a > 1) { ms[1] = { ...ms[1], text: pick(['No', 'Ok', 'Unpaid', "Can't", '1m']) }; perturbed = true; severe++; }
       }
       if (r() < 0.3) ms.splice(Math.floor(r() * ms.length), 0, sep('Today'));
       return shot(ms);
@@ -263,6 +339,7 @@ test('randomised (400 seeded conversations): evidence unchanged, nothing invente
       stats.reordered++;
     }
     stats.cases++; if (perturbed) stats.perturbed++;
+    if (severe) stats.severe++;
     stats.conflicts += d.messages.filter((m) => m.flags.includes('READING_CONFLICT')).length;
     stats.candidates += d.messages.filter((m) => m.flags.includes('DUPLICATE_CANDIDATE')).length;
   }
@@ -270,6 +347,7 @@ test('randomised (400 seeded conversations): evidence unchanged, nothing invente
   expect(stats.perturbed).toBeGreaterThan(50); // the generator really exercises cropping, misreading and reordering
   expect(stats.conflicts).toBeGreaterThan(20);
   expect(stats.reordered).toBeGreaterThan(10);
+  expect(stats.severe).toBeGreaterThan(20);
   console.log(`randomised: ${JSON.stringify(stats)}`);
 });
 

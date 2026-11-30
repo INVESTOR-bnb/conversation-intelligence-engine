@@ -122,7 +122,7 @@ test('end to end: one image per call → draft v1 (overlap merged) → business 
   sql(`select public.client_confirm_transcript(:'c', 1, :'s')`, { c, s: st.latest.sha256 }, { role: 'authenticated', sub: CLIENT_A });
 
   const a = await json(await analyze(c));
-  expect(a.body.outcome).toBe('COMPLETED');
+  expect(a.body.outcome, `${JSON.stringify(a.body)} ${logs.slice(-4).join(' | ')}`).toBe('COMPLETED');
   const m = JSON.parse(one(`select evidence_manifest::text from public.analyses where id = :'a'`, { a: String(a.body.analysis_id) })!);
   expect(m.manifest_version).toBe(3);
   expect(m.screenshots).toEqual([]);

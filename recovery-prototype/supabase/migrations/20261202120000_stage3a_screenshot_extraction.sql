@@ -750,6 +750,17 @@ begin
   if jsonb_typeof(p_t -> 'messages') is distinct from 'array' or jsonb_array_length(p_t -> 'messages') not between 1 and 500 then
     return array['transcript needs 1-500 messages'];
   end if;
+  -- screenshot order (business-correctable; provenance in the versions and the audit trail)
+  if p_t ? 'screenshot_order' and (jsonb_typeof(p_t -> 'screenshot_order') is distinct from 'array' or jsonb_array_length(p_t -> 'screenshot_order') > 10
+      or exists (select 1 from jsonb_array_elements(p_t -> 'screenshot_order') x where jsonb_typeof(x) is distinct from 'number' or (x #>> '{}') !~ '^([1-9]|10)$')) then
+    v_p := array_append(v_p, 'screenshot order');
+  end if;
+  if p_t ? 'order_conflicts' and (jsonb_typeof(p_t -> 'order_conflicts') is distinct from 'array' or jsonb_array_length(p_t -> 'order_conflicts') > 100) then
+    v_p := array_append(v_p, 'order conflicts');
+  end if;
+  if p_t ? 'order_confirmed' and jsonb_typeof(p_t -> 'order_confirmed') is distinct from 'boolean' then
+    v_p := array_append(v_p, 'order confirmed');
+  end if;
   for v_m in select * from jsonb_array_elements(p_t -> 'messages') loop
     v_i := v_i + 1;
     if jsonb_typeof(v_m) is distinct from 'object' then v_p := array_append(v_p, format('message %s: not an object', v_i)); continue; end if;
@@ -984,6 +995,12 @@ begin
                            where d ->> 'review_group' = found.g and coalesce((d ->> 'review_resolved')::boolean, false))) then
     perform private.fail('VALIDATION', 'every possible duplicate or conflicting reading found in the screenshots needs a decision, keeping at least one copy');
   end if;
+  -- evidence that the screenshots are out of order (the end of one repeats the start of an earlier one) blocks
+  -- confirmation until the business rebuilds the transcript in the right order or states that the order is right
+  if v_system is not null and jsonb_typeof(v_system -> 'order_conflicts') = 'array' and jsonb_array_length(v_system -> 'order_conflicts') > 0
+     and coalesce((v_draft.transcript ->> 'order_confirmed')::boolean, false) = false then
+    perform private.fail('VALIDATION', 'the screenshots may be out of order: put them in order, or confirm that the order is right');
+  end if;
   select count(*) into v_shots from public.case_screenshots where case_id = v_case.id;
   v_body := private.render_transcript(v_draft.transcript, v_latest + 1, v_shots, v_now);
   if char_length(v_body) > 20000 then
@@ -1005,6 +1022,93 @@ begin
     jsonb_build_object('transcript_id', v_id, 'version', v_latest + 1, 'sha256', v_draft.sha256, 'message_id', v_msg,
                        'superseded_transcript_id', v_old.transcript_id));
   return jsonb_build_object('transcript_id', v_id, 'version', v_latest + 1, 'message_id', v_msg);
+end $$;
+
+-- Screenshot order correction (final hardening): the business chooses the order; the server rebuilds the draft from
+-- the readings already stored (no new provider request) in the rebuild-transcript Edge Function. Step 1, as the
+-- business: authorise the request and return what the rebuild needs. Upload order (case_screenshots.position) is never
+-- changed; every rebuilt version records its order, and the audit trail records who changed it from what to what.
+create function public.client_request_transcript_reorder(p_case_id uuid, p_order integer[], p_based_on_version integer) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_case public.cases := private.case_for_transcript(p_case_id);
+  v_latest public.case_transcripts;
+  v_job uuid;
+  v_positions integer[];
+begin
+  if not private.is_member(v_case.business_id) then
+    perform private.fail('FORBIDDEN', 'only the business changes the order of its screenshots');
+  end if;
+  if v_case.workflow_state not in ('SUBMITTED', 'AWAITING_ADMIN_REVIEW', 'PROSPECT_REPLIED', 'REANALYZING') then
+    perform private.fail('INVALID_STATE', 'the transcript cannot be changed now');
+  end if;
+  select * into v_latest from public.case_transcripts where case_id = v_case.id order by version desc limit 1;
+  if not found or v_latest.version is distinct from p_based_on_version then
+    perform private.fail('STALE_VERSION', 'the transcript changed since you reviewed it; reload and review again');
+  end if;
+  if v_latest.status_at_creation = 'CONFIRMED' then
+    perform private.fail('INVALID_STATE', 'the transcript is already confirmed');
+  end if;
+  select t.extraction_job_id into v_job from public.case_transcripts t
+   where t.case_id = v_case.id and t.extraction_job_id is not null order by t.version desc limit 1;
+  if v_job is null or not exists (select 1 from public.screenshot_extraction_jobs where id = v_job and status = 'COMPLETE') then
+    perform private.fail('INVALID_STATE', 'no completed reading of these screenshots');
+  end if;
+  select array_agg(position order by position) into v_positions from public.case_screenshots where case_id = v_case.id;
+  if p_order is null or cardinality(p_order) is distinct from cardinality(v_positions)
+     or (select array_agg(x order by x) from unnest(p_order) x) is distinct from v_positions then
+    perform private.fail('VALIDATION', 'the order must list every screenshot of the case exactly once');
+  end if;
+  if (select count(*) from public.audit_log where case_id = v_case.id and action = 'TRANSCRIPT_REORDERED') >= 20 then
+    perform private.fail('RATE_LIMITED', 'the order of these screenshots has been changed too many times');
+  end if;
+  return jsonb_build_object('job_id', v_job, 'user_id', (select auth.uid()), 'upload_order', to_jsonb(v_positions));
+end $$;
+
+-- Step 2, service only (the Edge Function, after rebuilding deterministically from the stored readings).
+create function public.internal_save_reordered_transcript(p_case_id uuid, p_job_id uuid, p_order integer[], p_based_on_version integer,
+  p_transcript jsonb, p_requested_by uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_case public.cases;
+  v_latest integer;
+  v_problems text[];
+  v_previous jsonb;
+  v_id uuid;
+  v_positions integer[];
+begin
+  perform private.require_service();
+  select * into v_case from public.cases where id = p_case_id for update;
+  if not found then perform private.fail('NOT_FOUND', 'case not found'); end if;
+  if not exists (select 1 from public.business_members where business_id = v_case.business_id and user_id = p_requested_by) then
+    perform private.fail('FORBIDDEN', 'the order can only be changed by the business');
+  end if;
+  select max(version) into v_latest from public.case_transcripts where case_id = p_case_id;
+  if v_latest is distinct from p_based_on_version then
+    perform private.fail('STALE_VERSION', 'the transcript changed since you reviewed it; reload and review again');
+  end if;
+  if not exists (select 1 from public.screenshot_extraction_jobs where id = p_job_id and case_id = p_case_id and status = 'COMPLETE') then
+    perform private.fail('INVALID_STATE', 'no completed reading of these screenshots');
+  end if;
+  select array_agg(position order by position) into v_positions from public.case_screenshots where case_id = p_case_id;
+  if (select array_agg(x order by x) from unnest(p_order) x) is distinct from v_positions
+     or p_transcript -> 'screenshot_order' is distinct from to_jsonb(p_order) then
+    perform private.fail('VALIDATION', 'the rebuilt transcript does not follow the requested order');
+  end if;
+  v_problems := private.transcript_problems(p_transcript);
+  if cardinality(v_problems) > 0 then
+    perform private.fail('VALIDATION', array_to_string(v_problems[1:5], '; '));
+  end if;
+  select t.transcript -> 'screenshot_order' into v_previous from public.case_transcripts t
+   where t.case_id = p_case_id and t.extraction_job_id is not null order by t.version desc limit 1;
+  insert into public.case_transcripts (case_id, business_id, version, status_at_creation, transcript, sha256, based_on_version, extraction_job_id, edit_summary, created_by)
+  values (p_case_id, v_case.business_id, v_latest + 1, 'DRAFT', p_transcript, encode(sha256(convert_to(p_transcript::text, 'UTF8')), 'hex'), p_based_on_version,
+          p_job_id, format('Rebuilt from the stored readings in the order chosen by the business: %s', array_to_string(p_order, ', ')), p_requested_by)
+  returning id into v_id;
+  perform private.audit('TRANSCRIPT_REORDERED', p_case_id, v_case.business_id, 'CLIENT', 'Screenshot order changed; transcript rebuilt without a new reading',
+    jsonb_build_object('transcript_id', v_id, 'version', v_latest + 1, 'job_id', p_job_id, 'requested_by', p_requested_by,
+                       'upload_order', to_jsonb(v_positions), 'from_order', coalesce(v_previous, to_jsonb(v_positions)), 'to_order', to_jsonb(p_order)));
+  return jsonb_build_object('transcript_id', v_id, 'version', v_latest + 1);
 end $$;
 
 create function public.client_transcript_state(p_case_id uuid) returns jsonb
@@ -1375,7 +1479,9 @@ revoke all on function
   public.internal_record_extraction_image(uuid, text, boolean, boolean, text, integer, integer, integer, text, text),
   public.internal_extraction_results(uuid), public.internal_save_extraction_transcript(uuid, jsonb),
   public.internal_mark_extraction_dispatched(uuid, text), public.internal_release_extraction_image(uuid, text, text),
-  public.internal_analysis_evidence_current(uuid), public.founder_purge_expired_raw_answers(boolean)
+  public.internal_analysis_evidence_current(uuid), public.founder_purge_expired_raw_answers(boolean),
+  public.client_request_transcript_reorder(uuid, integer[], integer),
+  public.internal_save_reordered_transcript(uuid, uuid, integer[], integer, jsonb, uuid)
   from public, anon, authenticated, service_role;
 
 grant execute on function
@@ -1383,7 +1489,8 @@ grant execute on function
   public.founder_request_extraction(uuid, uuid), public.founder_retry_extraction_image(uuid),
   public.founder_reconcile_extraction_image(uuid, numeric, text), public.founder_extraction_spend_summary(),
   public.client_save_transcript_version(uuid, integer, jsonb, text), public.client_confirm_transcript(uuid, integer, text),
-  public.client_transcript_state(uuid), public.client_authorize_screenshot_view(uuid), public.founder_purge_expired_raw_answers(boolean)
+  public.client_transcript_state(uuid), public.client_authorize_screenshot_view(uuid), public.founder_purge_expired_raw_answers(boolean),
+  public.client_request_transcript_reorder(uuid, integer[], integer)
   to authenticated;
 grant execute on function
   public.internal_acquire_provider_owner(text, text, text, integer), public.internal_release_provider_owner(text, text),
@@ -1392,5 +1499,5 @@ grant execute on function
   public.internal_record_extraction_image(uuid, text, boolean, boolean, text, integer, integer, integer, text, text),
   public.internal_extraction_results(uuid), public.internal_save_extraction_transcript(uuid, jsonb),
   public.internal_mark_extraction_dispatched(uuid, text), public.internal_release_extraction_image(uuid, text, text),
-  public.internal_analysis_evidence_current(uuid)
+  public.internal_analysis_evidence_current(uuid), public.internal_save_reordered_transcript(uuid, uuid, integer[], integer, jsonb, uuid)
   to service_role;

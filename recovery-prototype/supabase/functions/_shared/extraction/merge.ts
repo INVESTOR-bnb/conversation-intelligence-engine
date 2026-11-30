@@ -28,6 +28,12 @@ export interface Transcript {
   schema: 'rre-transcript/1'; screenshot_owner_role: OwnerRole; chat_type: string; verification_required: true;
   images: { position: number; sha256: string; owner_role: OwnerRole; theme: string; readable: string }[];
   messages: TranscriptMessage[]; notes: string[];
+  /** The screenshot positions (upload numbers) in the order this draft was built from. */
+  screenshot_order?: number[];
+  /** Evidence that a screenshot belongs before an earlier one; confirmation is blocked until resolved. */
+  order_conflicts?: { position: number; before: number }[];
+  /** The business states the order is right despite order_conflicts. */
+  order_confirmed?: boolean;
 }
 export interface ImageInput { position: number; sha256: string; owner_role: OwnerRole; extraction: Extraction | null }
 
@@ -119,7 +125,8 @@ export function assembleConservative(images: ImageInput[]): Transcript {
   const c = context(images);
   const r = reconstruct(images.map((i) => ({ position: i.position, extraction: i.extraction })));
   c.notes.push(...r.notes);
-  return finish(images, r.messages, c, false); // dates were assigned per screenshot by reconstruct()
+  const t = finish(images, r.messages, c, false); // dates were assigned per screenshot by reconstruct()
+  return { ...t, order_conflicts: r.order_conflicts };
 }
 
 /**
@@ -158,5 +165,7 @@ export function buildDraftTranscript(images: ImageInput[]): Transcript {
     t.notes.push(`Screenshot(s) ${unreadable.join(', ')} could not be read: type the messages or remove the placeholder before confirming.`);
   }
   if (t.messages.length > 500) throw new Error('TRANSCRIPT_TOO_LONG');
+  t.screenshot_order = images.map((i) => i.position);
+  t.order_conflicts ??= [];
   return t;
 }

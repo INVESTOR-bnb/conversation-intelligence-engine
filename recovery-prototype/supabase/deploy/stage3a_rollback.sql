@@ -35,12 +35,14 @@ update private.extraction_spend_config set enabled = false, updated_at = now() w
 revoke execute on function
   public.founder_request_extraction(uuid, uuid), public.founder_retry_extraction_image(uuid),
   public.client_authorize_screenshot_view(uuid), public.client_save_transcript_version(uuid, integer, jsonb, text),
-  public.client_confirm_transcript(uuid, integer, text), public.client_set_screenshot_owner_role(uuid, text)
+  public.client_confirm_transcript(uuid, integer, text), public.client_set_screenshot_owner_role(uuid, text),
+  public.client_request_transcript_reorder(uuid, integer[], integer)
   from authenticated;
 revoke execute on function
   public.internal_claim_extraction_image(uuid, text), public.internal_reserve_extraction_image(uuid, text, integer),
   public.internal_record_extraction_image(uuid, text, boolean, boolean, text, integer, integer, integer, text, text),
-  public.internal_extraction_results(uuid), public.internal_save_extraction_transcript(uuid, jsonb)
+  public.internal_extraction_results(uuid), public.internal_save_extraction_transcript(uuid, jsonb),
+  public.internal_save_reordered_transcript(uuid, uuid, integer[], integer, jsonb, uuid)
   from service_role;
 
 do $postcheck$

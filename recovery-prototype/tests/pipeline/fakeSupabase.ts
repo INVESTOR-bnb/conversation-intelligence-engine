@@ -19,7 +19,7 @@ export const SECRET = 'sb_secret_TESTONLY_local_fake_key_5678';
 export const LEGACY_SERVICE = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.TESTONLYsignature000';
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const TABLES = ['contact_restrictions', 'analyses', 'case_messages', 'case_screenshots', 'cases', 'audit_log'];
+const TABLES = ['contact_restrictions', 'analyses', 'case_messages', 'case_screenshots', 'cases', 'audit_log', 'client_recommendations', 'outcomes'];
 const RPCS: Record<string, 'uuid' | 'jsonb' | 'void'> = {
   founder_start_analysis: 'uuid', founder_abandon_analysis: 'void', internal_complete_analysis: 'void', whoami: 'jsonb',
   internal_reserve_ai_spend: 'jsonb', internal_ai_reservation_terms: 'jsonb', internal_ai_dispatch: 'jsonb', internal_ai_report_usage: 'void',
@@ -30,6 +30,7 @@ const RPCS: Record<string, 'uuid' | 'jsonb' | 'void'> = {
   internal_extraction_results: 'jsonb', internal_save_extraction_transcript: 'jsonb', client_authorize_screenshot_view: 'jsonb',
   client_transcript_state: 'jsonb', client_save_transcript_version: 'jsonb', client_confirm_transcript: 'jsonb', founder_request_extraction: 'jsonb',
   internal_analysis_evidence_current: 'jsonb', internal_mark_extraction_dispatched: 'jsonb', internal_release_extraction_image: 'jsonb',
+  client_request_transcript_reorder: 'jsonb', internal_save_reordered_transcript: 'jsonb',
 };
 
 export interface RequestRecord { method: string; path: string; cred: string; query?: string }
@@ -145,9 +146,12 @@ export class FakeSupabase {
       const args = JSON.parse(body || '{}') as Record<string, unknown>;
       const vars: Record<string, string> = {};
       const parts = Object.entries(args).map(([k, v], i) => {
-        if (!/^p_[a-z_]+$/.test(k)) throw new Error('bad arg');
+        if (!/^p_[a-z0-9_]+$/.test(k)) throw new Error('bad arg');
         if (v === null) return `${k} => null`;
-        vars[`v${i}`] = typeof v === 'string' ? v : JSON.stringify(v);
+        // PostgREST turns a JSON array of plain values into a PostgreSQL array for array parameters (integer[] etc.)
+        // (only a NON-EMPTY array of numbers: an empty JSON array must stay '[]', or a jsonb parameter would read '{}')
+        const pgArray = Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'number') ? `{${v.join(',')}}` : null;
+        vars[`v${i}`] = pgArray ?? (typeof v === 'string' ? v : JSON.stringify(v));
         return `${k} => :'v${i}'`;
       });
       try {
@@ -173,18 +177,29 @@ export class FakeSupabase {
       for (const [k, v] of u.searchParams) {
         if (k === 'select') continue;
         if (k === 'limit') { limit = ` limit ${Number(v) | 0}`; continue; }
-        if (k === 'order') { if (v !== 'id.asc') return this.send(res, 400, { message: 'bad order' }); order = ' order by id'; continue; }
+        if (k === 'order') {
+          const o = /^([a-z_]+)\.(asc|desc)$/.exec(v);
+          if (!o) return this.send(res, 400, { message: 'bad order' });
+          order = ` order by ${o[1]} ${o[2]}`; continue;
+        }
         if (!/^[a-z_]+$/.test(k)) return this.send(res, 400, { message: 'bad column' });
         if (v === 'is.null') { where.push(`${k} is null`); continue; }
         const eq = /^eq\.(.*)$/.exec(v);
+        const neq = /^neq\.(.*)$/.exec(v);
         const inn = /^in\.\((.*)\)$/.exec(v);
         if (eq) { vars[`f${i}`] = eq[1]; where.push(`${k}::text = :'f${i}'`); i++; continue; }
+        if (neq) { vars[`f${i}`] = neq[1]; where.push(`${k}::text <> :'f${i}'`); i++; continue; }
         if (inn) { vars[`f${i}`] = inn[1]; where.push(`${k}::text = any (string_to_array(:'f${i}', ','))`); i++; continue; }
         return this.send(res, 400, { message: 'bad filter' });
       }
       try {
         const out = sql(`select coalesce(jsonb_agg(to_jsonb(t)), '[]') from (select ${cols} from public.${table[1]}${where.length ? ` where ${where.join(' and ')}` : ''}${order}${limit}) t`, vars, who.as);
-        return this.send(res, 200, JSON.parse(out.join('\n') || '[]'));
+        const rows = JSON.parse(out.join('\n') || '[]') as unknown[];
+        if (String(req.headers.accept ?? '').includes('vnd.pgrst.object')) { // .single() / .maybeSingle()
+          if (rows.length === 1) return this.send(res, 200, rows[0]);
+          return this.send(res, 406, { code: 'PGRST116', details: `The result contains ${rows.length} rows`, hint: null, message: 'JSON object requested, multiple (or no) rows returned' });
+        }
+        return this.send(res, 200, rows);
       } catch (e) {
         return this.send(res, /permission denied/i.test((e as Error).message) ? 401 : 400, { message: (e as Error).message });
       }

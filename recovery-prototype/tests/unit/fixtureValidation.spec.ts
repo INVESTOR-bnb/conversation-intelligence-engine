@@ -50,7 +50,8 @@ test('authorisation val-fixtures-2026-11-30-1: consumed by run 71 with its full 
     stage: 'Synthetic fixture validation (P1-P4, RA2, RA6-plus); programmatically rendered images', cap_usd: 0.4, images: FILES, approved_commit: 'b3673eaa68a3b864ab2fc78e9e7159eb47cd20d4' });
   expect(validationPermission(ledger, FILES)).toEqual({ ok: false, reason: 'no active validation authorisation in the ledger', committed: 0.751977, remaining: 0.248023 });
   // as approved: exactly these six images, cap 0.40 inside the then-remaining 0.430084
-  expect(validationPermission(preRunLedger(), FILES)).toEqual({ ok: true, authorization: 'val-fixtures-2026-11-30-1', cap: 0.4, committed: 0.569916, remaining: 0.430084 });
+  expect(validationPermission(preRunLedger(), FILES)).toEqual({ ok: true, authorization: 'val-fixtures-2026-11-30-1', cap: 0.4, committed: 0.569916, remaining: 0.430084,
+    images: FILES, policy: 'rre-fixture-validation/1' }); // no scoring_policy in the historical authorisation: policy 1
   expect(validationPermission(preRunLedger(), FILES.slice(0, 5)).ok).toBe(false);
   expect(HARD_CAP_USD).toBe(0.4);
   expect(worstCase(4095)).toBe(0.061125); // the larger of the harness (1.25x+256) and Stage 3A (1.10x+512) policies
@@ -215,4 +216,38 @@ test('runner (mocks): a reservation above the cap, a consumed authorisation or n
   r = await run((l) => { l.active_authorization = null; });
   expect(r.out).toContain('no active validation authorisation');
   expect(calls).toHaveLength(0);
+});
+
+// ---------------------------------------------------------------- policy 2 support in the tooling (no authorisation is created)
+test('tooling: an authorisation may name a fixture subset and policy 2; unknown policies and disordered lists are refused; history keeps policy 1', () => {
+  const base = preRunLedger();
+  const sub = ['images/P2.png', 'images/P3.png', 'images/P4.png'];
+  const v2 = { ...base, active_authorization: { id: 'val-test-subset-1', mode: 'validation', cap_usd: 0.19, images: sub, scoring_policy: 'rre-fixture-validation/2' } };
+  expect(validationPermission(v2, FILES)).toMatchObject({ ok: true, images: sub, policy: 'rre-fixture-validation/2', cap: 0.19 });
+  expect(validationPermission({ ...v2, active_authorization: { ...v2.active_authorization, scoring_policy: 'rre-fixture-validation/9' } }, FILES)).toMatchObject({ ok: false, reason: 'unknown scoring policy rre-fixture-validation/9' });
+  expect(validationPermission({ ...v2, active_authorization: { ...v2.active_authorization, images: ['images/P3.png', 'images/P2.png'] } }, FILES).ok).toBe(false);
+  expect(validationPermission({ ...v2, active_authorization: { ...v2.active_authorization, images: ['images/P2.png', 'images/P2.png'] } }, FILES).ok).toBe(false);
+  expect(validationPermission({ ...v2, active_authorization: { ...v2.active_authorization, images: ['images/X.png'] } }, FILES).ok).toBe(false);
+  // the real ledger holds no active authorisation; this change creates none
+  expect(JSON.parse(readFileSync(`${B}spend-ledger.json`, 'utf8')).active_authorization).toBeNull();
+});
+
+test('tooling: the offline archive scorer reproduces the official run-71 result (policy 1) and the policy-2 diagnostic', async () => {
+  // @ts-expect-error plain ES module without type declarations
+  const { scoreArchive } = await import('../../validation/real-android-v1/score-archive.mjs');
+  const file = `${V}results/val-fixtures-2026-11-30-1-run46492818332.jsonl`;
+  expect(scoreArchive(file, 'rre-fixture-validation/1').summary).toMatchObject({ result: 'FAIL', critical: 6, fidelity: 4 });
+  expect(scoreArchive(file, 'rre-fixture-validation/2').summary).toMatchObject({ policy: 'rre-fixture-validation/2', result: 'FAIL', critical: 1, fidelity: 6 });
+});
+
+test('runner (mocks) with a P2–P4 policy-2 authorisation: 3 paid requests, reservation USD 0.1834, scored with policy 2 over the subset (21 approved messages)', async () => {
+  const sub = ['images/P2.png', 'images/P3.png', 'images/P4.png'];
+  const r = await run((l) => { l.active_authorization = { id: 'val-test-subset-1', mode: 'validation', cap_usd: 0.19, images: sub, scoring_policy: 'rre-fixture-validation/2' }; });
+  expect(r.code, r.out).toBe(0);
+  expect(calls.filter((c) => c.path === '/v1/chat/completions')).toHaveLength(3);
+  expect(r.out).toContain('PASS  3 fixture(s), scoring policy rre-fixture-validation/2');
+  expect(r.out).toContain('PASS  up-front reservation USD 0.1834 for 3 image(s) fits the cap USD 0.1900');
+  const result = JSON.parse(/VALIDATION_RESULT (\{.*\})/.exec(r.out)![1]);
+  expect(result).toMatchObject({ policy: 'rre-fixture-validation/2', result: 'PASS', critical: 0 });
+  expect(result.merged).toMatchObject({ expected_kept: 21, kept_after_review: 21, reconstructable_to_26: true, unflagged_duplicates: 0, property_screenshots: sub });
 });

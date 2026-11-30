@@ -64,6 +64,9 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Chromium for the mobile transcript-review tests (local app and database only)
+        run: npx playwright install --with-deps chromium
+
       - name: Database, deployment/rollback rehearsals and pipeline tests
         env:
           KIMI_API_KEY: ''

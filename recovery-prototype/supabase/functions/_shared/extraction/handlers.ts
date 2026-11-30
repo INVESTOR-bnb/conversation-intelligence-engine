@@ -6,7 +6,8 @@ import { DEFAULT_ALLOWED_ORIGINS, isLocalUrl, STAGING_URL } from '../edge/config
 import { capacityDb } from '../edge/providerCapacity.ts';
 import { serviceClient, userClient, UUID } from '../edge/supabaseRest.ts';
 import { kimiVisionClient, KIMI_API_URL, type VisionClient } from './kimiVision.ts';
-import { runExtractionStep, type ExtractionDb, type StepResult } from './step.ts';
+import { buildDraftTranscript } from './merge.ts';
+import { inputsFromResults, runExtractionStep, type ExtractionDb, type StepResult } from './step.ts';
 
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const MAX_BODY = 512;
@@ -78,6 +79,13 @@ const code = (c: unknown) => (typeof c === 'string' && CODE.test(c) ? c : 'INTER
 /** Common request gate: origin, method, config, content type, exact body {"<key>": "<uuid>"}. */
 async function gate(req: Request, deps: FnDeps, needKimi: boolean, key: string):
   Promise<{ ok: true; config: FnConfig; id: string; h: Record<string, string> } | { ok: false; res: Response }> {
+  const g = await gateBody(req, deps, needKimi, (o) => (Object.keys(o).length === 1 && typeof o[key] === 'string' && UUID.test(String(o[key]).toLowerCase()) ? String(o[key]).toLowerCase() : null));
+  return g.ok ? { ok: true, config: g.config, id: g.value, h: g.h } : g;
+}
+
+/** The same gate with a body validator (returns the validated value, or null for INVALID_REQUEST). */
+async function gateBody<T>(req: Request, deps: FnDeps, needKimi: boolean, validate: (o: Record<string, unknown>) => T | null):
+  Promise<{ ok: true; config: FnConfig; value: T; h: Record<string, string> } | { ok: false; res: Response }> {
   const origin = req.headers.get('origin');
   const cfg = readFnConfig(deps.env, needKimi);
   const h = cors(origin, cfg.ok ? cfg.config.allowedOrigins : []);
@@ -92,10 +100,9 @@ async function gate(req: Request, deps: FnDeps, needKimi: boolean, key: string):
   let v: unknown;
   try { v = JSON.parse(text); } catch { return { ok: false, res: respond(400, { code: 'INVALID_JSON' }, h) }; }
   const o = v as Record<string, unknown>;
-  if (!o || typeof o !== 'object' || Array.isArray(o) || Object.keys(o).length !== 1 || typeof o[key] !== 'string' || !UUID.test(String(o[key]).toLowerCase())) {
-    return { ok: false, res: respond(400, { code: 'INVALID_REQUEST' }, h) };
-  }
-  return { ok: true, config: cfg.config, id: String(o[key]).toLowerCase(), h };
+  const value = o && typeof o === 'object' && !Array.isArray(o) ? validate(o) : null;
+  if (value === null) return { ok: false, res: respond(400, { code: 'INVALID_REQUEST' }, h) };
+  return { ok: true, config: cfg.config, value, h };
 }
 
 /** POST {"job_id"} — founder only. Processes at most ONE screenshot of the job (or builds the draft when done). */
@@ -179,6 +186,61 @@ export function createScreenshotViewHandler(deps: FnDeps): (req: Request) => Pro
       }
       log('view.granted', { images: out.length });
       return respond(200, { expires_in_seconds: VIEW_EXPIRY_SECONDS, screenshots: out }, h);
+    } catch {
+      log('request.error', { code: 'INTERNAL_ERROR' });
+      return respond(500, { code: 'INTERNAL_ERROR' }, h);
+    }
+  };
+}
+
+/**
+ * POST {"case_id", "order", "based_on_version"} — the business. Rebuilds the draft transcript in the screenshot order the
+ * business chose, from the readings ALREADY stored for the case (internal_extraction_results). No provider is called
+ * (this function has no provider key). Authorisation, staleness and the order check run in the database as the caller
+ * (client_request_transcript_reorder); the rebuilt draft is saved by the service (internal_save_reordered_transcript),
+ * which re-checks the order and records the provenance (upload order, previous order, new order, who) in the audit trail.
+ */
+export function createRebuildTranscriptHandler(deps: FnDeps): (req: Request) => Promise<Response> {
+  const log = (event: string, f: Record<string, string | number | boolean | null> = {}) => { try { deps.log(JSON.stringify({ fn: 'rebuild-transcript', event, ...f })); } catch { /* never breaks */ } };
+  return async (req) => {
+    let h: Record<string, string> = {};
+    try {
+      const g = await gateBody(req, deps, false, (o) => {
+        const order = o.order; const based = o.based_on_version; const id = String(o.case_id ?? '').toLowerCase();
+        if (Object.keys(o).length !== 3 || !UUID.test(id) || !Array.isArray(order) || order.length < 1 || order.length > 10) return null;
+        if (!order.every((x) => Number.isInteger(x) && x >= 1 && x <= 10) || new Set(order).size !== order.length) return null;
+        if (!Number.isInteger(based) || (based as number) < 1 || (based as number) > 500) return null;
+        return { caseId: id, order: order as number[], basedOn: based as number };
+      });
+      if (!g.ok) return g.res;
+      h = g.h;
+      const c = g.config;
+      const jwt = bearerJwt(req.headers.get('authorization'));
+      if (!jwt) return respond(401, { code: 'UNAUTHENTICATED' }, h);
+      const rest = { supabaseUrl: c.supabaseUrl, publishableKey: c.publishableKey, fetch: deps.fetch, timeoutMs: 15000, maxFileBytes: 5_242_880 };
+      const refused = (e: unknown) => {
+        const k = code((e as { code?: unknown })?.code);
+        const status = k === 'NOT_FOUND' ? 404 : k === 'FORBIDDEN' || k === 'PERMISSION_DENIED' ? 403 : k === 'RATE_LIMITED' ? 429
+          : k === 'STALE_VERSION' || k === 'INVALID_STATE' ? 409 : k === 'VALIDATION' ? 422 : 503;
+        log('rebuild.refused', { code: k });
+        return respond(status, { code: k }, h);
+      };
+      let grant: Record<string, unknown>;
+      try {
+        grant = (await userClient(rest, jwt).rpc('client_request_transcript_reorder', { p_case_id: g.value.caseId, p_order: g.value.order, p_based_on_version: g.value.basedOn })) as Record<string, unknown>;
+      } catch (e) { return refused(e); }
+      const svc = serviceClient(rest, c.serviceKey);
+      const results = (await svc.rpc('internal_extraction_results', { p_job_id: grant.job_id })) as Record<string, unknown>;
+      const byPosition = new Map(inputsFromResults(results ?? {}).map((i) => [i.position, i]));
+      if (!g.value.order.every((p) => byPosition.has(p))) { log('rebuild.refused', { code: 'VALIDATION' }); return respond(422, { code: 'VALIDATION' }, h); }
+      const transcript = buildDraftTranscript(g.value.order.map((p) => byPosition.get(p)!)); // deterministic; the stored readings only
+      let saved: Record<string, unknown>;
+      try {
+        saved = (await svc.rpc('internal_save_reordered_transcript', { p_case_id: g.value.caseId, p_job_id: grant.job_id, p_order: g.value.order,
+          p_based_on_version: g.value.basedOn, p_transcript: transcript, p_requested_by: grant.user_id })) as Record<string, unknown>;
+      } catch (e) { return refused(e); }
+      log('rebuild.saved', { version: typeof saved?.version === 'number' ? saved.version : null, order_conflicts: transcript.order_conflicts?.length ?? 0 });
+      return respond(200, { version: saved?.version ?? null, order_conflicts: transcript.order_conflicts ?? [] }, h);
     } catch {
       log('request.error', { code: 'INTERNAL_ERROR' });
       return respond(500, { code: 'INTERNAL_ERROR' }, h);

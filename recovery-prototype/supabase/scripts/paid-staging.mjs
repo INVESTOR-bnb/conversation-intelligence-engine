@@ -131,6 +131,8 @@ export function schemaProblem(s) {
   return null;
 }
 
+// 'committed' is the body of the private committed-spend function, inlined: a read-only access token may read tables but
+// not execute private functions (staging run 70). tests/pipeline/readOnlyToken.spec.ts pins that both always agree.
 export const STATE_SQL = `json_build_object(
   'enabled', (select enabled from private.ai_spend_config where id = true),
   'budget', (select budget_usd from private.ai_spend_config where id = true),
@@ -138,7 +140,9 @@ export const STATE_SQL = `json_build_object(
   'max', (select max_reservation_usd from private.ai_spend_config where id = true),
   'limits', (select json_build_object('founder_24h', founder_attempts_24h, 'case_24h', case_attempts_24h, 'case_total', case_attempts_total)
                from private.ai_spend_config where id = true),
-  'committed', private.ai_committed_usd(),
+  'committed', (select coalesce(sum(case when l.status in ('SETTLED', 'RECONCILED') then l.actual_usd
+                                         else greatest(l.reserved_usd, coalesce(l.actual_usd, 0)) end), 0)
+                from private.ai_spend_ledger l),
   'unsettled', (select count(*) from private.ai_spend_ledger where status in ('RESERVED', 'HELD')),
   'models', (select coalesce(json_agg(json_build_object('model', model, 'in', input_usd_per_mtok, 'out', output_usd_per_mtok,
                'cap', max_output_tokens, 'active', active) order by model), '[]'::json) from private.ai_model_prices))`;
@@ -577,6 +581,33 @@ async function readState() {
 const fmtState = (s) => `enabled ${s.enabled}; per-analysis cap USD ${Number(s.max)}; allowance (stop) USD ${Number(s.stop)} of budget USD ${Number(s.budget)}; `
   + `committed USD ${Number(s.committed)}; limits ${s.limits?.founder_24h}/founder/24h, ${s.limits?.case_24h}/case/24h, ${s.limits?.case_total}/case total`;
 
+// Stage 3A read-only preflight (before stage3a_deploy.sql): works with a READ-ONLY access token — table reads only, no
+// private function, no write. Each line is a fact the founder and the architect check before approving the deployment.
+export const STAGE3A_PREFLIGHT_SQL = `json_build_object(
+  'stage3a_installed', to_regclass('public.case_transcripts') is not null,
+  'stage2_present', to_regclass('private.ai_spend_ledger') is not null and to_regclass('public.analyses') is not null,
+  'businesses', (select coalesce(json_agg(json_build_object('id', b.id, 'name', b.name,
+                   'cases', (select count(*) from public.cases c where c.business_id = b.id)) order by b.name), '[]'::json) from public.businesses b),
+  'screenshot_cases', (select coalesce(json_agg(json_build_object('reference', c.reference, 'state', c.workflow_state) order by c.reference), '[]'::json)
+                         from public.cases c where c.conversation_source = 'SCREENSHOTS'),
+  'pending_analyses', (select count(*) from public.analyses where status = 'PENDING'))`;
+export const STAGE3A_PREFLIGHT_READS = [IN_FLIGHT_SQL, STATE_SQL, STAGE3A_PREFLIGHT_SQL];
+
+async function stage3aPreflight() {
+  out('== Stage 3A preflight (read-only: table reads only; nothing is changed; works with a read-only access token)');
+  const p = await read('stage3a-preflight', STAGE3A_PREFLIGHT_SQL);
+  must('Stage 3A is NOT yet installed (case_transcripts absent)', p.stage3a_installed === false, p.stage3a_installed ? 'already installed: do not run stage3a_deploy.sql again' : '');
+  must('the Stage 2 baseline is present (spending ledger, analyses)', p.stage2_present === true);
+  const flight = await read('inflight', IN_FLIGHT_SQL);
+  must('no analysis in progress (no PENDING analysis, no ANALYZING case, no RESERVED or HELD reservation)',
+    Number(flight.pending_analyses) === 0 && Number(flight.analyzing_cases) === 0 && Number(flight.unsettled) === 0, JSON.stringify(flight));
+  const st = await read('state', STATE_SQL);
+  out(`      analysis spending: ${fmtState(st)}`);
+  out(`      businesses (all become UNCLASSIFIED at deployment; classify the synthetic ones SYNTHETIC before any analysis):`);
+  for (const b of p.businesses ?? []) out(`        ${b.id} | ${b.name} | ${b.cases} case(s)`);
+  out(`      screenshot cases (VER-C-COMPLEX is expected and left untouched): ${(p.screenshot_cases ?? []).map((c) => `${c.reference}=${c.state}`).join(', ') || 'none'}`);
+}
+
 async function readiness(kimiKey) {
   out('== Readiness (read-only; no provider call, no analysis)');
   const fn = await checkFunction();
@@ -695,8 +726,8 @@ async function diagnose() {
 
 async function main() {
   const cmd = process.argv[2];
-  if (!['readiness', 'activate', 'deactivate', 'deactivate-and-remove-key', 'diagnose', 'snapshot', 'function-verify', 'analysis-quiet-check'].includes(cmd ?? '')) {
-    console.error('usage: paid-staging.mjs readiness|activate|deactivate|deactivate-and-remove-key|diagnose|snapshot|function-verify|analysis-quiet-check before|after');
+  if (!['readiness', 'activate', 'deactivate', 'deactivate-and-remove-key', 'diagnose', 'snapshot', 'function-verify', 'analysis-quiet-check', 'stage3a-preflight'].includes(cmd ?? '')) {
+    console.error('usage: paid-staging.mjs readiness|activate|deactivate|deactivate-and-remove-key|diagnose|snapshot|function-verify|analysis-quiet-check before|after|stage3a-preflight');
     return 2;
   }
   const pat = accessToken(process.env.SUPABASE_ACCESS_TOKEN);
@@ -713,6 +744,7 @@ async function main() {
     if (cmd === 'readiness') await readiness(kimiKey || null);
     else if (cmd === 'activate') await activate(kimiKey);
     else if (cmd === 'diagnose') await diagnose();
+    else if (cmd === 'stage3a-preflight') await stage3aPreflight();
     else if (cmd === 'snapshot') await snapshot(kimiKey || null);
     else if (cmd === 'function-verify') await functionVerify(kimiKey || null);
     else if (cmd === 'analysis-quiet-check') {

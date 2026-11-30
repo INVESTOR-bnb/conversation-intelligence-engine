@@ -56,7 +56,7 @@ test('policy 2: a perfect reading PASSES; visible date rows and document metadat
   }), manifest);
   expect(r.summary).toMatchObject({ result: 'PASS', critical: 0 });
   expect(r.fidelity.map((f: { type: string }) => f.type)).toEqual(['DOCUMENT_METADATA_IN_TEXT', 'DATE_SEPARATOR_AS_MESSAGE']);
-  expect(r.merged).toMatchObject({ candidates_before_review: 30, kept_after_review: 26, reconstructable_to_26: true, exact_text_after_review: true, unflagged_duplicates: 0 });
+  expect(r.merged).toMatchObject({ candidates_before_review: 27, kept_after_review: 26, reconstructable_to_26: true, exact_text_after_review: true, unflagged_duplicates: 0 });
 });
 
 test('policy 2 never downgrades genuine errors: amounts, invented notices, documents read as statements or without their name, injections', () => {

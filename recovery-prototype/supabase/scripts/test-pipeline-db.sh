@@ -29,8 +29,13 @@ fi
 load "$HERE/tests/local/01_test_helpers.sql"
 
 cd "$APP"
-echo "== deno check of the Edge Function entry point (Deno 2.1.4 via npx)"
-npx --yes deno@2.1.4 check supabase/functions/analyze-case/index.ts
-echo "== deno check of the Stage 3A entry points (extract-screenshots, screenshot-view)"
-npx --yes deno@2.1.4 check supabase/functions/extract-screenshots/index.ts supabase/functions/screenshot-view/index.ts
-PIPELINE_PGHOST="$WORK" PIPELINE_PGPORT="$PORT" PIPELINE_PSQL="$PGBIN/psql" npx playwright test --config playwright.pipeline.config.ts "$@"
+if [ "${ONLY_REVIEW:-0}" != 1 ]; then
+  echo "== deno check of the Edge Function entry point (Deno 2.1.4 via npx)"
+  npx --yes deno@2.1.4 check supabase/functions/analyze-case/index.ts
+  echo "== deno check of the Stage 3A entry points (extract-screenshots, screenshot-view, rebuild-transcript)"
+  npx --yes deno@2.1.4 check supabase/functions/extract-screenshots/index.ts supabase/functions/screenshot-view/index.ts supabase/functions/rebuild-transcript/index.ts
+  PIPELINE_PGHOST="$WORK" PIPELINE_PGPORT="$PORT" PIPELINE_PSQL="$PGBIN/psql" npx playwright test --config playwright.pipeline.config.ts "$@"
+fi
+# Stage 3A final hardening: the real app on a phone viewport against this same real database (needs Chromium)
+echo "== mobile browser review tests (real app, real database, real handlers)"
+PIPELINE_PGHOST="$WORK" PIPELINE_PGPORT="$PORT" PIPELINE_PSQL="$PGBIN/psql" npx playwright test --config playwright.review.config.ts
