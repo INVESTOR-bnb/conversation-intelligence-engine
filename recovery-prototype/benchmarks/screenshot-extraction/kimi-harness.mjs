@@ -31,7 +31,8 @@ import { fileURLToPath } from 'node:url';
 import { checkImage } from './imageCheck.mjs';
 import { assemble } from './merge.mjs';
 import { EXTRACT_PROMPT_VERSION, EXTRACT_SCHEMA, EXTRACT_SYSTEM, extractUser, validateExtraction } from './prompt.mjs';
-import { messageDiff, score } from './score.mjs';
+import { messageDiff, score, SCORING_POLICY } from './score.mjs';
+import { freezeDifferences } from './freeze.mjs';
 import { checkOneTime, marker } from './runGuard.mjs';
 import { KIMI } from '../../supabase/scripts/paid-staging.mjs';
 
@@ -131,6 +132,11 @@ async function main() {
       work.push({ truth: t, image: im, bytes, check: c });
     }
     log(`PASS  ${work.length} image(s) validated server-side (structure, dimensions, size, SHA-256)`);
+    if (mode === 'benchmark') {
+      const diffs = freezeDifferences();
+      if (diffs.length) throw new Stop(`benchmark inputs differ from benchmark-freeze.json: ${diffs.slice(0, 5).join(', ')}`);
+      log(`PASS  frozen inputs: prompt ${EXTRACT_PROMPT_VERSION}, scoring ${SCORING_POLICY}, ${work.length} images and ground truth match benchmark-freeze.json`);
+    }
     const guard = await checkOneTime({ mode, authorization: perm.authorization, baseUrl: githubBase() });
     if (!guard.ok) throw new Stop(`one-time guard: ${guard.reason}`);
     log(`PASS  one-time guard: authorisation ${perm.authorization} unused in ${guard.checkedRuns} earlier run(s); attempt 1; no harness running elsewhere`);
@@ -196,7 +202,7 @@ async function main() {
 
     // 5. EXTRACTION ACCURACY (is the transcript right?): a schema-valid answer is not evidence of accuracy
     log('== EXTRACTION ACCURACY (zero critical failures required; quality metrics reported)');
-    let critical = 0; let unscored = 0; const review = [];
+    let critical = 0; let unscored = 0; let fidelityTotal = 0; let reviewTotal = 0; const review = [];
     for (const t of truths) {
       const imgs = t.images.map((im) => ({ position: im.position, sha256: im.sha256, owner_role: t.screenshot_owner_role, extraction: results.get(`${t.id}#${im.position}`)?.extraction ?? null }));
       const raw = t.images.map((im) => {
@@ -204,19 +210,28 @@ async function main() {
         return r ? { position: im.position, raw_answer: r.raw_answer, problems: r.problems, seconds: r.seconds, estimate_tokens: r.estTokens, prompt_tokens: r.pIn,
           completion_tokens: r.pOut, reasoning_tokens: r.reasoning, finish_reason: r.finish, request_id: r.requestId, cost_usd: +r.cost.toFixed(6) } : null;
       });
-      if (imgs.some((x) => !x.extraction)) { unscored++; log(`${t.id}: NOT SCORED (an answer was invalid)`); review.push({ scenario: t.id, images: raw, scored: false }); continue; }
-      const transcript = assemble(imgs);
-      const r = score(t, transcript);
-      critical += r.critical.length;
-      log(`${t.id}: ${r.pass ? 'PASS' : 'FAIL'} ${JSON.stringify(r.metrics)}${r.critical.length ? ` CRITICAL ${JSON.stringify(r.critical)}` : ''}`);
-      review.push({ scenario: t.id, images: raw, transcript, ground_truth_file: `benchmarks/screenshot-extraction/scenarios/${t.id}.json`, score: r, diff: messageDiff(t, transcript) });
+      let entry;
+      if (imgs.some((x) => !x.extraction)) {
+        unscored++; log(`${t.id}: NOT SCORED (an answer was invalid)`); entry = { scenario: t.id, images: raw, scored: false };
+      } else {
+        const transcript = assemble(imgs);
+        const r = score(t, transcript, { policy: SCORING_POLICY });
+        critical += r.critical.length; fidelityTotal += (r.fidelity_errors ?? []).length; reviewTotal += (r.requires_human_verification ?? []).length;
+        log(`${t.id}: ${r.pass ? 'PASS' : 'FAIL'} ${JSON.stringify(r.metrics)}${r.critical.length ? ` CRITICAL ${JSON.stringify(r.critical)}` : ''}${(r.fidelity_errors ?? []).length ? ` FIDELITY ${JSON.stringify(r.fidelity_errors)}` : ''}`);
+        entry = { scenario: t.id, images: raw, transcript, ground_truth_file: `benchmarks/screenshot-extraction/scenarios/${t.id}.json`, score: r, diff: messageDiff(t, transcript) };
+      }
+      review.push(entry);
+      log(`RRE_RESULT_SCENARIO ${JSON.stringify(entry)}`); // one line per scenario: complete per-image record
     }
-    summary.critical_failures = critical; summary.unscored_scenarios = unscored;
+    summary.critical_failures = critical; summary.unscored_scenarios = unscored; summary.scoring_policy = SCORING_POLICY;
+    summary.fidelity_errors = fidelityTotal; summary.messages_requiring_review = reviewTotal; summary.scenarios_scored = review.length - unscored;
     summary.accuracy_result = unscored === 0 && critical === 0 ? 'PASS' : 'FAIL';
     log(`      accuracy result: ${summary.accuracy_result} (${critical} critical failure(s), ${unscored} unscored)`);
     summary.result = summary.technical_result;
     log('RRE_RESULT_JSON_BEGIN');
-    log(JSON.stringify({ schema: 'rre-vision-run/1', mode, prompt_version: EXTRACT_PROMPT_VERSION, model: MODEL, max_completion_tokens: MAX_OUT[mode], technical, review }));
+    log(JSON.stringify({ schema: 'rre-vision-run/2', mode, prompt_version: EXTRACT_PROMPT_VERSION, scoring_policy: SCORING_POLICY, model: MODEL, max_completion_tokens: MAX_OUT[mode], technical,
+      scenarios: review.map((x) => ({ scenario: x.scenario, scored: x.scored !== false, pass: x.score?.pass ?? false, critical: x.score?.critical ?? [], fidelity_errors: x.score?.fidelity_errors ?? [],
+        requires_human_verification: x.score?.requires_human_verification ?? [] })) }));
     log('RRE_RESULT_JSON_END');
   } catch (e) {
     summary.stop = e instanceof Stop ? e.message : 'unexpected error';

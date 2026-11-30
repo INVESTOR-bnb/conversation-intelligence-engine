@@ -107,10 +107,13 @@ test('capability: free checks first (images, model list, estimate), then exactly
   // the durable marker is written before the paid request, and the full result is preserved for review
   expect(r.out.indexOf('RRE_PAID_REQUEST mode=capability authorization=cap-test-1')).toBeLessThan(r.out.indexOf('call 1:'));
   const json = JSON.parse(r.out.split('RRE_RESULT_JSON_BEGIN\n')[1].split('\nRRE_RESULT_JSON_END')[0]);
-  expect(json.review[0].images[0]).toMatchObject({ prompt_tokens: 2100, completion_tokens: 900, finish_reason: 'stop' });
-  expect(JSON.parse(json.review[0].images[0].raw_answer).messages.length).toBe(5); // the raw model answer, unchanged
-  expect(json.review[0].diff.rows.every((x: { exact: boolean }) => x.exact)).toBe(true);
-  expect(json.review[0].transcript.messages[0].speaker).toBe('PROSPECT');
+  expect(json).toMatchObject({ schema: 'rre-vision-run/2', scoring_policy: 'rre-score-v2', prompt_version: 'rre-extract-v0.2' });
+  const sc = JSON.parse(/^RRE_RESULT_SCENARIO (.*)$/m.exec(r.out)![1]); // the complete per-image record, one line per scenario
+  expect(sc.images[0]).toMatchObject({ prompt_tokens: 2100, completion_tokens: 900, finish_reason: 'stop' });
+  expect(JSON.parse(sc.images[0].raw_answer).messages.length).toBe(5); // the raw model answer, unchanged
+  expect(sc.diff.rows.every((x: { exact: boolean }) => x.exact)).toBe(true);
+  expect(sc.transcript.messages[0].speaker).toBe('PROSPECT');
+  expect(sc.transcript.verification_required).toBe(true);
   expect(r.out).toContain('== TECHNICAL CAPABILITY'); expect(r.out).toContain('== EXTRACTION ACCURACY');
   expect(rec.actual_usd).toBeCloseTo(2100 * 3e-6 + 900 * 15e-6, 6); // USD 0.0198
   expect(r.out).toContain('S02-dark-pidgin: PASS');
@@ -155,8 +158,10 @@ test('benchmark: only after a recorded capability PASS; all 13 images within USD
   const okLedger = () => ledger([{ mode: 'capability', date: '2026-11-30', result: 'PASS' }]);
   r = await run('benchmark', okLedger());
   expect(r.code, r.out).toBe(0);
-  expect(paid()).toBe(13);
-  expect(record(r.out)).toMatchObject({ calls: 13, result: 'PASS', critical_failures: 0 });
+  expect(paid()).toBe(13); // every image is evaluated when no safeguard stops the run
+  expect(record(r.out)).toMatchObject({ calls: 13, result: 'PASS', critical_failures: 0, scoring_policy: 'rre-score-v2', scenarios_scored: 12, authorization: 'bench-test-1' });
+  expect(r.out).toContain('PASS  frozen inputs: prompt rre-extract-v0.2, scoring rre-score-v2, 13 images');
+  expect(r.out.match(/^RRE_RESULT_SCENARIO /gm)).toHaveLength(12);
   // each call costs USD 0.072 (9,000 × 3/M + 3,000 × 15/M); the worst case checked before each is 0.0795 (estimate + margin):
   // after 11 calls (0.792) the 12th would risk 0.8715 (fits); after 12 (0.864) the 13th would risk 0.9435 > 0.90: refused
   fake.calls = []; fake.estimate = 9000; fake.usage = { prompt_tokens: 9000, completion_tokens: 3000 };

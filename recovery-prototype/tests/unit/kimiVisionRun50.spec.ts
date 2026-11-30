@@ -21,7 +21,9 @@ test('run 50 record: re-assembling and re-scoring the preserved raw answer repro
   const img = readFileSync(`${DIR}results/run50-tested-S02-dark-pidgin-1.png`);
   expect(createHash('sha256').update(img).digest('hex')).toBe('c0cebbee5968f0b99765f57393257c3bfc432c514822d158736c5d5410b3f31c');
   const t = assemble([{ position: 1, sha256: rec.tested_image.sha256, owner_role: 'SELLER', extraction: JSON.parse(rec.raw_answer) }]);
-  const r = score(rec.ground_truth, t);
+  const r = score(rec.ground_truth, t, { policy: 'rre-score-v1' }); // the policy of run 50, unchanged
+  expect(r.critical).toEqual(rec.accuracy.logged.critical); // types included: history is not rewritten
+  expect(score(rec.ground_truth, t, { policy: 'rre-score-v1.1' }).critical).toEqual(rec.accuracy.rescored_with_emoji_classification.critical);
   for (const k of ['exact_text_full_messages', 'mean_char_error_rate', 'speaker_accuracy', 'time_exact', 'date_label_exact', 'kind_accuracy', 'order_inversions']) {
     expect(r.metrics[k], k).toEqual(rec.accuracy.logged[k]);
   }
@@ -52,10 +54,46 @@ test('renderer fix: colour emoji font before the monochrome fallback, so 😔 an
 test('authorisation cap-2026-11-30-1 is consumed: the ledger refuses another capability run; the prompt correction is a new version', () => {
   const ledger = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
   expect(ledger.consumed_authorizations.map((a: { id: string }) => a.id)).toContain('cap-2026-11-30-1');
-  expect(ledger.authorizations).toEqual({});
+  expect(ledger.authorizations).toEqual({ benchmark: 'bench-2026-11-30-1' }); // no capability id remains
   expect(ledgerPermission(ledger, 'capability')).toMatchObject({ ok: false });
-  expect(ledgerPermission(ledger, 'benchmark')).toMatchObject({ ok: false, reason: 'no authorisation id for benchmark in the ledger' });
+  expect(ledgerPermission(ledger, 'benchmark')).toEqual({ ok: true, cap: 0.9, authorization: 'bench-2026-11-30-1' }); // new one-time id
   expect(EXTRACT_PROMPT_VERSION).toBe('rre-extract-v0.2');
   expect(EXTRACT_SYSTEM).toContain('never replace it with a similar emoji');
   expect(EXTRACT_SYSTEM).toContain('add the flag UNCERTAIN_TEXT');
+});
+
+test('scoring policy v2 (architect decisions): skin tone = non-critical fidelity error needing review; an unflagged different emoji stays critical; flagged = fidelity + verification; HIGH confidence never removes review', async () => {
+  // @ts-expect-error plain ES module without type declarations
+  const { perfectTranscript } = await import('../../benchmarks/screenshot-extraction/score.mjs');
+  const t = assemble([{ position: 1, sha256: rec.tested_image.sha256, owner_role: 'SELLER', extraction: JSON.parse(rec.raw_answer) }]);
+  const v2 = score(rec.ground_truth, t);
+  expect(v2.policy).toBe('rre-score-v2');
+  expect(v2.critical).toEqual([{ type: 'EMOJI_MISREAD', detail: 'seq 2: \u{1F62C}' }]); // unflagged, HIGH confidence: critical
+  expect(v2.fidelity_errors).toEqual([{ type: 'EMOJI_SKIN_TONE', detail: 'seq 5: \u{1F44D}\u{1F3FD}', flagged_uncertain: false }]);
+  expect(v2.requires_human_verification).toEqual([{ seq: 5, reasons: ['EMOJI_SKIN_TONE'] }]);
+  expect(v2.metrics.exact_text_full_messages).toBe('3/5'); // both still count against exact transcription
+  expect(v2.metrics.text_errors_by_confidence).toEqual([{ seq: 2, confidence: 'HIGH', flagged: false }, { seq: 5, confidence: 'HIGH', flagged: false }]);
+  // the same misread emoji, but flagged UNCERTAIN_TEXT: not critical, must be verified by a person
+  const flagged = JSON.parse(rec.raw_answer); flagged.messages[1].flags = ['UNCERTAIN_TEXT'];
+  const f = score(rec.ground_truth, assemble([{ position: 1, sha256: rec.tested_image.sha256, owner_role: 'SELLER', extraction: flagged }]));
+  expect(f.critical).toEqual([]);
+  expect(f.fidelity_errors.map((x: { type: string }) => x.type)).toEqual(['EMOJI_MISREAD_FLAGGED', 'EMOJI_SKIN_TONE']);
+  expect(f.requires_human_verification.map((x: { seq: number }) => x.seq)).toEqual([2, 5]);
+  // a changed WORD stays critical even when flagged
+  const w = JSON.parse(rec.raw_answer); w.messages[0].text = 'Please how much be the 50kg rice? \u{1F64F}'; w.messages[0].flags = ['UNCERTAIN_TEXT'];
+  expect(score(rec.ground_truth, assemble([{ position: 1, sha256: rec.tested_image.sha256, owner_role: 'SELLER', extraction: w }])).critical.map((x: { type: string }) => x.type)).toContain('SILENT_CORRECTION');
+  // every transcript requires human verification, whatever the model's confidence
+  expect(t.verification_required).toBe(true);
+  expect(perfectTranscript(rec.ground_truth).verification_required).toBe(true);
+});
+
+test('benchmark freeze: every input matches benchmark-freeze.json; any change is detected', async () => {
+  // @ts-expect-error plain ES module without type declarations
+  const { freezeDifferences } = await import('../../benchmarks/screenshot-extraction/freeze.mjs');
+  const manifest = JSON.parse(readFileSync(`${DIR}benchmark-freeze.json`, 'utf8'));
+  expect(freezeDifferences(manifest)).toEqual([]);
+  expect(manifest).toMatchObject({ prompt_version: 'rre-extract-v0.2', scoring_policy: 'rre-score-v2', model: 'kimi-k3', scenarios: 12, images: 13 });
+  const changed = { ...manifest, files: { ...manifest.files, 'images/S02-dark-pidgin-1.png': 'f'.repeat(64) } };
+  expect(freezeDifferences(changed)).toEqual(['images/S02-dark-pidgin-1.png']);
+  expect(freezeDifferences({ ...manifest, prompt_sha256: '0'.repeat(64) })).toEqual(['prompt_sha256']);
 });

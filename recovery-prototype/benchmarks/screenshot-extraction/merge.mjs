@@ -74,6 +74,9 @@ export function assemble(images) {
   });
   return {
     schema: 'rre-transcript/1', screenshot_owner_role: owner, chat_type: chatType,
+    // Architect decision 6: model confidence never bypasses human verification; every extracted transcript is
+    // confirmed by the business before analysis, whatever confidence the model reported.
+    verification_required: true,
     images: images.map((i) => ({ position: i.position, sha256: i.sha256, owner_role: i.owner_role, theme: i.extraction?.theme ?? 'UNCLEAR', readable: i.extraction?.readable ?? 'NO' })),
     messages, notes,
   };

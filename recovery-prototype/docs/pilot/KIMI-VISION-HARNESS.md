@@ -114,3 +114,38 @@ Deploy later via `frontend-check` then `frontend`; rollback to the current Cloud
    **Do not press "Re-run"** on that run afterwards: the guard would refuse it anyway, and a new test needs a new
    authorisation.
 3. Claude reads the log, commits the ledger record, and reports. The benchmark (≤ USD 0.90) is a separate approval.
+
+## 7. Benchmark readiness (13 images) — after the run-50 decisions (30 Nov 2026)
+**Architect decisions implemented:**
+1. Kimi K3 retained; prompt `rre-extract-v0.2` (exact-emoji rule with UNCERTAIN_TEXT) approved for synthetic evaluation.
+2. Scoring policy **`rre-score-v2`** (default): changed words → critical `SILENT_CORRECTION` (flagged or not); a different
+   emoji → critical `EMOJI_MISREAD` when unflagged, a fidelity error requiring human verification when the message is
+   flagged UNCERTAIN_TEXT/ILLEGIBLE_PART; skin tone only → non-critical fidelity error `EMOJI_SKIN_TONE` requiring human
+   review. Every difference still counts against exact transcription (`exact_text_full_messages`, character error rate).
+   Results list `fidelity_errors`, `requires_human_verification` (with reasons, including cropped and possible duplicates),
+   `uncertainty_flags` and `text_errors_by_confidence`.
+3. **Model confidence never bypasses verification:** every assembled transcript carries `verification_required: true`;
+   run 50's two wrong messages were both reported HIGH confidence.
+4. **Never infer from skin tone:** emoji (including skin tone) are transcribed only for fidelity. The extraction never
+   derives traits from them, and the Phase 3 analysis must carry an explicit rule: emoji skin tone is never used to
+   infer a buyer's personality, ethnicity, intentions or purchasing capacity (to be added with the transcript markers;
+   any analysis-prompt change needs its own approval).
+5. **History preserved:** run 50 stays scored under `rre-score-v1` (its policy; reproduced exactly by a test) and its
+   record and archived image are unchanged; `rre-score-v1.1` reproduces the classification added in `e4186b5`.
+
+**Frozen inputs** (`benchmarks/screenshot-extraction/benchmark-freeze.json`, regenerate only by a reviewed commit):
+prompt version and SHA-256 of the prompt text + schema, scoring policy, model, and SHA-256 of the 13 images, 12
+ground-truth files, renderer, scenarios, assembly, scoring, validation, guard, harness and freeze tool. The harness
+refuses a benchmark run if anything differs; a unit test fails if the files drift from the manifest.
+
+**Authorisation:** `bench-2026-11-30-1` (one time; durable guard as for the capability test). Cap **USD 0.90**
+(application-enforced). Output cap per image 3,000 tokens (provider-enforced, reasoning inclusion unverified).
+**All 13 images are evaluated** unless a safeguard stops the run: a token estimate unavailable, the cap reached, an HTTP
+error or untrusted usage (no retries), or a completion above the output cap. An invalid answer for one image does not
+stop the run; that scenario is reported as not scored. Expected cost ≈ USD 0.25–0.35 (run 50: USD 0.0223 per image);
+even at the worst case for every image (≈ USD 0.062 each) all 13 fit under USD 0.90.
+
+**Preserved per scenario** (one `RRE_RESULT_SCENARIO` line each, plus a summary): raw answer per image, assembled
+transcript, ground-truth file, per-message differences, critical failures, fidelity errors, verification list,
+uncertainty flags, confidence on errors, latency, estimate, reported usage, reasoning tokens, finish reason, request id,
+cost. Claude commits them unchanged to `benchmarks/screenshot-extraction/results/`.

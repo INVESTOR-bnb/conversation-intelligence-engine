@@ -227,6 +227,10 @@
       "items": {
         "type": "string"
       }
+    },
+    "verification_required": {
+      "const": true,
+      "description": "Always true: model confidence never bypasses human verification (architect decision 6)"
     }
   }
 }

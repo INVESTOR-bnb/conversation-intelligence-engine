@@ -23,7 +23,9 @@
       "result_file": "benchmarks/screenshot-extraction/results/capability-2026-11-30-run50.json"
     }
   ],
-  "authorizations": {},
+  "authorizations": {
+    "benchmark": "bench-2026-11-30-1"
+  },
   "consumed_authorizations": [
     {
       "id": "cap-2026-11-30-1",
