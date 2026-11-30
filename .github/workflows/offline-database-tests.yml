@@ -32,6 +32,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # some pipeline tests read the previously deployed function code from git history
       - uses: actions/setup-node@v4
         with:
           node-version: 22
