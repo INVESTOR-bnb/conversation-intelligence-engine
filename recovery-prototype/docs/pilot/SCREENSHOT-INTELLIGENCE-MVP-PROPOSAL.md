@@ -1,5 +1,7 @@
 # Screenshot intelligence — minimum viable implementation (offline proposal)
 
+> Superseded by `SCREENSHOT-INTELLIGENCE-IMPLEMENTATION-SPEC.md` (kept unchanged below for history).
+
 Status: **proposal only.**
 - Nothing here is built, deployed or applied to the database.
 - No paid request is made.
