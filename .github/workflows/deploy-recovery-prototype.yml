@@ -20,6 +20,8 @@
 #                                  no Supabase access, no analysis; benchmarks/screenshot-extraction/kimi-harness.mjs
 #   paid-vision-benchmark          the same for all 13 synthetic screenshots (hard cap USD 0.90), only after a
 #                                  capability PASS recorded in benchmarks/screenshot-extraction/spend-ledger.json
+#   paid-vision-validation         the six rendered synthetic fixtures (validation/real-android-v1; cap USD 0.40, one-time
+#                                  authorisation in spend-ledger.json); same pacing, checkpoints, guards; no Supabase access
 #   paid-function-deploy           CODE-ONLY analyze-case deploy: read-only snapshot → deploy the code (settings untouched)
 #                                  → read-only verification that prompts, model, timeouts, JWT check, settings, spending
 #                                  and all case/analysis/approval/ledger data are unchanged. No Kimi settings written,
@@ -54,7 +56,7 @@ on:
         type: choice
         required: true
         default: frontend
-        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark]
+        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark, paid-vision-validation]
       expected_sha:
         description: Paid targets only — the full 40-character commit hash this run must execute
         type: string
@@ -305,7 +307,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund --ignore-scripts
           npm run typecheck
-          npx playwright test --config playwright.unit.config.ts tests/unit/stage2a6d.spec.ts tests/unit/paidStagingWorkflow.spec.ts tests/unit/paidStagingGate.spec.ts tests/unit/kimiVisionHarness.spec.ts tests/unit/screenshotBenchmark.spec.ts
+          npx playwright test --config playwright.unit.config.ts tests/unit/stage2a6d.spec.ts tests/unit/paidStagingWorkflow.spec.ts tests/unit/paidStagingGate.spec.ts tests/unit/kimiVisionHarness.spec.ts tests/unit/screenshotBenchmark.spec.ts tests/unit/syntheticFixtures.spec.ts tests/unit/fixtureValidation.spec.ts
 
   paid-staging:
     needs: paid-gate
@@ -399,6 +401,7 @@ jobs:
           case "$TARGET" in
             paid-vision-capability) mode=capability ;;
             paid-vision-benchmark) mode=benchmark ;;
+            paid-vision-validation) node validation/real-android-v1/run-validation.mjs; exit $? ;;
             *) echo "::error::unknown target"; exit 1 ;;
           esac
           node benchmarks/screenshot-extraction/kimi-harness.mjs "$mode"

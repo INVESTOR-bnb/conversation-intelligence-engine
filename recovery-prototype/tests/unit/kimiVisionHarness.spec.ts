@@ -368,7 +368,7 @@ test('Stage 1 shape (11 images, S01–S10): each scenario scored as soon as its 
   expect(s05).toBeGreaterThan(lines.findIndex((l) => l.startsWith('RRE_PAID_REQUEST') && l.includes('S05-overlap-2')));
 });
 
-test('Stage 1 (run 58) and Stage 2 (run 60) are consumed and recorded; no active authorisation remains; USD 0.430084 left of USD 1', () => {
+test('Stage 1 (run 58) and Stage 2 (run 60) are consumed and recorded; only the one-time fixture validation is open (not usable by this harness); USD 0.430084 left of USD 1', () => {
   const real = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
   expect(real.consumed_authorizations.map((a: { id: string }) => a.id)).toEqual(['cap-2026-11-30-1', 'bench-2026-11-30-1', 'bench-s1-2026-11-30-1', 'bench-s2-2026-11-30-1']);
   const s1 = real.runs.find((r: { authorization: string }) => r.authorization === 'bench-s1-2026-11-30-1');
@@ -377,8 +377,10 @@ test('Stage 1 (run 58) and Stage 2 (run 60) are consumed and recorded; no active
   const s2 = real.runs.find((r: { authorization: string }) => r.authorization === 'bench-s2-2026-11-30-1');
   expect(s2).toMatchObject({ run: 'https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46409673990', commit: '1518b286164bbef85daaf82ca080608e5a8e76b0',
     calls: 2, successful_calls: 2, actual_usd: 0.043077, technical_result: 'PASS', accuracy_result: 'PASS', benchmark_complete: true, scenarios_scored: 12, critical_failures: 0 });
-  expect(real.active_authorization).toBeNull();
-  expect(ledgerPermission(real, 'benchmark')).toMatchObject({ ok: false, reason: 'no active authorisation in the ledger', committed: 0.569916, remaining: 0.430084 });
+  // the only active authorisation is the one-time fixture validation (validation/real-android-v1); the benchmark and
+  // capability modes of this harness cannot use it
+  expect(real.active_authorization).toMatchObject({ id: 'val-fixtures-2026-11-30-1', mode: 'validation', cap_usd: 0.4 });
+  expect(ledgerPermission(real, 'benchmark')).toMatchObject({ ok: false, reason: 'the active authorisation is for validation, not benchmark', committed: 0.569916, remaining: 0.430084 });
   expect(ledgerPermission(real, 'capability')).toMatchObject({ ok: false });
 });
 
