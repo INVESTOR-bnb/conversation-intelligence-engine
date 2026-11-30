@@ -322,7 +322,7 @@ jobs:
     concurrency:
       group: paid-staging-supabase-aqwdwswpmbnzmkvyuqil
       cancel-in-progress: false
-    timeout-minutes: 20
+    timeout-minutes: 45 # the vision harness is paced to verified Kimi limits (see kimi-account-limits.json)
     permissions:
       contents: read
       actions: read # read-only: the vision harness's one-time guard reads this workflow's run history and logs
@@ -381,10 +381,12 @@ jobs:
       # Synthetic screenshots only; receives the Kimi key and nothing else (no Supabase token).
       - name: Run the Kimi vision harness (synthetic screenshots only)
         if: startsWith(inputs.target, 'paid-vision-')
+        timeout-minutes: 40
         env:
           TARGET: ${{ inputs.target }}
           KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
+          RRE_CHECKPOINT_FILE: ${{ runner.temp }}/rre-vision-checkpoints.jsonl
         run: |
           case "$TARGET" in
             paid-vision-capability) mode=capability ;;
@@ -392,6 +394,17 @@ jobs:
             *) echo "::error::unknown target"; exit 1 ;;
           esac
           node benchmarks/screenshot-extraction/kimi-harness.mjs "$mode"
+
+      # Durable second channel: every checkpoint written so far, kept even if the harness failed, was cancelled or
+      # timed out (always()). Synthetic results only; the key is never written to the file.
+      - name: Keep the vision checkpoints (artifact)
+        if: always() && startsWith(inputs.target, 'paid-vision-')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rre-vision-checkpoints-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rre-vision-checkpoints.jsonl
+          if-no-files-found: ignore
+          retention-days: 90
 
       - name: Run the chosen paid-staging action
         if: ${{ !startsWith(inputs.target, 'paid-vision-') }}

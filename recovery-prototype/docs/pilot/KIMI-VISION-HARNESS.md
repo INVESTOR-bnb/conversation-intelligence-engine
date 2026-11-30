@@ -149,3 +149,32 @@ even at the worst case for every image (≈ USD 0.062 each) all 13 fit under USD
 transcript, ground-truth file, per-message differences, critical failures, fidelity errors, verification list,
 uncertainty flags, confidence on errors, latency, estimate, reported usage, reasoning tokens, finish reason, request id,
 cost. Claude commits them unchanged to `benchmarks/screenshot-extraction/results/`.
+
+## 8. Harness v2 (after run 53) — implemented offline, tested, no paid request
+| Requirement | Implementation | Test (`tests/unit/kimiVisionHarness.spec.ts`) |
+|---|---|---|
+| Persist each response before the next request | `checkpoint.mjs`: one record per request (raw answer, usage, latency, request id, finish, cost, inputs fingerprint) written synchronously to the log **and** appended with fsync to `$RUNNER_TEMP/rre-vision-checkpoints.jsonl` before the next request | "HTTP 429 after ten successes": every OK checkpoint precedes the next request marker |
+| Recoverable after failure, cancel or timeout | The log (GitHub keeps partial logs) + an `always()` step uploading the JSONL as artifact `rre-vision-checkpoints-<run>-<attempt>` (`actions/upload-artifact`, pinned to commit `cf430e0…`, v7.0.2, 90 days); SIGINT/SIGTERM writes the ledger record with the in-flight request at its worst case | "interrupted run (SIGTERM)" |
+| 429 after ten successes, recover and score offline | `recover.mjs` (log or artifact → `results/checkpoints/`), `score-offline.mjs` | ten answers recovered from the log alone and from the artifact alone; the nine completed scenarios scored; accuracy INCOMPLETE |
+| Malformed answers, missing usage, timeouts | malformed answer kept, run continues, scenario unscored (accuracy FAIL); missing usage or timeout → ERROR checkpoint, worst case charged, stop, no retry | three tests |
+| Safe provider error details | HTTP status, error type/code (allow-listed characters), `Retry-After`, request id; never the message text or the key | 429 test (message text not logged) |
+| Partial accuracy | always scored from every preserved answer: PASS only if all 12 scenarios scored with zero critical failures; INCOMPLETE if some are missing; FAIL on a critical failure or invalid answer | 429, malformed, continuation tests |
+| Continuation without repeats | ledger `active_authorization.images` names the images; preserved answers in `results/checkpoints/*.jsonl` with the same **inputs fingerprint** (prompt text and schema, model, scoring policy, every image and ground-truth hash; harness code excluded) are reused and never requested again; different fingerprints are reported and never merged | continuation and fingerprint tests |
+| Pacing from verified limits | `kimi-account-limits.json` (requests/min, tokens/min, safety factor); no paid request while `verified` is false; interval = max(60 s / RPM, tokens per request × 60 s / TPM) × safety factor before every Kimi request | pacing test |
+| Cumulative budget USD 1.00 | ledger `total_budget_usd` 1.00 minus the sum of every run's `actual_usd`; cap = min(authorisation, hard cap, remaining); **up-front reservation** of every planned image's worst case (free estimates) must fit, else refused with the largest stage that fits | cumulative-budget test |
+
+**Ledger now:** committed USD 0.295605 (run 50 USD 0.022332 + run 53 USD 0.273273, the latter including USD 0.061125 held
+for the rejected request); **remaining USD 0.704395**. No active authorisation. Run 53 is preserved as a failed experiment.
+
+## 9. Proposed execution plan (each step a separate approval)
+Worst case per image with run-53 estimates and 3,000 output tokens: USD 0.061125 (phone screenshots), USD 0.052053
+(S04). All 13: USD 0.785553 — **does not fit** the remaining USD 0.704395, so the run is staged (no allowance increase):
+1. **Founder (read-only, Kimi console):** the account's rate limits (requests and tokens per minute; tier), whether the
+   rejected run-53 request (30 Nov 06:32:51 UTC) was billed, and the balance. Claude commits the verified limits to
+   `kimi-account-limits.json` (reviewed); until then the harness refuses.
+2. **Stage 1 — 11 images** (S01–S10, 10 complete scenarios): worst-case reservation USD 0.663303 ≤ 0.704395; expected
+   ≈ USD 0.21–0.24 (run 53: USD 0.0212 per image). New authorisation (cap USD 0.70).
+3. Claude recovers stage 1's checkpoints into `results/checkpoints/` (reviewed commit) and reports partial accuracy.
+4. **Stage 2 — continuation, 2 images** (S11, S12): worst case USD 0.12225, fits the remaining budget after stage 1;
+   expected ≈ USD 0.04. New authorisation. Accuracy then covers all 12 scenarios without repeating any stage-1 request.
+Expected total ≈ USD 0.25–0.28; cumulative spend ≈ USD 0.55–0.58 of USD 1.00.

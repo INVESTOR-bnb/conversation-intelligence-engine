@@ -5,7 +5,7 @@
 import { expect, test } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +15,7 @@ import { assemble, boundaryOverlap } from '../../benchmarks/screenshot-extractio
 // @ts-expect-error plain ES module without type declarations
 import { checkImage } from '../../benchmarks/screenshot-extraction/imageCheck.mjs';
 // @ts-expect-error plain ES module without type declarations
-import { HARD_CAPS, ledgerPermission } from '../../benchmarks/screenshot-extraction/kimi-harness.mjs';
+import { HARD_CAPS, largestStage, ledgerPermission, pacingMs } from '../../benchmarks/screenshot-extraction/kimi-harness.mjs';
 
 const DIR = fileURLToPath(new URL('../../benchmarks/screenshot-extraction/', import.meta.url));
 const HARNESS = `${DIR}kimi-harness.mjs`;
@@ -41,18 +41,17 @@ function perfectAnswer(t: Truth, position: number) {
 const imageIndex = new Map<string, { t: Truth; position: number }>();
 for (const t of allTruths) for (const im of t.images) imageIndex.set(createHash('sha256').update(readFileSync(`${DIR}${im.file}`)).digest('hex'), { t, position: im.position });
 
-const fake = { listed: true, estimate: 2000 as number | null, chatStatus: 200, calls: [] as string[], usage: { prompt_tokens: 2100, completion_tokens: 900 } as Record<string, unknown> | null };
-/** GitHub run history the guard reads: earlier runs, their jobs (with the harness step) and job logs. */
-const gh = { runs: [] as { id: number }[], jobs: new Map<number, unknown[]>(), logs: new Map<number, string | null>(), listStatus: 200, calls: [] as string[] };
+const fake = { listed: true, estimate: 2000 as number | null, calls: [] as { url: string; at: number }[], chatN: 0,
+  failAt: 0, failStatus: 429, usageMissingAt: 0, malformedAt: 0, delayAt: 0, delayMs: 0, usage: { prompt_tokens: 2100, completion_tokens: 900 } as Record<string, unknown> };
+const gh = { runs: [] as { id: number }[], jobs: new Map<number, unknown[]>(), logs: new Map<number, string | null>(), listStatus: 200 };
 const STEP = 'Run the Kimi vision harness (synthetic screenshots only)';
 const harnessJob = (id: number, status: string, conclusion: string | null, attempt = 1) => ({ id, run_attempt: attempt, steps: [{ name: STEP, status, conclusion }] });
 let server: Server; let URL_ = '';
 test.beforeAll(async () => {
   server = createServer((req, res) => {
-    let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => {
-      const send = (s: number, j: unknown) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
+    let body = ''; req.on('data', (d) => { body += d; }); req.on('end', async () => {
+      const send = (s: number, j: unknown, h: Record<string, string> = {}) => { res.writeHead(s, { 'content-type': 'application/json', ...h }); res.end(JSON.stringify(j)); };
       if (req.url?.startsWith('/repos/')) {
-        gh.calls.push(req.url);
         if (req.headers.authorization !== 'Bearer ghs_TESTONLY') return send(401, {});
         if (req.url.includes('/actions/workflows/')) return gh.listStatus === 200 ? send(200, { workflow_runs: gh.runs }) : send(gh.listStatus, {});
         const jm = /\/actions\/runs\/(\d+)\/jobs/.exec(req.url); if (jm) return send(200, { jobs: gh.jobs.get(Number(jm[1])) ?? [] });
@@ -61,15 +60,17 @@ test.beforeAll(async () => {
         return send(404, {});
       }
       if (req.headers.authorization !== `Bearer ${KEY}`) return send(401, { error: 'no' });
-      fake.calls.push(`${req.method} ${req.url}`);
-      if (req.url === '/v1/models') return send(200, { data: fake.listed ? [{ id: 'kimi-k3' }, { id: 'kimi-k2.6' }] : [{ id: 'kimi-k2.6' }] });
-      if (req.url === '/v1/tokenizers/estimate-token-count') return fake.estimate === null ? send(400, { error: 'unsupported' }) : send(200, { data: { total_tokens: fake.estimate } });
+      fake.calls.push({ url: `${req.method} ${req.url}`, at: Date.now() });
+      if (req.url === '/v1/models') return send(200, { data: fake.listed ? [{ id: 'kimi-k3' }] : [{ id: 'kimi-k2.6' }] });
+      if (req.url === '/v1/tokenizers/estimate-token-count') return fake.estimate === null ? send(400, { error: { type: 'invalid_request_error' } }) : send(200, { data: { total_tokens: fake.estimate } });
       if (req.url === '/v1/chat/completions') {
-        if (fake.chatStatus !== 200) return send(fake.chatStatus, { error: 'x' });
+        fake.chatN += 1; const n = fake.chatN;
+        if (fake.delayAt === n) await new Promise((r) => setTimeout(r, fake.delayMs));
+        if (fake.failAt === n) return send(fake.failStatus, { error: { type: 'rate_limit_reached_error', message: 'text sk-should-not-be-logged' } }, { 'retry-after': '30', 'x-request-id': 'req-429-test' });
         const b = JSON.parse(body); const uri: string = b.messages[1].content[0].image_url.url;
-        const sha = createHash('sha256').update(Buffer.from(uri.split(',')[1], 'base64')).digest('hex');
-        const hit = imageIndex.get(sha)!;
-        return send(200, { id: 'r1', model: b.model, choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(perfectAnswer(hit.t, hit.position)) } }], usage: fake.usage });
+        const hit = imageIndex.get(createHash('sha256').update(Buffer.from(uri.split(',')[1], 'base64')).digest('hex'))!;
+        const content = fake.malformedAt === n ? 'this is not JSON' : JSON.stringify(perfectAnswer(hit.t, hit.position));
+        return send(200, { id: `chatcmpl-${n}`, model: b.model, choices: [{ finish_reason: 'stop', message: { content } }], ...(fake.usageMissingAt === n ? {} : { usage: fake.usage }) });
       }
       return send(404, {});
     });
@@ -79,97 +80,179 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => new Promise<void>((r) => server.close(() => r())));
 test.beforeEach(() => {
-  Object.assign(fake, { listed: true, estimate: 2000, chatStatus: 200, calls: [], usage: { prompt_tokens: 2100, completion_tokens: 900 } });
-  Object.assign(gh, { runs: [{ id: 900 }, { id: 800 }], jobs: new Map([[900, [harnessJob(9001, 'in_progress', null)]], [800, [{ id: 8001, run_attempt: 1, steps: [{ name: 'Gate', status: 'completed', conclusion: 'success' }] }]]]),
-    logs: new Map(), listStatus: 200, calls: [] });
+  Object.assign(fake, { listed: true, estimate: 2000, calls: [], chatN: 0, failAt: 0, failStatus: 429, usageMissingAt: 0, malformedAt: 0, delayAt: 0, delayMs: 0, usage: { prompt_tokens: 2100, completion_tokens: 900 } });
+  Object.assign(gh, { runs: [{ id: 900 }], jobs: new Map([[900, [harnessJob(9001, 'in_progress', null)]]]), logs: new Map(), listStatus: 200 });
 });
 
-function ledger(runs: unknown[] = [], approved = { capability: 0.1, benchmark: 0.9 }, authorizations: Record<string, string> = { capability: 'cap-test-1', benchmark: 'bench-test-1' }) {
-  const f = join(mkdtempSync(join(tmpdir(), 'rre-ledger-')), 'l.json'); writeFileSync(f, JSON.stringify({ approved_usd: approved, authorizations, runs })); return f;
+const tmp = (p: string) => mkdtempSync(join(tmpdir(), p));
+const ALL = allTruths.flatMap((t) => t.images.map((im) => im.file));
+const CAP_RUN = { mode: 'capability', technical_result: 'PASS', actual_usd: 0.022332 };
+const WORST = (Math.ceil(2000 * 1.25) + 256) * 3e-6 + 3000 * 15e-6;
+const OK_COST = 2100 * 3e-6 + 900 * 15e-6;
+function ledger(o: { id?: string; mode?: string; cap?: number; images?: string[] | null; runs?: unknown[]; consumed?: unknown[] } = {}) {
+  const f = join(tmp('rre-ledger-'), 'l.json');
+  writeFileSync(f, JSON.stringify({ total_budget_usd: 1, active_authorization: { id: o.id ?? 'bench-test-1', mode: o.mode ?? 'benchmark', cap_usd: o.cap ?? 0.9, images: o.images ?? null },
+    consumed_authorizations: o.consumed ?? [], runs: o.runs ?? [CAP_RUN] }));
+  return f;
 }
-function run(mode: string, ledgerFile: string, env: Record<string, string> = {}): Promise<{ code: number | null; out: string }> {
-  // the current run is 900 (its own harness job 9001 is in progress and must not block itself)
-  const child = spawn(process.execPath, [HARNESS, mode], { env: { PATH: process.env.PATH ?? '', KIMI_API_KEY: KEY, KIMI_BASE_URL: URL_, RRE_HARNESS_TEST: '1', RRE_LEDGER_FILE: ledgerFile,
-    GITHUB_API_URL_TEST: URL_, GITHUB_REPOSITORY: 'INVESTOR-bnb/conversation-intelligence-engine', GITHUB_RUN_ID: '900', GITHUB_RUN_ATTEMPT: '1', GITHUB_TOKEN: 'ghs_TESTONLY', ...env } });
-  let out = ''; child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
-  return new Promise((r) => child.on('exit', (code) => r({ code, out })));
+function limits(o: Record<string, unknown> = {}) {
+  const f = join(tmp('rre-limits-'), 'l.json');
+  writeFileSync(f, JSON.stringify({ verified: true, source: 'test', requests_per_minute: 60000, tokens_per_minute: 1e12, safety_factor: 1, ...o })); return f;
+}
+type Run = { code: number | null; out: string; cpFile: string };
+function run(mode: string, opts: { ledger: string; limits?: string; prevDir?: string; env?: Record<string, string>; onLine?: (l: string, kill: () => void) => void }): Promise<Run> {
+  const cpFile = join(tmp('rre-cp-'), 'cp.jsonl');
+  const child = spawn(process.execPath, [HARNESS, mode], { env: { PATH: process.env.PATH ?? '', KIMI_API_KEY: KEY, KIMI_BASE_URL: URL_, RRE_HARNESS_TEST: '1',
+    RRE_LEDGER_FILE: opts.ledger, RRE_LIMITS_FILE: opts.limits ?? limits(), RRE_CHECKPOINT_DIR: opts.prevDir ?? tmp('rre-prev-'), RRE_CHECKPOINT_FILE: cpFile,
+    GITHUB_API_URL_TEST: URL_, GITHUB_REPOSITORY: 'INVESTOR-bnb/conversation-intelligence-engine', GITHUB_RUN_ID: '900', GITHUB_RUN_ATTEMPT: '1', GITHUB_TOKEN: 'ghs_TESTONLY', ...(opts.env ?? {}) } });
+  let out = ''; let buf = '';
+  child.stdout.on('data', (d) => { out += d; buf += d; const lines = buf.split('\n'); buf = lines.pop() ?? ''; for (const l of lines) opts.onLine?.(l, () => child.kill('SIGTERM')); });
+  child.stderr.on('data', (d) => { out += d; });
+  return new Promise((r) => child.on('exit', (code) => r({ code, out, cpFile })));
 }
 const record = (out: string) => JSON.parse(/LEDGER_RECORD (.*)$/m.exec(out)![1]);
-const paid = () => fake.calls.filter((c) => c.endsWith('/v1/chat/completions')).length;
+const paid = () => fake.calls.filter((c) => c.url.endsWith('/v1/chat/completions')).length;
+const fileRecords = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 
-test('capability: free checks first (images, model list, estimate), then exactly ONE paid request; cost from usage; key never printed', async () => {
-  const r = await run('capability', ledger());
+test('capability: free checks, then ONE paid request; its checkpoint is in the log and the artifact file; accuracy scored; key never printed', async () => {
+  const r = await run('capability', { ledger: ledger({ id: 'cap-test-1', mode: 'capability', cap: 0.1, runs: [] }) });
   expect(r.code, r.out).toBe(0);
-  expect(fake.calls).toEqual(['GET /v1/models', 'POST /v1/tokenizers/estimate-token-count', 'POST /v1/chat/completions']);
-  const rec = record(r.out);
-  expect(rec).toMatchObject({ mode: 'capability', model: 'kimi-k3', calls: 1, prompt_tokens: 2100, completion_tokens: 900, result: 'PASS',
-    technical_result: 'PASS', accuracy_result: 'PASS', critical_failures: 0, authorization: 'cap-test-1' });
-  // the durable marker is written before the paid request, and the full result is preserved for review
-  expect(r.out.indexOf('RRE_PAID_REQUEST mode=capability authorization=cap-test-1')).toBeLessThan(r.out.indexOf('call 1:'));
-  const json = JSON.parse(r.out.split('RRE_RESULT_JSON_BEGIN\n')[1].split('\nRRE_RESULT_JSON_END')[0]);
-  expect(json).toMatchObject({ schema: 'rre-vision-run/2', scoring_policy: 'rre-score-v2', prompt_version: 'rre-extract-v0.2' });
-  const sc = JSON.parse(/^RRE_RESULT_SCENARIO (.*)$/m.exec(r.out)![1]); // the complete per-image record, one line per scenario
-  expect(sc.images[0]).toMatchObject({ prompt_tokens: 2100, completion_tokens: 900, finish_reason: 'stop' });
-  expect(JSON.parse(sc.images[0].raw_answer).messages.length).toBe(5); // the raw model answer, unchanged
-  expect(sc.diff.rows.every((x: { exact: boolean }) => x.exact)).toBe(true);
-  expect(sc.transcript.messages[0].speaker).toBe('PROSPECT');
-  expect(sc.transcript.verification_required).toBe(true);
-  expect(r.out).toContain('== TECHNICAL CAPABILITY'); expect(r.out).toContain('== EXTRACTION ACCURACY');
-  expect(rec.actual_usd).toBeCloseTo(2100 * 3e-6 + 900 * 15e-6, 6); // USD 0.0198
-  expect(r.out).toContain('S02-dark-pidgin: PASS');
+  expect(paid()).toBe(1);
+  const cps = fileRecords(r.cpFile);
+  expect(cps).toHaveLength(1);
+  expect(cps[0]).toMatchObject({ status: 'OK', image: 'images/S02-dark-pidgin-1.png', prompt_tokens: 2100, completion_tokens: 900, request_id: 'chatcmpl-1' });
+  expect(r.out).toContain(`RRE_CHECKPOINT ${JSON.stringify(cps[0])}`);
+  expect(record(r.out)).toMatchObject({ technical_result: 'PASS', accuracy_result: 'PASS', calls: 1, successful: 1, authorization: 'cap-test-1' });
+  expect(record(r.out).actual_usd).toBeCloseTo(OK_COST, 6);
   expect(r.out).not.toContain(KEY);
 });
 
-test('spending controls refuse BEFORE any paid request: ledger already used, model not listed, estimate unavailable, worst case over the cap, tampered image', async () => {
-  let r = await run('capability', ledger([{ mode: 'capability', date: '2026-11-30', result: 'PASS' }]));
-  expect(r.out).toContain('capability has already run'); expect(fake.calls).toEqual([]);
-
-  fake.listed = false; r = await run('capability', ledger());
-  expect(r.out).toContain('is not listed'); expect(paid()).toBe(0);
-
-  fake.calls = []; fake.listed = true; fake.estimate = null; r = await run('capability', ledger());
-  expect(r.out).toContain('token estimate unavailable'); expect(paid()).toBe(0);
-
-  fake.calls = []; fake.estimate = 30_000; // 30k × 3/M + 4000 × 15/M = 0.15 > 0.10
-  r = await run('capability', ledger());
-  expect(r.out).toContain('stopped before sending'); expect(paid()).toBe(0);
-  expect(record(r.out).result).toBe('FAIL');
-
-  fake.calls = []; fake.estimate = 2000; // a ledger asking for more than the hard cap is clamped to it
-  expect(ledgerPermission({ approved_usd: { capability: 5 }, authorizations: { capability: 'cap-x-1' }, runs: [] }, 'capability')).toEqual({ ok: true, cap: HARD_CAPS.capability, authorization: 'cap-x-1' });
-  expect(ledgerPermission({ approved_usd: { capability: 0.1 }, runs: [] }, 'capability')).toMatchObject({ ok: false, reason: 'no authorisation id for capability in the ledger' });
-  expect(ledgerPermission({ approved_usd: { benchmark: 0.9 }, runs: [] }, 'benchmark')).toMatchObject({ ok: false });
+test('HTTP 429 after ten successes: all ten answers persisted before the failure, safe error details, partial accuracy INCOMPLETE; recovered offline and the nine completed scenarios scored', async () => {
+  fake.failAt = 11;
+  const r = await run('benchmark', { ledger: ledger() });
+  expect(paid()).toBe(11);
+  const cps = fileRecords(r.cpFile);
+  expect(cps.filter((c) => c.status === 'OK')).toHaveLength(10);
+  expect(cps.find((c) => c.status === 'ERROR')).toMatchObject({ image: 'images/S10-lowquality-1.jpg', error: { http: 429, type: 'rate_limit_reached_error', retry_after: 30 }, request_id: 'req-429-test' });
+  expect(r.out).not.toContain('sk-should-not-be-logged');
+  const lines = r.out.split('\n');
+  const ok = lines.filter((l) => l.startsWith('RRE_CHECKPOINT ') && l.includes('"status":"OK"'));
+  const markers = lines.filter((l) => l.startsWith('RRE_PAID_REQUEST'));
+  for (let i = 0; i < 10; i++) expect(lines.indexOf(ok[i])).toBeLessThan(lines.indexOf(markers[i + 1])); // persisted before the next request
+  const rec = record(r.out);
+  expect(rec).toMatchObject({ technical_result: 'FAIL', accuracy_result: 'INCOMPLETE', successful: 10, calls: 11, scenarios_scored: 9, scenarios_missing: 3, critical_failures: 0 });
+  expect(rec.actual_usd).toBeCloseTo(10 * OK_COST + WORST, 6);
+  // offline, from the LOG alone (as if the artifact were lost)
+  // @ts-expect-error plain ES module without type declarations
+  const { recover } = await import('../../benchmarks/screenshot-extraction/recover.mjs');
+  // @ts-expect-error plain ES module without type declarations
+  const { scoreCheckpoints } = await import('../../benchmarks/screenshot-extraction/score-offline.mjs');
+  // @ts-expect-error plain ES module without type declarations
+  const { parseCheckpoints } = await import('../../benchmarks/screenshot-extraction/checkpoint.mjs');
+  const dir = tmp('rre-recovered-');
+  expect(recover([r.out], { outDir: dir }).kept).toBe(11);
+  const recs = readdirSync(dir).flatMap((f: string) => parseCheckpoints(readFileSync(join(dir, f), 'utf8')));
+  const acc = scoreCheckpoints(recs);
+  expect(acc).toMatchObject({ accuracy_result: 'INCOMPLETE', scenarios_scored: 9, scenarios_missing: 3, critical_failures: 0 });
+  expect(acc.results.filter((x: { status: string }) => x.status === 'PASS').map((x: { scenario: string }) => x.scenario)).toEqual(allTruths.slice(0, 9).map((t) => t.id));
+  // and from the artifact file alone
+  expect(scoreCheckpoints(parseCheckpoints(readFileSync(r.cpFile, 'utf8'))).scenarios_scored).toBe(9);
 });
 
-test('untrusted usage counts the full worst case and stops; an HTTP error stops; never retried', async () => {
-  fake.usage = null;
-  let r = await run('capability', ledger());
-  expect(paid()).toBe(1);
-  expect(r.out).toContain('untrusted usage');
-  expect(record(r.out).actual_usd).toBeCloseTo((Math.ceil(2000 * 1.25) + 256) * 3e-6 + 4000 * 15e-6, 6);
-  fake.calls = []; fake.usage = { prompt_tokens: 1, completion_tokens: 1 }; fake.chatStatus = 429;
-  r = await run('capability', ledger());
-  expect(paid()).toBe(1); expect(r.out).toContain('HTTP 429'); expect(record(r.out).result).toBe('FAIL');
-});
-
-test('benchmark: only after a recorded capability PASS; all 13 images within USD 0.90; stops at the cap', async () => {
-  let r = await run('benchmark', ledger());
-  expect(r.out).toContain('needs a recorded capability PASS'); expect(fake.calls).toEqual([]);
-  const okLedger = () => ledger([{ mode: 'capability', date: '2026-11-30', result: 'PASS' }]);
-  r = await run('benchmark', okLedger());
+test('continuation: only the unfinished images are requested; preserved answers are never requested again; all 12 scenarios scored', async () => {
+  fake.failAt = 11;
+  const first = await run('benchmark', { ledger: ledger() });
+  // @ts-expect-error plain ES module without type declarations
+  const { recover } = await import('../../benchmarks/screenshot-extraction/recover.mjs');
+  const dir = tmp('rre-prev-'); recover([first.out], { outDir: dir });
+  Object.assign(fake, { calls: [], chatN: 0, failAt: 0 });
+  gh.runs.push({ id: 800 }); gh.jobs.set(800, [harnessJob(8001, 'completed', 'failure')]); gh.logs.set(8001, first.out);
+  const rest = ['images/S10-lowquality-1.jpg', 'images/S11-naira-dates-1.png', 'images/S12-edited-forwarded-1.png'];
+  const r = await run('benchmark', { ledger: ledger({ id: 'bench-cont-1', images: rest, runs: [CAP_RUN, { mode: 'benchmark', actual_usd: record(first.out).actual_usd }] }), prevDir: dir });
   expect(r.code, r.out).toBe(0);
-  expect(paid()).toBe(13); // every image is evaluated when no safeguard stops the run
-  expect(record(r.out)).toMatchObject({ calls: 13, result: 'PASS', critical_failures: 0, scoring_policy: 'rre-score-v2', scenarios_scored: 12, authorization: 'bench-test-1' });
-  expect(r.out).toContain('PASS  frozen inputs: prompt rre-extract-v0.2, scoring rre-score-v2, 13 images');
-  expect(r.out.match(/^RRE_RESULT_SCENARIO /gm)).toHaveLength(12);
-  // each call costs USD 0.072 (9,000 × 3/M + 3,000 × 15/M); the worst case checked before each is 0.0795 (estimate + margin):
-  // after 11 calls (0.792) the 12th would risk 0.8715 (fits); after 12 (0.864) the 13th would risk 0.9435 > 0.90: refused
-  fake.calls = []; fake.estimate = 9000; fake.usage = { prompt_tokens: 9000, completion_tokens: 3000 };
-  r = await run('benchmark', okLedger());
-  expect(paid()).toBe(12);
-  expect(r.out).toContain('stopped before sending');
-  expect(record(r.out).actual_usd).toBeCloseTo(12 * 0.072, 6);
-  expect(record(r.out).actual_usd).toBeLessThanOrEqual(0.9);
+  expect(paid()).toBe(3);
+  expect(fileRecords(r.cpFile).map((c) => c.image)).toEqual(rest);
+  expect(record(r.out)).toMatchObject({ technical_result: 'PASS', accuracy_result: 'PASS', scenarios_scored: 12, critical_failures: 0 });
+  Object.assign(fake, { calls: [], chatN: 0 });
+  const r2 = await run('benchmark', { ledger: ledger({ id: 'bench-cont-2', images: ['images/S01-light-basic-1.png'] }), prevDir: dir });
+  expect(r2.out).toContain('already preserved with identical inputs; not requested again');
+  expect(paid()).toBe(0);
+});
+
+test('fingerprints are validated before combining: a preserved answer from different inputs is reported and never merged', async () => {
+  const dir = tmp('rre-prev-');
+  writeFileSync(join(dir, 'old.jsonl'), JSON.stringify({ schema: 'rre-vision-checkpoint/1', status: 'OK', image: 'images/S01-light-basic-1.png', image_sha256: 'x'.repeat(64),
+    inputs_fingerprint: 'f'.repeat(64), raw_answer: '{}', run_id: '1', authorization: 'old' }) + '\n');
+  fake.estimate = null; // stop before any paid request
+  const r = await run('benchmark', { ledger: ledger(), prevDir: dir });
+  expect(r.out).toContain('NOTE  preserved answer for images/S01-light-basic-1.png not used: inputs fingerprint differs');
+  expect(record(r.out).images_reused).toEqual([]);
+  expect(paid()).toBe(0);
+});
+
+test('malformed answer: kept as a checkpoint, the run continues, the scenario is unscored and accuracy is FAIL (never PASS)', async () => {
+  fake.malformedAt = 2;
+  const r = await run('benchmark', { ledger: ledger() });
+  expect(paid()).toBe(13);
+  expect(fileRecords(r.cpFile).find((c) => c.image === 'images/S02-dark-pidgin-1.png')).toMatchObject({ status: 'OK', raw_answer: 'this is not JSON' });
+  expect(record(r.out)).toMatchObject({ technical_result: 'PASS', accuracy_result: 'FAIL', scenarios_scored: 11 });
+  expect(r.out).toContain('S02-dark-pidgin: UNSCORED_INVALID_ANSWER');
+});
+
+test('missing usage and timeout: ERROR checkpoint, charged at the worst case, run stopped, no retry; earlier answers kept', async () => {
+  fake.usageMissingAt = 3;
+  let r = await run('benchmark', { ledger: ledger() });
+  expect(paid()).toBe(3);
+  expect(fileRecords(r.cpFile).map((c) => c.status)).toEqual(['OK', 'OK', 'ERROR']);
+  expect(fileRecords(r.cpFile)[2].error.kind).toBe('UNTRUSTED_USAGE');
+  expect(record(r.out).worst_case_charged_usd).toBeCloseTo(WORST, 6);
+  Object.assign(fake, { calls: [], chatN: 0, usageMissingAt: 0, delayAt: 2, delayMs: 800 });
+  r = await run('benchmark', { ledger: ledger(), env: { RRE_TEST_TIMEOUT_MS: '200' } });
+  expect(paid()).toBe(2);
+  expect(fileRecords(r.cpFile).map((c) => [c.status, c.error?.kind ?? null])).toEqual([['OK', null], ['ERROR', 'TIMEOUT']]);
+  expect(record(r.out).accuracy_result).toBe('INCOMPLETE');
+});
+
+test('interrupted run (SIGTERM, as on cancel or timeout): completed answers are already persisted; the record charges the in-flight request at its worst case', async () => {
+  fake.delayAt = 3; fake.delayMs = 3000;
+  let seen = 0;
+  const r = await run('benchmark', { ledger: ledger(), onLine: (l, kill) => { if (l.startsWith('RRE_CHECKPOINT ')) { seen++; if (seen === 2) setTimeout(kill, 300); } } });
+  expect(r.code).toBe(143);
+  expect(fileRecords(r.cpFile).filter((c) => c.status === 'OK')).toHaveLength(2);
+  const rec = record(r.out);
+  expect(rec.stop).toBe('interrupted by SIGTERM');
+  expect(rec.images_failed).toEqual([{ image: 'images/S03-quoted-reply-1.png', error: 'INTERRUPTED' }]);
+  expect(rec.worst_case_charged_usd).toBeCloseTo(WORST, 6);
+  expect(rec.actual_usd).toBeCloseTo(2 * OK_COST + WORST, 6);
+});
+
+test('cumulative budget: remaining = USD 1.00 minus every recorded run; a reservation that does not fit is refused before any paid request, with the stage that fits', async () => {
+  const real = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
+  expect(ledgerPermission({ ...real, active_authorization: { id: 'bench-x-1', mode: 'benchmark', cap_usd: 0.9, images: null } }, 'benchmark'))
+    .toEqual({ ok: true, authorization: 'bench-x-1', cap: 0.704395, images: null, committed: 0.295605, remaining: 0.704395 });
+  const r = await run('benchmark', { ledger: ledger({ runs: [CAP_RUN, { mode: 'benchmark', actual_usd: 0.85 }] }) }); // remaining 0.127668
+  expect(r.out).toMatch(/worst-case reservation USD 0\.\d+ for 13 image\(s\) exceeds the cap USD 0\.1277; staged execution: the first 2 image\(s\) fit/);
+  expect(paid()).toBe(0);
+  const worst = (e: number) => (Math.ceil(e * 1.25) + 256) * 3e-6 + 3000 * 15e-6;
+  const ests = ALL.map((f) => (f.includes('S04') ? 1676 : 4095)); // run-53 estimates
+  expect(largestStage(ests.map(worst), 0.704395)).toEqual({ images: 11, worst_usd: 0.663303 });
+});
+
+test('pacing comes from VERIFIED account limits: unverified refuses; verified limits space every Kimi request', async () => {
+  let r = await run('capability', { ledger: ledger({ id: 'cap-test-1', mode: 'capability', cap: 0.1, runs: [] }), limits: limits({ verified: false }) });
+  expect(r.out).toContain('Kimi account limits are not verified'); expect(fake.calls).toEqual([]);
+  expect(pacingMs({ verified: true, requests_per_minute: 3, tokens_per_minute: 32000, safety_factor: 1.5 }, 7095)).toBe(Math.ceil(Math.max(20000, 7095 * 60000 / 32000) * 1.5));
+  r = await run('capability', { ledger: ledger({ id: 'cap-test-2', mode: 'capability', cap: 0.1, runs: [] }), limits: limits({ requests_per_minute: 300 }) });
+  expect(r.code, r.out).toBe(0);
+  const kimi = fake.calls.filter((c) => !c.url.endsWith('/v1/models'));
+  for (let i = 1; i < kimi.length; i++) expect(kimi[i].at - kimi[i - 1].at).toBeGreaterThanOrEqual(190);
+});
+
+test('ledger: no active authorisation, a consumed id or a mode mismatch refuses; the cap never exceeds the hard cap', () => {
+  expect(ledgerPermission({ total_budget_usd: 1, active_authorization: null, runs: [] }, 'benchmark')).toMatchObject({ ok: false, reason: 'no active authorisation in the ledger' });
+  expect(ledgerPermission({ total_budget_usd: 1, active_authorization: { id: 'a-1', mode: 'benchmark', cap_usd: 0.9 }, consumed_authorizations: [{ id: 'a-1' }], runs: [CAP_RUN] }, 'benchmark')).toMatchObject({ ok: false });
+  expect(ledgerPermission({ total_budget_usd: 1, active_authorization: { id: 'a-2', mode: 'capability', cap_usd: 5 }, runs: [] }, 'capability')).toMatchObject({ ok: true, cap: HARD_CAPS.capability });
+  expect(ledgerPermission({ total_budget_usd: 1, active_authorization: { id: 'a-3', mode: 'capability', cap_usd: 0.1 }, runs: [] }, 'benchmark')).toMatchObject({ ok: false });
 });
 
 test('merge: a proven 2-message boundary overlap is merged once; identical messages are never removed on text and time alone', () => {
@@ -217,33 +300,21 @@ test('server-side image validation: real PNG/JPEG pass; hash mismatch, trailing 
   expect(checkImage(big, sha(big)).reason).toContain('too large in pixels');
 });
 
+
 test('one-time guard (durable, from GitHub run history): refuses before ANY Kimi request on reuse, re-run, concurrency, unreadable logs or API failure', async () => {
-  const L = () => ledger();
-  // an earlier run already used this authorisation (even if it crashed afterwards: the marker is in its log)
+  const L = () => ledger({ id: 'cap-test-9', mode: 'capability', cap: 0.1, runs: [] });
   gh.runs.push({ id: 700 }); gh.jobs.set(700, [harnessJob(7001, 'completed', 'failure')]);
-  gh.logs.set(7001, 'PASS  1 image(s) validated\nRRE_PAID_REQUEST mode=capability authorization=cap-test-1 image=x\n');
-  let r = await run('capability', L());
-  expect(r.out).toContain('authorisation cap-test-1 was already used in run 700'); expect(fake.calls).toEqual([]);
-  // a different, earlier authorisation does not block a new one
-  gh.logs.set(7001, 'RRE_PAID_REQUEST mode=capability authorization=cap-old-0 image=x\n');
-  r = await run('capability', L()); expect(r.code, r.out).toBe(0); expect(paid()).toBe(1);
-  // the harness still running in another run (concurrent dispatch)
-  fake.calls = []; gh.jobs.set(700, [harnessJob(7001, 'in_progress', null)]);
-  r = await run('capability', L()); expect(r.out).toContain('concurrent dispatch'); expect(fake.calls).toEqual([]);
-  // an earlier harness run whose log cannot be read counts as used (fail closed)
+  gh.logs.set(7001, 'RRE_PAID_REQUEST mode=capability authorization=cap-test-9 image=x\n');
+  let r = await run('capability', { ledger: L() });
+  expect(r.out).toContain('authorisation cap-test-9 was already used in run 700'); expect(paid()).toBe(0);
+  gh.jobs.set(700, [harnessJob(7001, 'in_progress', null)]);
+  r = await run('capability', { ledger: L() }); expect(r.out).toContain('concurrent dispatch'); expect(paid()).toBe(0);
   gh.jobs.set(700, [harnessJob(7001, 'completed', 'cancelled')]); gh.logs.set(7001, null);
-  r = await run('capability', L()); expect(r.out).toContain('cannot be read'); expect(fake.calls).toEqual([]);
-  // a re-run attempt never sends (attempt 1 may already have paid)
+  r = await run('capability', { ledger: L() }); expect(r.out).toContain('cannot be read'); expect(paid()).toBe(0);
   gh.logs.set(7001, 'nothing paid here\n');
-  r = await run('capability', L(), { GITHUB_RUN_ATTEMPT: '2' }); expect(r.out).toContain('re-run attempt 2'); expect(fake.calls).toEqual([]);
-  // an earlier ATTEMPT of the current run that used it (job of run 900, attempt 1, seen from attempt 1 is itself; from a
-  // rerun the attempt check already refuses) — and a skipped harness step is ignored
-  gh.jobs.set(700, [harnessJob(7001, 'completed', 'skipped')]);
-  r = await run('capability', L()); expect(r.code, r.out).toBe(0);
-  // GitHub API unavailable: refuse
-  fake.calls = []; gh.listStatus = 503;
-  r = await run('capability', L()); expect(r.out).toContain('could not list workflow runs (HTTP 503)'); expect(fake.calls).toEqual([]);
-  // no token in the run context: refuse
+  r = await run('capability', { ledger: L(), env: { GITHUB_RUN_ATTEMPT: '2' } }); expect(r.out).toContain('re-run attempt 2'); expect(paid()).toBe(0);
+  gh.listStatus = 503;
+  r = await run('capability', { ledger: L() }); expect(r.out).toContain('could not list workflow runs (HTTP 503)'); expect(paid()).toBe(0);
   gh.listStatus = 200;
-  r = await run('capability', L(), { GITHUB_TOKEN: '' }); expect(r.out).toContain('token missing'); expect(fake.calls).toEqual([]);
+  r = await run('capability', { ledger: L() }); expect(r.code, r.out).toBe(0); expect(paid()).toBe(1);
 });

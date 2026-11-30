@@ -54,7 +54,7 @@ test('renderer fix: colour emoji font before the monochrome fallback, so 😔 an
 test('authorisation cap-2026-11-30-1 is consumed: the ledger refuses another capability run; the prompt correction is a new version', () => {
   const ledger = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
   expect(ledger.consumed_authorizations.map((a: { id: string }) => a.id)).toContain('cap-2026-11-30-1');
-  expect(ledger.authorizations).toEqual({}); // no active authorisation: capability and benchmark ids both consumed
+  expect(ledger.active_authorization).toBeNull(); // no active authorisation: capability and benchmark ids both consumed
   expect(ledgerPermission(ledger, 'capability')).toMatchObject({ ok: false });
   expect(ledger.consumed_authorizations.map((a: { id: string }) => a.id)).toEqual(['cap-2026-11-30-1', 'bench-2026-11-30-1']);
   expect(ledgerPermission(ledger, 'benchmark')).toMatchObject({ ok: false }); // run 53 recorded: no second benchmark without a new approval

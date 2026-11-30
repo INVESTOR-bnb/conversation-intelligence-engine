@@ -70,9 +70,9 @@ test('the gate job has no environment and no secret; secrets exist only in the p
   expect(FRONTEND).not.toMatch(/SUPABASE_ACCESS_TOKEN|KIMI_API_KEY/);
 });
 
-test('no third-party action in the paid jobs (so nothing to pin); any action used there would have to be a full commit SHA', () => {
+test('the only action in the paid jobs is the GitHub artifact upload for the vision checkpoints, pinned to a full commit SHA', () => {
   const uses = [...PAID.matchAll(/^\s+(?:- )?uses: (\S+)/gm)].map((m) => m[1]);
-  expect(uses).toEqual([]);
+  expect(uses).toEqual(['actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9']);
   for (const u of uses) expect(u).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
 });
 
@@ -89,7 +89,7 @@ test('one paid-staging operation at a time, never cancelled once started; timeou
   expect(JOB).toMatch(/\n {4}concurrency:\n {6}group: paid-staging-supabase-aqwdwswpmbnzmkvyuqil\n {6}cancel-in-progress: false\n/);
   expect(FILE.match(/group: paid-staging-supabase-aqwdwswpmbnzmkvyuqil/g)).toHaveLength(1);
   expect(GATE).toMatch(/\n {4}timeout-minutes: 15\n/);
-  expect(JOB).toMatch(/\n {4}timeout-minutes: 20\n/);
+  expect(JOB).toMatch(/\n {4}timeout-minutes: 45 /);
   expect(FRONTEND).toMatch(/\n {4}concurrency:\n {6}group: cloudflare-pages-revenue-recovery-v0\n {6}cancel-in-progress: false\n/);
 });
 
@@ -102,7 +102,13 @@ test('no input or secret is interpolated into a shell command; the target maps t
 });
 
 test('no tracing, no artifact, no cache, no install scripts in the gate, and no install at all in the secret job', () => {
-  expect(PAID).not.toMatch(/set -x|set -o xtrace|ACTIONS_STEP_DEBUG|upload-artifact|actions\/cache|cache:|printenv|env \|/);
+  expect(PAID).not.toMatch(/set -x|set -o xtrace|ACTIONS_STEP_DEBUG|actions\/cache|cache:|printenv|env \|/);
+  // the one artifact: vision checkpoints only, from the runner's temp directory, never the workspace or secrets
+  expect(PAID.match(/upload-artifact/g)).toHaveLength(1);
+  const art = JOB.split('\n      - name: ').find((x) => x.startsWith('Keep the vision checkpoints'))!;
+  expect(art).toContain("if: always() && startsWith(inputs.target, 'paid-vision-')");
+  expect(art).toContain('path: ${{ runner.temp }}/rre-vision-checkpoints.jsonl');
+  expect(art).not.toMatch(/secrets\.|KIMI|SUPABASE/);
   expect(GATE).toContain('npm ci --no-audit --no-fund --ignore-scripts');
   expect(JOB).not.toMatch(/npm ci|npm install|npx playwright/);
 });
@@ -154,6 +160,8 @@ test('paid-vision-* targets run only the isolated harness: Kimi key only, synthe
   expect(v).toContain('KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}');
   expect(v).not.toMatch(/SUPABASE_ACCESS_TOKEN|deploy-analyze-case|paid-staging\.mjs/);
   expect(v).toContain('GITHUB_TOKEN: ${{ github.token }}'); // read-only (actions: read) for the one-time guard
+  expect(v).toContain('RRE_CHECKPOINT_FILE: ${{ runner.temp }}/rre-vision-checkpoints.jsonl');
+  expect(v).toContain('timeout-minutes: 40');
   expect(JOB).toMatch(/\n {4}permissions:\n {6}contents: read\n {6}actions: read /);
   expect(v).toMatch(/paid-vision-capability\) mode=capability ;;\n\s+paid-vision-benchmark\) mode=benchmark ;;\n\s+\*\) echo "::error::unknown target"; exit 1 ;;/);
   expect(v).toContain('node benchmarks/screenshot-extraction/kimi-harness.mjs "$mode"');

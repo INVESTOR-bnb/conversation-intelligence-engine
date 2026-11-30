@@ -1,0 +1,10 @@
+{
+  "purpose": "Kimi account rate limits used to pace the vision harness. Must be VERIFIED by the founder from the Kimi console (rate-limit / tier page) and committed by a reviewed change before any paid run; the harness refuses to send paid requests while verified is false.",
+  "verified": false,
+  "source": null,
+  "verified_on": null,
+  "requests_per_minute": null,
+  "tokens_per_minute": null,
+  "concurrency": 1,
+  "safety_factor": 1.5
+}
