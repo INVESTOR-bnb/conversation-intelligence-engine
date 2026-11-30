@@ -1,0 +1,180 @@
+{
+ "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46492818332",
+ "run_number": 71,
+ "commit": "b3673eaa68a3b864ab2fc78e9e7159eb47cd20d4",
+ "authorization": "val-fixtures-2026-11-30-1",
+ "classification": "programmatically rendered synthetic fixtures, not authentic Android captures",
+ "workflow_result": "success (technical PASS: 6/6 requests answered, finish stop)",
+ "measured_result": "FAIL",
+ "quiet_check": {
+  "before": "PASS (0 pending, 0 analyzing, 0 unsettled) start 2026-11-30T19:15:30.077465Z",
+  "after": "PASS (0 analyses, 0 reservations since start)"
+ },
+ "ledger_record": {
+  "mode": "validation",
+  "model": "kimi-k3",
+  "prompt_version": "rre-extract-v0.2",
+  "commit": "b3673eaa68a3b864ab2fc78e9e7159eb47cd20d4",
+  "run_id": "46492818332",
+  "authorization": "val-fixtures-2026-11-30-1",
+  "calls": 6,
+  "successful": 6,
+  "prompt_tokens": 26832,
+  "completion_tokens": 6771,
+  "reported_usage_usd": 0.182061,
+  "worst_case_charged_usd": 0,
+  "actual_usd": 0.182061,
+  "images_completed": [
+   "images/P1.png",
+   "images/P2.png",
+   "images/P3.png",
+   "images/P4.png",
+   "images/RA2.png",
+   "images/RA6-plus.png"
+  ],
+  "images_failed": [],
+  "technical_result": "PASS",
+  "stop": null,
+  "kimi_requests": 13,
+  "max_kimi_requests_in_60s": 3,
+  "interval_ms": 25000
+ },
+ "summary": {
+  "policy": "rre-fixture-validation/1",
+  "result": "FAIL",
+  "critical": 6,
+  "fidelity": 4,
+  "thresholds_met": true,
+  "fully_visible_messages": 49,
+  "exact_text": 0.9388,
+  "char_accuracy": 0.99899,
+  "speaker_accuracy": 1,
+  "time_exact": 1,
+  "merged": {
+   "messages_before_review": 44,
+   "removed_as_repeats": 6,
+   "kept": 38,
+   "expected_kept": 26,
+   "flagged_repeats_expected": 4,
+   "flagged_repeats_as_expected": false,
+   "genuine_ok_kept": true,
+   "reconstructable_to_26": false,
+   "overlap_merged_p1_p2": false,
+   "overlap_merged_p3_p4": false
+  }
+ },
+ "per_image": [
+  {
+   "image": "images/P1.png",
+   "status": "SCORED",
+   "expected": 8,
+   "extracted": 8,
+   "matched": 7
+  },
+  {
+   "image": "images/P2.png",
+   "status": "SCORED",
+   "expected": 11,
+   "extracted": 11,
+   "matched": 11
+  },
+  {
+   "image": "images/P3.png",
+   "status": "SCORED",
+   "expected": 12,
+   "extracted": 12,
+   "matched": 12
+  },
+  {
+   "image": "images/P4.png",
+   "status": "SCORED",
+   "expected": 12,
+   "extracted": 13,
+   "matched": 12
+  },
+  {
+   "image": "images/RA2.png",
+   "status": "SCORED",
+   "expected": 4,
+   "extracted": 4,
+   "matched": 4
+  },
+  {
+   "image": "images/RA6-plus.png",
+   "status": "SCORED",
+   "expected": 5,
+   "extracted": 6,
+   "matched": 5
+  }
+ ],
+ "critical": [
+  {
+   "image": "images/P1.png",
+   "type": "INVENTED_MESSAGE",
+   "text": "Forwarded\nCedar Ridge Unit 14 Site Plan (TEST).pdf\n1 page · PDF · 24 kB"
+  },
+  {
+   "image": "images/P1.png",
+   "seq": 5,
+   "type": "MISSED_MESSAGE"
+  },
+  {
+   "image": "images/P2.png",
+   "seq": 13,
+   "type": "EMOJI_CHANGED_UNFLAGGED",
+   "expected": "😄",
+   "got": "😊"
+  },
+  {
+   "image": "images/P4.png",
+   "type": "INVENTED_MESSAGE",
+   "text": "Today"
+  },
+  {
+   "image": "images/RA6-plus.png",
+   "type": "INVENTED_MESSAGE",
+   "text": "Today"
+  },
+  {
+   "type": "NOT_RECONSTRUCTABLE_TO_26",
+   "detail": "kept 38, aligned 25"
+  }
+ ],
+ "fidelity": [
+  {
+   "image": "images/P2.png",
+   "seq": 14,
+   "type": "EMOJI_SKIN_TONE",
+   "flagged": false
+  },
+  {
+   "image": "images/P3.png",
+   "seq": 13,
+   "type": "CROPPED_FLAG_MISSING"
+  },
+  {
+   "image": "images/P4.png",
+   "seq": 25,
+   "type": "EMOJI_SKIN_TONE",
+   "flagged": false
+  },
+  {
+   "type": "UNEXPECTED_REPEAT_COUNT",
+   "removed": 6,
+   "note": "an overlap was not proven exactly (e.g. one message read differently on two screenshots); review burden, not data loss if reconstructable"
+  }
+ ],
+ "merged": {
+  "messages_before_review": 44,
+  "removed_as_repeats": 6,
+  "kept": 38,
+  "expected_kept": 26,
+  "flagged_repeats_expected": 4,
+  "flagged_repeats_as_expected": false,
+  "genuine_ok_kept": true,
+  "reconstructable_to_26": false,
+  "overlap_merged_p1_p2": false,
+  "overlap_merged_p3_p4": false
+ },
+ "note": "Official score under rre-fixture-validation/1, reproduced offline from the archived checkpoints. The post-run classification of each finding (model error / merge defect / scorer artefact) is in VALIDATION-RUN71-REPORT.md and does not change this result."
+}

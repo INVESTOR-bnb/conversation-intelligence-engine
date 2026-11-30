@@ -1,22 +1,9 @@
 {
   "purpose": "Screenshot (Kimi vision) experiments only; separate from the analysis spending allowance. total_budget_usd is the founder's cumulative budget for ALL screenshot experiments; every run's actual_usd (reported usage plus worst case for failed or interrupted requests) counts against it. A paid run needs active_authorization {id, mode, cap_usd, images}, added only by a reviewed commit after the founder approves; runGuard.mjs refuses any id already used in this workflow's GitHub run history.",
   "total_budget_usd": 1,
-  "committed_usd_note": "sum of runs[].actual_usd = 0.569916; remaining = 0.430084",
-  "active_authorization": {
-    "id": "val-fixtures-2026-11-30-1",
-    "mode": "validation",
-    "stage": "Synthetic fixture validation (P1-P4, RA2, RA6-plus); programmatically rendered images",
-    "cap_usd": 0.4,
-    "images": [
-      "images/P1.png",
-      "images/P2.png",
-      "images/P3.png",
-      "images/P4.png",
-      "images/RA2.png",
-      "images/RA6-plus.png"
-    ]
-  },
-  "active_authorization_note": "ONE-TIME: valid only for a single paid-vision-validation run after the founder's explicit approval; runGuard refuses any reuse",
+  "committed_usd_note": "sum of runs[].actual_usd = 0.751977; remaining = 0.248023",
+  "active_authorization": null,
+  "active_authorization_note": "none: val-fixtures-2026-11-30-1 consumed by run 71; any further paid run needs a new authorisation by a reviewed commit",
   "historical_approved_usd": {
     "capability": 0.1,
     "benchmark": 0.9
@@ -45,6 +32,23 @@
       "mode": "benchmark",
       "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46409673990",
       "marker_logged_at": "2026-11-30T11:32:24.0524070Z"
+    },
+    {
+      "id": "val-fixtures-2026-11-30-1",
+      "mode": "validation",
+      "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46492818332",
+      "marker_logged_at": "2026-11-30T19:19:06.2692434Z",
+      "stage": "Synthetic fixture validation (P1-P4, RA2, RA6-plus); programmatically rendered images",
+      "cap_usd": 0.4,
+      "images": [
+        "images/P1.png",
+        "images/P2.png",
+        "images/P3.png",
+        "images/P4.png",
+        "images/RA2.png",
+        "images/RA6-plus.png"
+      ],
+      "approved_commit": "b3673eaa68a3b864ab2fc78e9e7159eb47cd20d4"
     }
   ],
   "runs": [
@@ -137,6 +141,34 @@
       "max_kimi_requests_in_60s": 3,
       "checkpoints_file": "benchmarks/screenshot-extraction/results/checkpoints/bench-s2-2026-11-30-1-run46409673990.jsonl",
       "result_file": "benchmarks/screenshot-extraction/results/benchmark-stage2-2026-11-30-run60.json"
+    },
+    {
+      "mode": "validation",
+      "stage": "Synthetic fixture validation (P1-P4, RA2, RA6-plus); programmatically rendered images",
+      "date": "2026-11-30",
+      "authorization": "val-fixtures-2026-11-30-1",
+      "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46492818332",
+      "commit": "b3673eaa68a3b864ab2fc78e9e7159eb47cd20d4",
+      "calls": 6,
+      "successful_calls": 6,
+      "prompt_tokens": 26832,
+      "completion_tokens": 6771,
+      "actual_usd": 0.182061,
+      "cost_from_reported_usage_usd": 0.182061,
+      "worst_case_charged_usd": 0,
+      "reserved_usd": 0.36675,
+      "outstanding_reservation_usd": 0,
+      "result": "FAIL",
+      "technical_result": "PASS",
+      "accuracy_result": "FAIL",
+      "scoring_policy": "rre-fixture-validation/1",
+      "critical_failures": 6,
+      "fidelity_errors": 4,
+      "kimi_requests": 13,
+      "max_kimi_requests_in_60s": 3,
+      "quiet_check": "PASS before and after",
+      "checkpoints_file": "validation/real-android-v1/results/val-fixtures-2026-11-30-1-run46492818332.jsonl",
+      "result_file": "validation/real-android-v1/results/validation-2026-11-30-run71.json"
     }
   ]
 }

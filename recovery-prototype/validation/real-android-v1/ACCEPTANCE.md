@@ -2,7 +2,7 @@
 
 ## Status and authorisation
 
-**Status:** prepared, **not executed**. A run requires the founder's explicit approval.
+**Status:** **executed once** in run 71 (2026-11-30). Technical PASS, measured **FAIL**: see `VALIDATION-RUN71-REPORT.md`. The authorisation is consumed. These criteria are unchanged and remain the policy (`rre-fixture-validation/1`) that run 71 was scored against.
 
 **Authorisation:** `val-fixtures-2026-11-30-1`, mode `validation`, one-time.
 - Recorded in `benchmarks/screenshot-extraction/spend-ledger.json`.

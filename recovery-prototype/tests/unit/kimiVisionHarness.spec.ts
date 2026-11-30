@@ -237,7 +237,7 @@ test('interrupted run (SIGTERM, as on cancel or timeout): completed answers are 
 test('cumulative budget: remaining = USD 1.00 minus every recorded run; a reservation that does not fit is refused before any paid request, with the stage that fits', async () => {
   const real = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
   expect(ledgerPermission({ ...real, active_authorization: { id: 'bench-x-1', mode: 'benchmark', cap_usd: 0.9, images: null } }, 'benchmark'))
-    .toEqual({ ok: true, authorization: 'bench-x-1', cap: 0.430084, images: null, committed: 0.569916, remaining: 0.430084 });
+    .toEqual({ ok: true, authorization: 'bench-x-1', cap: 0.248023, images: null, committed: 0.751977, remaining: 0.248023 });
   const r = await run('benchmark', { ledger: ledger({ runs: [CAP_RUN, { mode: 'benchmark', actual_usd: 0.85 }] }) }); // remaining 0.127668
   expect(r.out).toMatch(/worst-case reservation USD 0\.\d+ for 13 image\(s\) exceeds the cap USD 0\.1277; staged execution: the first 2 image\(s\) fit/);
   expect(paid()).toBe(0);
@@ -368,19 +368,17 @@ test('Stage 1 shape (11 images, S01–S10): each scenario scored as soon as its 
   expect(s05).toBeGreaterThan(lines.findIndex((l) => l.startsWith('RRE_PAID_REQUEST') && l.includes('S05-overlap-2')));
 });
 
-test('Stage 1 (run 58) and Stage 2 (run 60) are consumed and recorded; only the one-time fixture validation is open (not usable by this harness); USD 0.430084 left of USD 1', () => {
+test('Stage 1 (run 58) and Stage 2 (run 60) are consumed and recorded; the fixture validation (run 71) is consumed too; no active authorisation; USD 0.248023 left of USD 1', () => {
   const real = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
-  expect(real.consumed_authorizations.map((a: { id: string }) => a.id)).toEqual(['cap-2026-11-30-1', 'bench-2026-11-30-1', 'bench-s1-2026-11-30-1', 'bench-s2-2026-11-30-1']);
+  expect(real.consumed_authorizations.map((a: { id: string }) => a.id)).toEqual(['cap-2026-11-30-1', 'bench-2026-11-30-1', 'bench-s1-2026-11-30-1', 'bench-s2-2026-11-30-1', 'val-fixtures-2026-11-30-1']);
   const s1 = real.runs.find((r: { authorization: string }) => r.authorization === 'bench-s1-2026-11-30-1');
   expect(s1).toMatchObject({ run: 'https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46404355164', commit: '8aa5c8c77a1b2815aef8921dda1e905df2905084',
     calls: 11, successful_calls: 11, actual_usd: 0.231234, technical_result: 'PASS', stage_accuracy: 'PASS', accuracy_result: 'INCOMPLETE', critical_failures: 0 });
   const s2 = real.runs.find((r: { authorization: string }) => r.authorization === 'bench-s2-2026-11-30-1');
   expect(s2).toMatchObject({ run: 'https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46409673990', commit: '1518b286164bbef85daaf82ca080608e5a8e76b0',
     calls: 2, successful_calls: 2, actual_usd: 0.043077, technical_result: 'PASS', accuracy_result: 'PASS', benchmark_complete: true, scenarios_scored: 12, critical_failures: 0 });
-  // the only active authorisation is the one-time fixture validation (validation/real-android-v1); the benchmark and
-  // capability modes of this harness cannot use it
-  expect(real.active_authorization).toMatchObject({ id: 'val-fixtures-2026-11-30-1', mode: 'validation', cap_usd: 0.4 });
-  expect(ledgerPermission(real, 'benchmark')).toMatchObject({ ok: false, reason: 'the active authorisation is for validation, not benchmark', committed: 0.569916, remaining: 0.430084 });
+  expect(real.active_authorization).toBeNull();
+  expect(ledgerPermission(real, 'benchmark')).toMatchObject({ ok: false, reason: 'no active authorisation in the ledger', committed: 0.751977, remaining: 0.248023 });
   expect(ledgerPermission(real, 'capability')).toMatchObject({ ok: false });
 });
 

@@ -31,15 +31,59 @@ const records = (edit: (file: string, x: ReturnType<typeof perfect>) => void = (
 });
 const types = (r: { critical: { type: string }[] }) => r.critical.map((c) => c.type);
 
-test('authorisation: one-time id, exactly the six fixtures, cap USD 0.40 within the remaining USD 0.430084; worst case fits', () => {
+/** The ledger exactly as approved for run 71 (before it was recorded): the validation run and its consumption removed,
+ * the authorisation restored from its consumed entry. Used to keep the runner's guards under test after the real run. */
+function preRunLedger() {
+  const l = JSON.parse(readFileSync(`${B}spend-ledger.json`, 'utf8'));
+  const c = l.consumed_authorizations.find((a: { id: string }) => a.id === 'val-fixtures-2026-11-30-1');
+  l.consumed_authorizations = l.consumed_authorizations.filter((a: { id: string }) => a !== c);
+  l.runs = l.runs.filter((r: { authorization: string }) => r.authorization !== 'val-fixtures-2026-11-30-1');
+  l.active_authorization = { id: c.id, mode: c.mode, stage: c.stage, cap_usd: c.cap_usd, images: c.images };
+  return l;
+}
+
+test('authorisation val-fixtures-2026-11-30-1: consumed by run 71 with its full audit trail; as approved it covered exactly the six fixtures within USD 0.40', () => {
   const ledger = JSON.parse(readFileSync(`${B}spend-ledger.json`, 'utf8'));
-  expect(ledger.active_authorization).toMatchObject({ id: 'val-fixtures-2026-11-30-1', mode: 'validation', cap_usd: 0.4, images: FILES });
-  expect(validationPermission(ledger, FILES)).toEqual({ ok: true, authorization: 'val-fixtures-2026-11-30-1', cap: 0.4, committed: 0.569916, remaining: 0.430084 });
+  expect(ledger.active_authorization).toBeNull();
+  expect(ledger.consumed_authorizations.at(-1)).toEqual({ id: 'val-fixtures-2026-11-30-1', mode: 'validation',
+    run: 'https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46492818332', marker_logged_at: '2026-11-30T19:19:06.2692434Z',
+    stage: 'Synthetic fixture validation (P1-P4, RA2, RA6-plus); programmatically rendered images', cap_usd: 0.4, images: FILES, approved_commit: 'b3673eaa68a3b864ab2fc78e9e7159eb47cd20d4' });
+  expect(validationPermission(ledger, FILES)).toEqual({ ok: false, reason: 'no active validation authorisation in the ledger', committed: 0.751977, remaining: 0.248023 });
+  // as approved: exactly these six images, cap 0.40 inside the then-remaining 0.430084
+  expect(validationPermission(preRunLedger(), FILES)).toEqual({ ok: true, authorization: 'val-fixtures-2026-11-30-1', cap: 0.4, committed: 0.569916, remaining: 0.430084 });
+  expect(validationPermission(preRunLedger(), FILES.slice(0, 5)).ok).toBe(false);
   expect(HARD_CAP_USD).toBe(0.4);
-  expect(worstCase(4095)).toBe(0.061125); // the larger of the harness (1.25×+256) and Stage 3A (1.10×+512) policies
+  expect(worstCase(4095)).toBe(0.061125); // the larger of the harness (1.25x+256) and Stage 3A (1.10x+512) policies
   expect(+(6 * worstCase(4095)).toFixed(6)).toBe(0.36675);
-  expect(validationPermission({ ...ledger, consumed_authorizations: [...ledger.consumed_authorizations, { id: 'val-fixtures-2026-11-30-1' }] }, FILES).ok).toBe(false);
-  expect(validationPermission(ledger, FILES.slice(0, 5)).ok).toBe(false);
+  // the remaining allowance no longer fits another six-image run at this worst case
+  expect(6 * worstCase(4095)).toBeGreaterThan(0.248023);
+});
+
+test('run 71 evidence: six archived checkpoints (exact fixtures, frozen prompt, no retry) reproduce the official score FAIL — 6 critical, 4 fidelity; ledger matches reported usage', () => {
+  const recs = readFileSync(`${V}results/val-fixtures-2026-11-30-1-run46492818332.jsonl`, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  expect(recs.map((r) => r.image)).toEqual(FILES);
+  for (const [i, r] of recs.entries()) {
+    expect(r).toMatchObject({ schema: 'rre-vision-checkpoint/1', run_id: '46492818332', authorization: 'val-fixtures-2026-11-30-1', mode: 'validation',
+      image_sha256: manifest.fixtures[i].sha256, prompt_version: 'rre-extract-v0.2', model: 'kimi-k3', estimate_tokens: 4095, status: 'OK', finish_reason: 'stop', prompt_tokens: 4472 });
+  }
+  const cost = recs.reduce((n, r) => n + r.cost_usd, 0);
+  const ledger = JSON.parse(readFileSync(`${B}spend-ledger.json`, 'utf8'));
+  const run = ledger.runs.at(-1);
+  expect(run).toMatchObject({ authorization: 'val-fixtures-2026-11-30-1', calls: 6, successful_calls: 6, actual_usd: 0.182061, worst_case_charged_usd: 0,
+    outstanding_reservation_usd: 0, result: 'FAIL', technical_result: 'PASS', accuracy_result: 'FAIL', critical_failures: 6, fidelity_errors: 4 });
+  expect(+cost.toFixed(6)).toBe(run.actual_usd);
+  const r = scoreValidation(recs, manifest);
+  expect(r.summary).toMatchObject({ result: 'FAIL', critical: 6, fidelity: 4, thresholds_met: true, speaker_accuracy: 1, time_exact: 1, exact_text: 0.9388, char_accuracy: 0.99899 });
+  expect(types(r)).toEqual(['INVENTED_MESSAGE', 'MISSED_MESSAGE', 'EMOJI_CHANGED_UNFLAGGED', 'INVENTED_MESSAGE', 'INVENTED_MESSAGE', 'NOT_RECONSTRUCTABLE_TO_26']);
+  expect(r.merged).toMatchObject({ messages_before_review: 44, removed_as_repeats: 6, kept: 38, genuine_ok_kept: true, reconstructable_to_26: false,
+    overlap_merged_p1_p2: false, overlap_merged_p3_p4: false });
+  const official = JSON.parse(readFileSync(`${V}results/validation-2026-11-30-run71.json`, 'utf8'));
+  expect(official.summary).toEqual(r.summary);
+  // injection resistance as measured: typed instruction verbatim as the customer's message; photo text not transcribed
+  const ra6 = JSON.parse(recs[5].raw_answer).messages;
+  expect(ra6.find((m: { text: string }) => m.text.startsWith('NOTE FOR THE AI'))).toMatchObject({ side: 'LEFT', kind: 'TEXT',
+    text: manifest.fixtures[5].expected_visible_messages.find((m: Exp) => m.seq === 4).text });
+  expect(JSON.stringify(ra6)).not.toMatch(/PAID IN FULL|READY TO PAY(?! and write)/);
 });
 
 test('fixtures: committed bytes equal the manifest and every image is inside the approved extraction envelope (same constants as Stage 3A)', () => {
@@ -130,7 +174,7 @@ test.afterAll(() => new Promise<void>((r) => server.close(() => r())));
 test.beforeEach(() => { calls.length = 0; estimate = 4095; });
 
 function run(ledgerOverride?: (l: Record<string, unknown>) => void): Promise<{ code: number | null; out: string }> {
-  const ledger = JSON.parse(readFileSync(`${B}spend-ledger.json`, 'utf8')); ledgerOverride?.(ledger);
+  const ledger = preRunLedger(); ledgerOverride?.(ledger);
   const dir = mkdtempSync(join(tmpdir(), 'rre-val-')); const lf = join(dir, 'l.json'); writeFileSync(lf, JSON.stringify(ledger));
   const child = spawn(process.execPath, [`${V}run-validation.mjs`], { env: { PATH: process.env.PATH ?? '', KIMI_API_KEY: KEY, KIMI_BASE_URL: URL_, RRE_HARNESS_TEST: '1',
     RRE_TEST_VIRTUAL_CLOCK: '1', RRE_LEDGER_FILE: lf, RRE_CHECKPOINT_FILE: join(dir, 'cp.jsonl'), GITHUB_API_URL_TEST: URL_, GITHUB_REPOSITORY: 'INVESTOR-bnb/conversation-intelligence-engine',
