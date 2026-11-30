@@ -170,7 +170,7 @@ select :'s', tests.biz_a(), p, format('%s/%s/%s-%s.png', tests.biz_a(), :'s', p,
 from (values (1, 'a'), (2, 'b')) v(p, h);
 update public.cases set workflow_state = 'SUBMITTED' where id = :'s';
 select tests.login(tests.founder());
-select public.founder_start_analysis(:'s') as sa \gset
+select tests.start_legacy_screenshot_analysis(:'s') as sa \gset
 select tests.as_owner();
 create function pg_temp.shot_output(p_pos int) returns jsonb language sql as $$
   select pg_temp.insufficient()

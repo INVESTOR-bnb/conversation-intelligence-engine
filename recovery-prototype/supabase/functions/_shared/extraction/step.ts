@@ -1,0 +1,113 @@
+// Stage 3A — one extraction step: AT MOST ONE screenshot per call. Order (each step persisted before the next):
+//   provider lease → atomic claim → server-side file checks → scheduled token estimate → reservation from the estimate
+//   → scheduled paid request (once, never retried) → answer + usage + settlement in one transaction → release lease.
+// When every image is finished, the deterministic merge builds draft transcript v1 for the business to review.
+// The browser only nudges; all state is in the database, so closing it loses nothing and cannot duplicate a request.
+import { awaitProviderSlot, type CapacityDb } from '../edge/providerCapacity.ts';
+import { checkImage, envelopeProblem } from './imageCheck.ts';
+import { buildDraftTranscript, type ImageInput, type OwnerRole } from './merge.ts';
+import { unwrapExtraction, validateExtraction, type Extraction } from './prompt.ts';
+import { toBase64, visionMessages, type VisionClient } from './kimiVision.ts';
+
+export interface Claim {
+  image_id: string; position: number; attempt: number; sha256: string; storage_path: string; mime_type: string; file_deleted: boolean;
+  case_id: string; business_id: string; owner_role: OwnerRole;
+}
+export interface ExtractionDb {
+  claim(jobId: string, invocation: string): Promise<Record<string, unknown>>;
+  reserve(imageId: string, invocation: string, estimate: number | null): Promise<Record<string, unknown>>;
+  record(p: { imageId: string; invocation: string; ok: boolean; sent: boolean; rawAnswer: string | null; inputTokens: number | null;
+    outputTokens: number | null; latencyMs: number | null; requestId: string | null; errorCode: string | null }): Promise<Record<string, unknown>>;
+  results(jobId: string): Promise<Record<string, unknown>>;
+  saveTranscript(jobId: string, transcript: unknown): Promise<Record<string, unknown>>;
+}
+export interface StepDeps {
+  db: ExtractionDb;
+  capacity: CapacityDb;
+  vision: VisionClient;
+  download(path: string, maxBytes: number): Promise<Uint8Array | null>;
+  invocation: string;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  log: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
+}
+export type StepResult =
+  | { state: 'BUSY'; retryAfterMs: number; code: string }
+  | { state: 'REFUSED'; code: string }
+  | { state: 'PROCESSED'; position: number; ok: boolean; code: string | null }
+  | { state: 'COMPLETE'; draftVersion: number | null; status: string }
+  | { state: 'STOPPED'; status: string };
+
+const MAX_BYTES = 5 * 1024 * 1024;
+const SLOT_WAIT_MS = 65_000;
+
+export async function runExtractionStep(jobId: string, d: StepDeps): Promise<StepResult> {
+  const holder = `extraction:${d.invocation}`;
+  const lease = await d.capacity.acquire('EXTRACTION', holder, 120);
+  if (!lease.granted) return { state: 'BUSY', retryAfterMs: lease.retryAfterMs ?? 30_000, code: lease.code ?? 'PROVIDER_BUSY' };
+  try {
+    const c = await d.db.claim(jobId, d.invocation);
+    if (c.busy) return { state: 'BUSY', retryAfterMs: 15_000, code: 'IMAGE_IN_PROGRESS' };
+    if (typeof c.refused === 'string') return { state: 'REFUSED', code: c.refused };
+    if (c.done) return finishJob(jobId, String(c.status ?? ''), d);
+    const claim = c as unknown as Claim;
+    const fail = async (code: string, sent = false, extra: Partial<{ inputTokens: number | null; outputTokens: number | null; latencyMs: number | null; requestId: string | null }> = {}) => {
+      await d.db.record({ imageId: claim.image_id, invocation: d.invocation, ok: false, sent, rawAnswer: null, inputTokens: extra.inputTokens ?? null,
+        outputTokens: extra.outputTokens ?? null, latencyMs: extra.latencyMs ?? null, requestId: extra.requestId ?? null, errorCode: code });
+      d.log('extraction.image_failed', { position: claim.position, code, sent });
+      return { state: 'PROCESSED' as const, position: claim.position, ok: false, code };
+    };
+
+    // ---- server-side file checks (nothing is sent to the provider if any fails)
+    if (claim.file_deleted) return fail('FILE_DELETED');
+    if (!claim.storage_path.startsWith(`${claim.business_id}/${claim.case_id}/`)) return fail('PATH_MISMATCH');
+    const bytes = await d.download(claim.storage_path, MAX_BYTES);
+    if (!bytes) return fail('FILE_UNAVAILABLE');
+    const check = await checkImage(bytes, claim.sha256);
+    if (!check.ok) return fail(check.code);
+    const env = envelopeProblem(check.width, check.height);
+    if (env) return fail(env);
+
+    // ---- token estimate (free, but a scheduled request start like any other)
+    const messages = visionMessages(check.mime, toBase64(bytes), claim.position);
+    try { await awaitProviderSlot(d.capacity, holder, 'ESTIMATE', SLOT_WAIT_MS, d.sleep, d.now); } catch { return fail('PROVIDER_SLOT_UNAVAILABLE'); }
+    const estimate = await d.vision.estimate(messages);
+    const res = await d.db.reserve(claim.image_id, d.invocation, estimate);
+    if (res.reserved !== true) { d.log('extraction.not_reserved', { position: claim.position, code: String(res.code ?? '') }); return { state: 'PROCESSED', position: claim.position, ok: false, code: String(res.code ?? 'NOT_RESERVED') }; }
+
+    // ---- the paid request: scheduled, sent once, never retried
+    try { await awaitProviderSlot(d.capacity, holder, 'GENERATE', SLOT_WAIT_MS, d.sleep, d.now); } catch { return fail('PROVIDER_SLOT_UNAVAILABLE'); }
+    const r = await d.vision.extract(messages, Number(res.max_output_tokens));
+    if (!r.ok) return fail(r.code, r.sent, r);
+    let parsed: unknown = null;
+    try { parsed = JSON.parse(unwrapExtraction(r.content)); } catch { parsed = null; }
+    const problems = parsed === null ? ['not JSON'] : validateExtraction(parsed);
+    if (r.finishReason !== 'stop' || problems.length) {
+      return fail(r.finishReason === 'length' ? 'ANSWER_TRUNCATED' : 'ANSWER_INVALID', true, r);
+    }
+    const rec = await d.db.record({ imageId: claim.image_id, invocation: d.invocation, ok: true, sent: true, rawAnswer: r.content,
+      inputTokens: r.inputTokens, outputTokens: r.outputTokens, latencyMs: r.latencyMs, requestId: r.requestId, errorCode: null });
+    d.log('extraction.image_done', { position: claim.position, inputTokens: r.inputTokens, outputTokens: r.outputTokens, overrun: rec.overrun === true });
+    return { state: 'PROCESSED', position: claim.position, ok: true, code: rec.overrun === true ? 'OVERRUN_STOPPED' : null };
+  } finally {
+    try { await d.capacity.release(holder); } catch { d.log('extraction.release_failed'); }
+  }
+}
+
+/** When the job is COMPLETE: deterministic merge of the latest attempt per position → draft v1 (idempotent). */
+async function finishJob(jobId: string, status: string, d: StepDeps): Promise<StepResult> {
+  if (status === 'STOPPED') return { state: 'STOPPED', status };
+  const r = await d.db.results(jobId);
+  const images = (Array.isArray(r.images) ? r.images : []) as { position: number; sha256: string; state: string; raw_answer: string | null }[];
+  const inputs: ImageInput[] = images.map((im) => {
+    let ex: Extraction | null = null;
+    if (im.state === 'DONE' && im.raw_answer) {
+      try { const x = JSON.parse(unwrapExtraction(im.raw_answer)); if (validateExtraction(x).length === 0) ex = x as Extraction; } catch { ex = null; }
+    }
+    return { position: im.position, sha256: im.sha256, owner_role: r.owner_role as OwnerRole, extraction: ex };
+  });
+  if (!inputs.length) return { state: 'COMPLETE', draftVersion: null, status };
+  const saved = await d.db.saveTranscript(jobId, buildDraftTranscript(inputs));
+  d.log('extraction.draft_saved', { replayed: saved.replayed === true });
+  return { state: 'COMPLETE', draftVersion: typeof saved.version === 'number' ? saved.version : null, status };
+}

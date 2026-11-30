@@ -361,3 +361,24 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .appbar-sub { margin-top: 0.25rem; align-items: flex-start; }
 .appbar-note { margin-right: auto; min-width: 0; color: var(--text-3); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .submit-reminder { text-align: center; }
+
+/* Stage 3A — transcript review (Android-first: large targets, readable bubbles, events visibly different) */
+.owner-question { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+.owner-question legend { font-weight: 600; padding: 0 4px; }
+.radio-row { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.tr-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 8px; }
+.tr-msg { border-radius: 12px; padding: 10px 12px; border: 1px solid var(--line, #ddd); }
+.tr-mine { background: #e7f7ee; margin-left: 12%; }
+.tr-theirs { background: #fff; margin-right: 12%; }
+.tr-event { background: #f2f2f2; color: #444; font-size: 0.95em; }
+.tr-attention { border-color: #d98e04; box-shadow: inset 4px 0 0 #d98e04; }
+.tr-head { display: flex; justify-content: space-between; gap: 8px; font-size: 0.9em; }
+.tr-speaker { font-weight: 600; }
+.tr-text { white-space: pre-wrap; margin: 6px 0; }
+.tr-original { text-decoration: line-through; opacity: 0.7; }
+.tr-reasons { margin: 6px 0 0; padding-left: 18px; color: #8a5a00; }
+.tr-actions { flex-wrap: wrap; }
+.tr-actions .btn, .tr-actions select { min-height: 44px; }
+.tr-shot { position: fixed; inset: 0; background: rgba(0,0,0,0.85); padding: 12px; overflow: auto; z-index: 50; display: grid; gap: 10px; align-content: start; }
+.tr-agree { display: flex; align-items: center; gap: 10px; min-height: 48px; }
+.tr-blockers { color: #8a1f11; }

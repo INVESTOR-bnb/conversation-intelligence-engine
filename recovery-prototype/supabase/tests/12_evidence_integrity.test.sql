@@ -23,7 +23,12 @@ create function pg_temp.start(p_case uuid) returns uuid language plpgsql as $$
 declare v uuid;
 begin
   perform tests.login(tests.founder());
-  v := public.founder_start_analysis(p_case);
+  -- Stage 3A: screenshot cases without a confirmed transcript are refused; the legacy v2 path is a fixture
+  if (select conversation_source from public.cases where id = p_case) = 'SCREENSHOTS' then
+    v := tests.start_legacy_screenshot_analysis(p_case);
+  else
+    v := public.founder_start_analysis(p_case);
+  end if;
   perform tests.as_owner();
   return v;
 end $$;

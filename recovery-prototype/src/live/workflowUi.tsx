@@ -9,6 +9,7 @@ import type { Classification } from '../domain/types';
 import { analysisState, parseAnalysisOutput, type AnalysisRow, type AnalysisState, type RestrictionRow } from './analysis';
 import { useAuth } from './auth';
 import { clientStatusLabel } from './cases';
+import { ClientTranscriptReview } from './transcriptReview';
 import { navigate } from './router';
 import {
   actionErrorMessage, analysisRunMessage, SCREENSHOT_TEXT, approvalType, canRunAnalysis, CLIENT_TEXT_DEFAULTS, DECISION_LIMITS, decisionStart, OUTCOME_LABELS, OUTCOME_STATES,
@@ -33,7 +34,19 @@ export function FounderRunAnalysis({ caseId, workflowState, conversationSource =
   const [gate, setGate] = useState<SpendGate>('loading');
   const inFlight = useRef(false); // a second tap before the first request returns sends nothing
   const screenshotsOnly = conversationSource === 'SCREENSHOTS';
-  const analysable = canRunAnalysis(workflowState) && !screenshotsOnly;
+  // Stage 3A: a screenshot case is analysable once the business has confirmed its transcript. Before the Stage 3A
+  // database is deployed the state cannot be read ('legacy'), and the pre-3A safeguard message stays.
+  const [transcript, setTranscript] = useState<'loading' | 'legacy' | 'unconfirmed' | 'confirmed'>('loading');
+  useEffect(() => {
+    if (!screenshotsOnly) return;
+    let active = true;
+    void supabase.rpc('client_transcript_state', { p_case_id: caseId }).then((r) => {
+      if (!active) return;
+      setTranscript(r.error ? 'legacy' : (r.data as { confirmed?: unknown })?.confirmed ? 'confirmed' : 'unconfirmed');
+    }, () => { if (active) setTranscript('legacy'); });
+    return () => { active = false; };
+  }, [supabase, caseId, screenshotsOnly, workflowState]);
+  const analysable = canRunAnalysis(workflowState) && (!screenshotsOnly || transcript === 'confirmed');
 
   const checkGate = useCallback(async () => {
     setGate('loading');
@@ -49,11 +62,13 @@ export function FounderRunAnalysis({ caseId, workflowState, conversationSource =
     if (analysable) void checkGate();
   }, [analysable, checkGate]);
 
-  if (screenshotsOnly && canRunAnalysis(workflowState)) {
+  if (screenshotsOnly && canRunAnalysis(workflowState) && transcript !== 'confirmed') {
+    if (transcript === 'loading') return null;
+    const legacy = transcript === 'legacy';
     return (
       <Card title="Analysis">
-        <div data-testid="run-analysis" data-gate="screenshots-only">
-          <Notice tone="warn"><span data-testid="run-analysis-screenshots">{SCREENSHOT_TEXT.founderBlocked}</span></Notice>
+        <div data-testid="run-analysis" data-gate={legacy ? 'screenshots-only' : 'transcript-not-confirmed'}>
+          <Notice tone="warn"><span data-testid="run-analysis-screenshots">{legacy ? SCREENSHOT_TEXT.founderBlocked : SCREENSHOT_TEXT.founderNeedsConfirmation}</span></Notice>
         </div>
       </Card>
     );
@@ -369,6 +384,7 @@ export function ClientCasePage({ caseId }: { caseId: string }) {
       {row === null && <EmptyState title="Case not found." />}
       {row && (
         <div data-testid="client-case">
+          <ClientTranscriptReview caseId={caseId} />
           {row.status === 'UNDER_REVIEW' && <Card><p>We are reviewing this conversation. You will see a recommendation here when it is ready.</p></Card>}
 
           {row.status === 'ACTION_REQUIRED' && row.classification && (

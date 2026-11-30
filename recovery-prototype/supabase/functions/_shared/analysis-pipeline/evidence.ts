@@ -54,8 +54,18 @@ export function snapshotRestricted(manifest: unknown): boolean {
 
 export async function loadEvidence(db: FounderDb, record: AnalysisRecord, maxScreenshotBytes: number): Promise<LoadedEvidence> {
   const m = obj(record.evidenceManifest);
-  if (!m || m.manifest_version !== 2 || !Array.isArray(m.messages) || !Array.isArray(m.screenshots)) {
+  if (!m || (m.manifest_version !== 2 && m.manifest_version !== 3) || !Array.isArray(m.messages) || !Array.isArray(m.screenshots)) {
     throw new PipelineFailure('EVIDENCE_SNAPSHOT_INVALID');
+  }
+  // Stage 3A manifest v3 (screenshot case with a confirmed transcript): screenshots are provenance only, never model
+  // input, and the confirmed transcript message must be one of the hashed messages.
+  if (m.manifest_version === 3) {
+    const p = obj(m.provenance);
+    const tm = p?.transcript_message_id;
+    if (m.screenshots.length !== 0 || !p || typeof tm !== 'string' || !UUID.test(tm) || typeof p.transcript_sha256 !== 'string'
+        || !SHA256_HEX.test(p.transcript_sha256) || !m.messages.some((x) => obj(x)?.id === tm && obj(x)?.kind === 'PASTED_CONVERSATION')) {
+      throw new PipelineFailure('EVIDENCE_SNAPSHOT_INVALID');
+    }
   }
   const wantedMessages = m.messages.map((x) => {
     const e = obj(x);

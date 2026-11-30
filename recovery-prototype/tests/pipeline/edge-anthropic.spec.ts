@@ -92,7 +92,7 @@ test('businesses cannot run it: a client token is refused before any provider cl
   expect(clients).toEqual([]);
 });
 
-test('text only: a screenshots case is refused before any reservation or provider request', async () => {
+test('text only: a screenshots case is refused before any analysis row, reservation or provider request (Stage 3A: TRANSCRIPT_NOT_CONFIRMED)', async () => {
   n += 1;
   makeRoomForCase();
   const c = one(`select public.client_create_case(gen_random_uuid(), :'ref', 'Synthetic car', 'Referral', 'SCREENSHOTS')`, { ref: `EAS-${n}` }, { role: 'authenticated', sub: CLIENT_A })!;
@@ -106,8 +106,8 @@ test('text only: a screenshots case is refused before any reservation or provide
          values (:'c', :'b', 1, :'p', 'image/png', :'size', :'sha', :'u'); commit;`, { c, b: BIZ_A, p: path, size: String(bytes.length), sha, u: CLIENT_A });
   sql(`update public.cases set workflow_state = 'SUBMITTED', evidence_version = 1 where id = :'c'`, { c });
   const r = await post(handler(), c);
-  expect(r.body).toMatchObject({ outcome: 'FAILED', code: 'PAID_PROVIDER_TEXT_ONLY' });
-  expect(one(`select count(*) from private.ai_spend_ledger where analysis_id = :'a'`, { a: r.body.analysis_id })).toBe('0');
+  expect(r.body).toMatchObject({ outcome: 'NOT_STARTED', code: 'TRANSCRIPT_NOT_CONFIRMED', analysis_id: null });
+  expect(one(`select count(*) from public.analyses where case_id = :'c'`, { c })).toBe('0'); // no analysis id → no provider call possible
   expect(clients.flatMap((x) => [...x.client.creates, ...x.client.counts])).toEqual([]);
 });
 

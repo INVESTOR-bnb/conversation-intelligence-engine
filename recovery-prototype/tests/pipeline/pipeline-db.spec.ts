@@ -11,7 +11,7 @@ import {
 import { analystAnswer, BODY1, BODY2, CONFIG, DRAFT, FakeProvider, MemoryLogger, ok, reviewAnswer } from './fakes';
 // @ts-expect-error plain ES module without type declarations
 import { DIAGNOSE_SQL, FINGERPRINT_SQL, HISTORY_SQL } from '../../supabase/scripts/paid-staging.mjs';
-import { BIZ_A, CLIENT_A, CLIENT_B, enableTestSpending, FOUNDER, makeRoomForCase, one, PsqlFounderDb, PsqlServiceDb, spend, sql } from './psqlDb';
+import { BIZ_A, CLIENT_A, CLIENT_B, confirmTranscript, enableTestSpending, FOUNDER, makeRoomForCase, one, PsqlFounderDb, PsqlServiceDb, spend, sql } from './psqlDb';
 
 const storage = new Map<string, Uint8Array>();
 const service = new PsqlServiceDb();
@@ -98,18 +98,27 @@ test('a rejecting review: the real contract accepts the deterministic no-contact
   expect(JSON.stringify(a)).not.toContain('SYNTHETIC-DRAFT');
 });
 
-test('screenshot evidence: stored files are re-hashed and cited; the contract accepts', async () => {
+test('Stage 3A — screenshot case: analysed ONLY from the business-confirmed transcript (manifest v3); no image reaches the provider; the contract accepts a transcript citation', async () => {
   const { c } = await shotCase([new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])]);
+  const tr = confirmTranscript(c, [
+    { seq: 1, speaker: 'PROSPECT', kind: 'TEXT', text: 'Is the terrace still available?', time_raw: '09:02', date_label: 'Yesterday', flags: [] },
+    { seq: 2, speaker: 'SELLER', kind: 'MEDIA_PLACEHOLDER', text: 'Site Plan (TEST).pdf', time_raw: '09:05', date_label: 'Yesterday', flags: ['FORWARDED'] },
+  ]);
   const shotAnswer = analystAnswer('', '', {
     classification: null,
-    observations: [{ id: 'O1', actor: 'PROSPECT', behavior: 'Asked about delivery.', evidence: [{ type: 'SCREENSHOT', position: 2 }] }],
-    hypotheses: [], unknowns: [{ question: 'When is delivery needed?', why_it_matters: 'Decides urgency.' }],
+    observations: [{ id: 'O1', actor: 'PROSPECT', behavior: 'Asked about availability.', evidence: [{ type: 'MESSAGE', message_id: tr.messageId, quote: 'Is the terrace still available?' }] }],
+    hypotheses: [], unknowns: [{ question: 'When does the buyer want to view?', why_it_matters: 'Decides the next step.' }],
     recommendation: { pursue: 'UNKNOWN', strategy: 'UNKNOWN', psychological_rationale: 'UNKNOWN', based_on_hypotheses: [], next_action: { type: 'WAIT', text: 'Wait.' } },
   });
   const provider = new FakeProvider({ ANALYST: ok(shotAnswer), REVIEWER: ok(reviewAnswer('UPHOLD')) });
   const r = await run(c, provider);
   expect(r).toMatchObject({ outcome: 'COMPLETED' });
-  expect(provider.requests[0].content.filter((p) => p.type === 'image')).toHaveLength(2);
+  expect(provider.requests[0].content.filter((p) => p.type === 'image')).toHaveLength(0);
+  expect(JSON.stringify(provider.requests[0].content)).toContain('EVENT media or document shared');
+  const a = row(r.analysisId!);
+  expect(a.evidence_manifest.manifest_version).toBe(3);
+  expect(a.evidence_manifest.provenance.transcript_message_id).toBe(tr.messageId);
+  expect(a.evidence_manifest.provenance.screenshots).toHaveLength(2);
 });
 
 // ---------------------------------------------------------------- the contract rejects what the pipeline cannot know
@@ -169,16 +178,12 @@ test('no usable evidence: the database refuses to start (no row, no call)', asyn
   expect(provider.requests).toHaveLength(0);
 });
 
-test('a screenshot file changed in storage after the snapshot: hash mismatch, no call, lock released', async () => {
-  const { c, paths } = await shotCase([new Uint8Array([7, 7, 7])]);
-  const founderDb = new PsqlFounderDb(storage);
-  const realGet = founderDb.getScreenshotFile.bind(founderDb);
-  founderDb.getScreenshotFile = async (caseId, id) => { storage.set(paths[0], new Uint8Array([6, 6, 6])); return realGet(caseId, id); };
+test('Stage 3A — an unconfirmed screenshot case is refused before any analysis row, download or provider call', async () => {
+  const { c } = await shotCase([new Uint8Array([7, 7, 7])]);
   const provider = new FakeProvider({});
-  const r = await run(c, provider, founderDb);
-  expect(r).toMatchObject({ outcome: 'FAILED', code: 'EVIDENCE_HASH_MISMATCH' });
+  expect(await run(c, provider)).toEqual({ outcome: 'NOT_STARTED', code: 'TRANSCRIPT_NOT_CONFIRMED', analysisId: null });
   expect(provider.requests).toHaveLength(0);
-  expect(row(r.analysisId!)).toMatchObject({ status: 'ERROR', error: 'PIPELINE_ERROR: EVIDENCE_HASH_MISMATCH' });
+  expect(one(`select count(*) from public.analyses where case_id = :'c'`, { c })).toBe('0');
 });
 
 test('a message edited after the snapshot: hash mismatch, no call, lock released', async () => {

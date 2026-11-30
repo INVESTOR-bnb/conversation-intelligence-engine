@@ -14,6 +14,8 @@ import { completeScreenshotCase, fetchStatus, type ShotState } from './screensho
 import { SHOT_MESSAGES, summarizeStatus, type ProcessedShot } from './screenshots';
 import { SCREENSHOT_TEXT, screenshotUploadEnabled } from './workflow';
 import { ClientCasePage, FounderCaseTimeline, FounderDecision, FounderRunAnalysis } from './workflowUi';
+import { FounderScreenshotReading } from './transcriptReview';
+import { OWNER_QUESTION } from './transcript';
 
 export const MIN_PASSWORD_LENGTH = 10;
 
@@ -436,6 +438,8 @@ export function FounderCasePage({ caseId }: { caseId: string }) {
   const { supabase } = useAuth();
   const [reload, setReload] = useState(0);
   const refresh = useCallback(() => setReload((n) => n + 1), []);
+  // Stage 3A: the screenshot-reading panel stays behind the same preview switch as screenshot uploads until release
+  const [screenshotsOn] = useState(() => screenshotUploadEnabled(typeof window === 'undefined' ? null : window.localStorage));
   const [row, setRow] = useState<FounderCaseDetail | null | undefined>(undefined);
   const [conversation, setConversation] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -487,9 +491,12 @@ export function FounderCasePage({ caseId }: { caseId: string }) {
             </Card>
           )}
           {row.conversation_source === 'SCREENSHOTS' ? (
-            <Card title="Screenshots">
-              <FounderScreenshots caseId={row.id} />
-            </Card>
+            <>
+              <Card title="Screenshots">
+                <FounderScreenshots caseId={row.id} />
+              </Card>
+              {screenshotsOn && <FounderScreenshotReading key={`reading-${reload}`} caseId={row.id} onChange={refresh} />}
+            </>
           ) : (
             <Card title="Pasted conversation">
               {conversation === null ? <EmptyState title="No pasted conversation." /> : <pre className="message-card prospect" data-testid="case-conversation">{conversation}</pre>}
@@ -619,6 +626,7 @@ function NewCaseForm({ onSaved }: { onSaved: () => Promise<void> }) {
   const requestId = useRef(newRequestId());
   const { profile } = useAuth();
   const [mode, setMode] = useState<'TEXT' | 'SCREENSHOTS'>('TEXT');
+  const [owner, setOwner] = useState<'' | 'SELLER' | 'PROSPECT' | 'UNKNOWN'>('');
   const [screenshotsOn] = useState(() => screenshotUploadEnabled(typeof window === 'undefined' ? null : window.localStorage));
   const [shots, setShots] = useState<ProcessedShot[]>([]);
   const [shotStates, setShotStates] = useState<Record<string, ShotState>>({});
@@ -637,6 +645,10 @@ function NewCaseForm({ onSaved }: { onSaved: () => Promise<void> }) {
     if (!value) return;
     if (shots.length === 0) {
       setError(SHOT_MESSAGES.NONE);
+      return;
+    }
+    if (!owner) {
+      setError('Please say whose phone took these screenshots.');
       return;
     }
     if (!profile?.businessId) {
@@ -661,6 +673,13 @@ function NewCaseForm({ onSaved }: { onSaved: () => Promise<void> }) {
       return;
     }
     try { localStorage.setItem(DRAFT_KEY, created.data); } catch { /* ignore */ }
+    // Stage 3A: the screenshot owner decides who is speaking; set while the case is a draft (repeatable on retry)
+    const own = await supabase.rpc('client_set_screenshot_owner_role', { p_case_id: created.data, p_role: owner });
+    if (own.error && !/function .* does not exist|PGRST202/i.test(`${own.error.message} ${own.error.code ?? ''}`)) {
+      setError(caseErrorMessage(own.error));
+      setBusy(false);
+      return;
+    }
     const r = await completeScreenshotCase(supabase, {
       businessId: profile.businessId, caseId: created.data, shots, assigned: assigned.current,
       onState: (id, st) => setShotStates((m) => ({ ...m, [id]: st })),
@@ -779,6 +798,15 @@ function NewCaseForm({ onSaved }: { onSaved: () => Promise<void> }) {
       ) : (
         <>
           <Notice tone="warn">Sample screenshots only — never a real customer’s conversation.</Notice>
+          <fieldset className="owner-question" data-testid="owner-question">
+            <legend>{OWNER_QUESTION.label}</legend>
+            <p className="muted small">{OWNER_QUESTION.hint}</p>
+            {OWNER_QUESTION.options.map((o) => (
+              <label key={o.value} className="radio-row">
+                <input type="radio" name="screenshot-owner" value={o.value} checked={owner === o.value} disabled={busy} onChange={() => setOwner(o.value)} /> {o.label}
+              </label>
+            ))}
+          </fieldset>
           <ScreenshotPicker shots={shots} onChange={setShots} states={shotStates} locked={busy || assigned.current.size > 0} />
         </>
       )}

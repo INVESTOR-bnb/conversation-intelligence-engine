@@ -119,6 +119,37 @@ function client(o: RestOptions, headers: Record<string, string>) {
   };
 }
 
+/** Stage 3A: raw clients for the screenshot functions (same transport, error mapping and size caps). */
+export function serviceHeaders(serviceKey: string): Record<string, string> {
+  return serviceKey.startsWith('sb_secret_') ? { apikey: serviceKey } : { apikey: serviceKey, authorization: `Bearer ${serviceKey}` };
+}
+export function serviceClient(o: RestOptions, serviceKey: string) {
+  const c = client(o, serviceHeaders(serviceKey));
+  return {
+    ...c,
+    /** A signed URL for one object of the private screenshot bucket, with a fixed expiry (service role only). */
+    async signedUrl(path: string, expiresInSeconds: number): Promise<string | null> {
+      const enc = path.split('/').map(encodeURIComponent).join('/');
+      let res: Response;
+      try {
+        res = await o.fetch(`${o.supabaseUrl}/storage/v1/object/sign/${STORAGE_BUCKET}/${enc}`, {
+          method: 'POST', headers: { ...serviceHeaders(serviceKey), 'content-type': 'application/json' },
+          body: JSON.stringify({ expiresIn: expiresInSeconds }), signal: AbortSignal.timeout(o.timeoutMs), redirect: 'error',
+        });
+      } catch {
+        throw new DbError('NETWORK_ERROR');
+      }
+      if (!res.ok) { await res.body?.cancel(); return null; }
+      const body = (await json(res)) as { signedURL?: unknown; signedUrl?: unknown };
+      const u = typeof body?.signedURL === 'string' ? body.signedURL : typeof body?.signedUrl === 'string' ? body.signedUrl : null;
+      return u ? (u.startsWith('http') ? u : `${o.supabaseUrl}/storage/v1${u}`) : null;
+    },
+  };
+}
+export function userClient(o: RestOptions, jwt: string) {
+  return client(o, { apikey: o.publishableKey, authorization: `Bearer ${jwt}` });
+}
+
 /** The founder-scoped adapter: every request runs as the founder (RLS applies). */
 export function founderRest(o: RestOptions, jwt: string): FounderDb {
   const c = client(o, { apikey: o.publishableKey, authorization: `Bearer ${jwt}` });
@@ -191,10 +222,7 @@ function role(r: Role): Role {
 /** The service adapter: the spending calls and internal_complete_analysis. */
 export function serviceRest(o: RestOptions, serviceKey: string): ServiceDb {
   // New secret keys are not JWTs: they go on `apikey` only. A legacy service_role JWT also goes on Authorization.
-  const headers: Record<string, string> = serviceKey.startsWith('sb_secret_')
-    ? { apikey: serviceKey }
-    : { apikey: serviceKey, authorization: `Bearer ${serviceKey}` };
-  const c = client(o, headers);
+  const c = client(o, serviceHeaders(serviceKey));
   return {
     async reserveSpend(analysisId, analystModel, reviewerModel): Promise<SpendReservation> {
       const r = await c.rpc('internal_reserve_ai_spend', { p_analysis_id: uuid(analysisId), p_analyst_model: analystModel, p_reviewer_model: reviewerModel });

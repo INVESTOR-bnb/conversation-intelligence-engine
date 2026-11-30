@@ -24,6 +24,11 @@ const RPCS: Record<string, 'uuid' | 'jsonb' | 'void'> = {
   founder_start_analysis: 'uuid', founder_abandon_analysis: 'void', internal_complete_analysis: 'void', whoami: 'jsonb',
   internal_reserve_ai_spend: 'jsonb', internal_ai_reservation_terms: 'jsonb', internal_ai_dispatch: 'jsonb', internal_ai_report_usage: 'void',
   client_create_case: 'uuid', client_submit_case: 'void', client_get_case: 'jsonb', founder_ai_spend_summary: 'jsonb',
+  // Stage 3A
+  internal_acquire_provider_owner: 'jsonb', internal_release_provider_owner: 'void', internal_schedule_provider_request: 'jsonb',
+  internal_claim_extraction_image: 'jsonb', internal_reserve_extraction_image: 'jsonb', internal_record_extraction_image: 'jsonb',
+  internal_extraction_results: 'jsonb', internal_save_extraction_transcript: 'jsonb', client_authorize_screenshot_view: 'jsonb',
+  client_transcript_state: 'jsonb', client_save_transcript_version: 'jsonb', client_confirm_transcript: 'jsonb', founder_request_extraction: 'jsonb',
 };
 
 export interface RequestRecord { method: string; path: string; cred: string; query?: string }
@@ -42,6 +47,12 @@ export class FakeSupabase {
   beforeHandle: ((path: string) => void) | null = null;
   /** Delay (ms) before serving storage downloads (to hold an analysis PENDING). */
   storageDelayMs = 0;
+  /** Stage 3A: delay (ms) before serving one request path (to hold an analysis PENDING without screenshots). */
+  pathDelay: { path: string; ms: number } | null = null;
+  /** Stage 3A: signed URLs issued (token → object, expiry) and a clock tests can move forward. */
+  signed = new Map<string, { name: string; exp: number }>();
+  signRequests: { name: string; expiresIn: number }[] = [];
+  clock: () => number = () => Date.now();
   /** Password sign-in (Stage 2A-5d-4d live-check tests): email -> synthetic password. */
   passwords = new Map<string, string>();
   /** A shared, ordered log of requests across the local test servers (optional). */
@@ -93,6 +104,15 @@ export class FakeSupabase {
     this.requests.push({ method: req.method ?? '', path: u.pathname, cred: who?.cred ?? 'invalid', query: u.search });
     this.sequence?.push(`supabase ${req.method} ${u.pathname}${u.search}`);
     this.beforeHandle?.(u.pathname);
+    if (this.pathDelay && this.pathDelay.path === u.pathname) { const ms = this.pathDelay.ms; await new Promise((r) => setTimeout(r, ms)); }
+    // Stage 3A: a signed URL needs no API key — only its unexpired token
+    const signedGet = /^\/storage\/v1\/object\/sign\/case-screenshots\/(.+)$/.exec(u.pathname);
+    if (signedGet && req.method === 'GET') {
+      const t = this.signed.get(u.searchParams.get('token') ?? '');
+      const name = signedGet[1].split('/').map(decodeURIComponent).join('/');
+      if (!t || t.name !== name || this.clock() > t.exp) return this.send(res, 400, { statusCode: '400', error: 'InvalidJWT', message: 'jwt expired' });
+      return this.send(res, 200, null, this.storage.get(name));
+    }
     if (!who) return this.send(res, 401, { message: 'Invalid API key or JWT' });
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
@@ -169,6 +189,18 @@ export class FakeSupabase {
       }
     }
 
+    // Stage 3A: signed URLs (service role signs; anyone holding the URL may read until it expires)
+    const sign = /^\/storage\/v1\/object\/sign\/case-screenshots\/(.+)$/.exec(u.pathname);
+    if (sign && req.method === 'POST') {
+      if (who.as?.role !== 'service_role') return this.send(res, 400, { statusCode: '403', error: 'Unauthorized' });
+      const name = sign[1].split('/').map(decodeURIComponent).join('/');
+      const expiresIn = Number((JSON.parse(body || '{}') as { expiresIn?: unknown }).expiresIn);
+      if (!this.storage.has(name) || !(expiresIn > 0)) return this.send(res, 400, { statusCode: '404', error: 'not_found' });
+      const token = randomBytes(16).toString('hex');
+      this.signed.set(token, { name, exp: this.clock() + expiresIn * 1000 });
+      this.signRequests.push({ name, expiresIn });
+      return this.send(res, 200, { signedURL: `/object/sign/case-screenshots/${sign[1]}?token=${token}` });
+    }
     const obj = /^\/storage\/v1\/object\/authenticated\/case-screenshots\/(.+)$/.exec(u.pathname);
     if (req.method === 'GET' && obj) {
       if (this.storageDelayMs) await new Promise((r) => setTimeout(r, this.storageDelayMs));

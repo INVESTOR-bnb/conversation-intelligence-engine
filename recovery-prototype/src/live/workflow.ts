@@ -190,6 +190,8 @@ export const SCREENSHOT_PREVIEW_KEY = 'rre.preview.screenshot-upload';
 export const SCREENSHOT_TEXT = {
   businessNotice: 'Screenshot reading is coming soon. Please paste the conversation text for now.',
   founderBlocked: 'This case has screenshots only. The AI can read pasted text only, so a paid analysis cannot run (nothing is started or charged). Ask the business to submit the conversation as pasted text.',
+  // Stage 3A (shown only once the database supports screenshot transcripts)
+  founderNeedsConfirmation: 'The screenshots must first be read and the business must confirm the transcript. The analysis reads only the confirmed transcript (nothing is started or charged until then).',
 } as const;
 export function screenshotUploadEnabled(storage: Pick<Storage, 'getItem'> | null): boolean {
   try { return storage?.getItem(SCREENSHOT_PREVIEW_KEY) === '1'; } catch { return false; }

@@ -10,7 +10,7 @@ import { FAKE_MARK } from '../../supabase/functions/_shared/edge/fakeProvider.ts
 import { createAnalyzeCaseHandler, sanitize } from '../../supabase/functions/_shared/edge/handler.ts';
 import { BODY1, BODY2 } from './fakes';
 import { FakeSupabase, LEGACY_SERVICE, PUBLISHABLE, SECRET } from './fakeSupabase';
-import { BIZ_A, CLIENT_A, CLIENT_B, enableTestSpending, FOUNDER, makeRoomForCase, one, spend, sql } from './psqlDb';
+import { BIZ_A, CLIENT_A, CLIENT_B, confirmTranscript, enableTestSpending, FOUNDER, makeRoomForCase, one, spend, sql } from './psqlDb';
 
 const UNASSIGNED = '00000000-0000-4000-8000-00000000000e';
 const ORIGIN = 'https://revenue-recovery-v0.pages.dev';
@@ -308,14 +308,12 @@ test('the fake provider is refused on any hosted project other than staging (it 
 
 // ---------------------------------------------------------------- deleted screenshots and tampering
 
-test('a screenshot deleted under retention before the run is excluded; only stored files are downloaded', async () => {
-  const { c, paths } = await shotCase(2);
-  sql(`update public.case_screenshots set file_deleted_at = now() where case_id = :'c' and position = 1`, { c });
+test('Stage 3A — a screenshot case without a confirmed transcript: 409 TRANSCRIPT_NOT_CONFIRMED, no analysis row, nothing downloaded', async () => {
+  const { c } = await shotCase(2);
   const r = await call({ token: founder(), body: caseBody(c) });
-  expect(r.body.outcome).toBe('COMPLETED');
-  const downloads = fake.requests.filter((x) => x.path.startsWith('/storage/'));
-  expect(downloads.map((x) => x.path)).toEqual([`/storage/v1/object/authenticated/case-screenshots/${paths[1]}`]);
-  expect(downloads[0].cred).toBe(`user:${FOUNDER}`);
+  expect([r.status, r.body.outcome, r.body.code]).toEqual([409, 'NOT_STARTED', 'TRANSCRIPT_NOT_CONFIRMED']);
+  expect(analysesOf(c)).toBe(0);
+  expect(fake.requests.some((x) => x.path.startsWith('/storage/'))).toBe(false);
 });
 
 test('every screenshot deleted: the database refuses to start (409), nothing downloaded', async () => {
@@ -326,50 +324,67 @@ test('every screenshot deleted: the database refuses to start (409), nothing dow
   expect(fake.requests.some((x) => x.path.startsWith('/storage/'))).toBe(false);
 });
 
-test('a stored file removed from storage after the snapshot: EVIDENCE_MISSING, recorded as ERROR, lock released', async () => {
-  const { c, paths } = await shotCase(1);
-  fake.storage.delete(paths[0]);
+const TRANSCRIPT = [
+  { seq: 1, speaker: 'PROSPECT', kind: 'TEXT', text: 'Is the terrace still available?', time_raw: '09:02', date_label: 'Yesterday', flags: [] },
+  { seq: 2, speaker: 'SELLER', kind: 'TEXT', text: 'Yes it is. Asking price is ₦145,000,000.', time_raw: '09:05', date_label: 'Yesterday', flags: [] },
+  { seq: 3, speaker: 'PROSPECT', kind: 'DELETED', text: 'This message was deleted', time_raw: '09:07', date_label: 'Yesterday', flags: [] },
+];
+
+test('Stage 3A — a confirmed screenshot case completes from the transcript (manifest v3); no screenshot is downloaded', async () => {
+  const { c } = await shotCase(2);
+  const tr = confirmTranscript(c, TRANSCRIPT);
   const r = await call({ token: founder(), body: caseBody(c) });
-  expect(r.body).toMatchObject({ outcome: 'FAILED', code: 'EVIDENCE_MISSING' });
-  expect(analysis(r.body.analysis_id)).toMatchObject({ status: 'ERROR', error: 'PIPELINE_ERROR: EVIDENCE_MISSING', output: null });
-  expect(caseState(c)).toBe('SUBMITTED');
+  expect(r.body.outcome).toBe('COMPLETED');
+  expect(fake.requests.some((x) => x.path.startsWith('/storage/'))).toBe(false);
+  const a = analysis(r.body.analysis_id);
+  expect(a.evidence_manifest.manifest_version).toBe(3);
+  expect(a.evidence_manifest.messages.map((m: { id: string }) => m.id)).toEqual([tr.messageId]);
 });
 
-test('a screenshot deleted under retention DURING the run (after the snapshot) is not downloaded: EVIDENCE_MISSING', async () => {
+test('Stage 3A — a re-confirmation DURING the run makes the analysis stale: it is never completed on the old transcript', async () => {
   const { c } = await shotCase(1);
+  confirmTranscript(c, TRANSCRIPT);
   fake.beforeHandle = (path) => {
-    if (path === '/rest/v1/case_screenshots') { fake.beforeHandle = null; sql(`update public.case_screenshots set file_deleted_at = now() where case_id = :'c'`, { c }); }
+    if (path === '/rest/v1/rpc/internal_reserve_ai_spend') {
+      fake.beforeHandle = null;
+      // the business edits and re-confirms while the analysis is running (state check bypassed as a privileged actor could)
+      sql(`update public.cases set workflow_state = 'SUBMITTED' where id = :'c'`, { c });
+      confirmTranscript(c, [...TRANSCRIPT, { seq: 4, speaker: 'PROSPECT', kind: 'TEXT', text: 'Ok', time_raw: '09:08', flags: [] }]);
+      sql(`update public.cases set workflow_state = 'ANALYZING' where id = :'c'`, { c });
+    }
   };
   const r = await call({ token: founder(), body: caseBody(c) });
-  expect(r.body).toMatchObject({ outcome: 'FAILED', code: 'EVIDENCE_MISSING' });
-  expect(fake.requests.some((x) => x.path.startsWith('/storage/'))).toBe(false);
-  expect(caseState(c)).toBe('SUBMITTED');
+  expect(r.body).toMatchObject({ outcome: 'FAILED', code: 'STALE_EVIDENCE' });
+  expect(analysis(r.body.analysis_id)).toMatchObject({ status: 'ERROR', output: null });
 });
 
-test('a file replaced in storage (same path, different bytes): EVIDENCE_HASH_MISMATCH', async () => {
-  const { c, paths } = await shotCase(1);
-  fake.storage.set(paths[0], new Uint8Array([9, 9, 9, 9]));
+test('Stage 3A — the confirmed transcript message changed after the snapshot (triggers bypassed): EVIDENCE_HASH_MISMATCH, nothing sent', async () => {
+  const { c } = await shotCase(1);
+  const tr = confirmTranscript(c, TRANSCRIPT);
+  fake.beforeHandle = (path) => {
+    if (path === '/rest/v1/case_messages') {
+      fake.beforeHandle = null;
+      sql(`begin; set local session_replication_role = replica; update public.case_messages set body = body || ' (tampered)' where id = :'m'; commit;`, { m: tr.messageId });
+    }
+  };
   const r = await call({ token: founder(), body: caseBody(c) });
   expect(r.body).toMatchObject({ outcome: 'FAILED', code: 'EVIDENCE_HASH_MISMATCH' });
 });
 
-test("a screenshot row repointed to another case's file is never downloaded (path check)", async () => {
-  const other = await shotCase(1);
+test('Stage 3A — a v3 snapshot that would send screenshots as model input is refused (EVIDENCE_SNAPSHOT_INVALID)', async () => {
   const { c } = await shotCase(1);
-  // Simulate tampering after the snapshot (bypassing the staleness trigger, as a privileged actor could).
-  const id = one(`select public.founder_start_analysis(:'c')`, { c }, { role: 'authenticated', sub: FOUNDER })!;
-  sql(`select public.founder_abandon_analysis(:'a')`, { a: id }, { role: 'authenticated', sub: FOUNDER });
-  // storage_path is unique, so a row cannot take another case's existing path; a crafted path in
-  // another case's folder (with a real object there) is what the adapter's path check must refuse.
-  const crafted = `${BIZ_A}/${other.c}/1-${'a'.repeat(64)}.png`;
-  fake.storage.set(crafted, new Uint8Array([1]));
-  sql(`begin; set local session_replication_role = replica;
-       insert into storage.objects (bucket_id, name) values ('case-screenshots', :'p');
-       update public.case_screenshots set storage_path = :'p' where case_id = :'c'; commit;`, { p: crafted, c });
-  expect(() => sql(`update public.case_screenshots set storage_path = :'p' where case_id = :'c'`, { p: other.paths[0], c })).toThrow(/duplicate key/);
+  confirmTranscript(c, TRANSCRIPT);
+  fake.beforeHandle = (path) => {
+    if (path === '/rest/v1/analyses') {
+      fake.beforeHandle = null;
+      sql(`update public.analyses set evidence_manifest = jsonb_set(evidence_manifest, '{screenshots}',
+             (select jsonb_agg(jsonb_build_object('id', s.id, 'position', s.position, 'sha256', s.sha256)) from public.case_screenshots s where s.case_id = :'c'))
+           where case_id = :'c' and status = 'PENDING'`, { c });
+    }
+  };
   const r = await call({ token: founder(), body: caseBody(c) });
-  expect(r.body).toMatchObject({ outcome: 'FAILED', code: 'EVIDENCE_MISSING' });
-  expect(fake.requests.some((x) => x.path.includes(other.c))).toBe(false);
+  expect(r.body).toMatchObject({ outcome: 'FAILED', code: 'EVIDENCE_SNAPSHOT_INVALID' });
+  expect(fake.requests.some((x) => x.path.startsWith('/storage/'))).toBe(false);
 });
 
 test('storage refuses a business user even for their own case file', async () => {
@@ -414,11 +429,11 @@ test('completion and abandonment both unreachable: LOCK_HELD (503) with the anal
 });
 
 test('a second request while an analysis is running is refused (409 INVALID_STATE)', async () => {
-  const { c } = await shotCase(1);
-  fake.storageDelayMs = 800;
+  const c = textCase();
+  fake.pathDelay = { path: '/rest/v1/rpc/internal_reserve_ai_spend', ms: 800 };
   const first = call({ token: founder(), body: caseBody(c) });
-  await expect.poll(() => fake.requests.some((x) => x.path.startsWith('/storage/'))).toBe(true);
-  fake.storageDelayMs = 0;
+  await expect.poll(() => fake.requests.some((x) => x.path === '/rest/v1/rpc/internal_reserve_ai_spend')).toBe(true);
+  fake.pathDelay = null;
   const second = await call({ token: founder(), body: caseBody(c) });
   expect([second.status, second.body.code]).toEqual([409, 'INVALID_STATE']);
   expect((await first).body.outcome).toBe('COMPLETED');

@@ -33,6 +33,8 @@ export class MockSupabase {
   tokens = new Map<string, string>(); // access token -> user id
   refresh = new Map<string, string>(); // refresh token -> user id
   requests: string[] = [];
+  /** Stage 3A: screenshot owner answers received (client_set_screenshot_owner_role). */
+  ownerRoles: { p_case_id: string; p_role: string }[] = [];
   whoamiFails = false;
   authDelayMs = Number(process.env.MOCK_AUTH_DELAY_MS ?? 200);
   /** Makes founder_* calls fail: 'server' = HTTP 500, 'network' = connection dropped. */
@@ -410,6 +412,12 @@ export class MockSupabase {
       const m = SHOT_NAME.exec(k);
       return { name: k, position: m ? Number(m[3]) : null, sha256: m ? m[4] : null, ext: m ? m[5] : null, ...o };
     });
+    if (p === '/rest/v1/rpc/client_set_screenshot_owner_role') {
+      // Stage 3A: recorded for the assertions; the mock does not emulate transcripts (client_transcript_state is
+      // deliberately unhandled, so the screens behave as before the Stage 3A database is deployed)
+      this.ownerRoles.push(body as { p_case_id: string; p_role: string });
+      return route.fulfill({ status: 204, headers: cors });
+    }
     if (p === '/rest/v1/rpc/client_screenshot_status') {
       const c = myBusiness ? ownCase(body.p_case_id) : undefined;
       if (!c) return json(404, { code: 'P0002', message: 'NOT_FOUND: case not found' });

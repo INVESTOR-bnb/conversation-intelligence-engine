@@ -24,7 +24,7 @@ import { createAnalyzeCaseHandler } from '../../supabase/functions/_shared/edge/
 import { fakeAnalystAnswer, fakeReviewAnswer } from '../../supabase/functions/_shared/edge/fakeProvider.ts';
 import { message, ScriptedClient } from '../unit/fixtures/anthropicMessages';
 import { FakeSupabase, PUBLISHABLE, SECRET } from './fakeSupabase';
-import { makeRoomForCase, one, sql } from './psqlDb';
+import { makeRoomForCase, one, resetProviderCapacity, sql } from './psqlDb';
 
 const SCRIPT = fileURLToPath(new URL('../../supabase/scripts/paid-pipeline-e2e.mjs', import.meta.url));
 const PRELOAD = pathToFileURL(fileURLToPath(new URL('./fixtures/route-to-local.mjs', import.meta.url))).href;
@@ -248,6 +248,7 @@ const restoreDb = () => sql(`update private.ai_spend_config set enabled = false 
   update private.ai_spend_ledger set status = 'RECONCILED', actual_usd = coalesce(actual_usd, 0), settled_by = 'RECONCILIATION',
     reconciliation_note = 'test fixture: cleared between tests', settled_at = now() where status in ('RESERVED', 'HELD')`);
 
+test.beforeEach(() => { resetProviderCapacity(); });
 test.beforeAll(async () => {
   sql('select tests.seed() where not exists (select 1 from public.founders)');
   await fake.start();

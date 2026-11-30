@@ -161,6 +161,13 @@ export interface AnalysisProvider {
    * provider, so the pipeline calls it only after the call's dispatch record (Stage 2A-6c).
    */
   countInputTokens?(request: ProviderRequest): Promise<number>;
+  /**
+   * Stage 3A: waits until the provider-wide scheduler (shared with screenshot extraction) admits ONE request start
+   * of this purpose, and records it. Called by the pipeline BEFORE it starts the timer of the count and of the call,
+   * so waiting never shortens a provider timeout. Throws if the start cannot be admitted within `maxWaitMs`.
+   * Providers that do not share capacity (fake, Anthropic) do not implement it.
+   */
+  awaitSlot?(role: Role, purpose: 'ESTIMATE' | 'GENERATE', maxWaitMs: number): Promise<void>;
 }
 
 /** Why a provider call failed, as fixed values only (never provider text). */

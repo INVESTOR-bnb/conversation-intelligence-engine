@@ -133,7 +133,7 @@ select :'s', tests.biz_a(), p, format('%s/%s/%s-%s.png', tests.biz_a(), :'s', p,
 from generate_series(1, 2) p;
 update public.cases set workflow_state = 'SUBMITTED', evidence_version = 1 where id = :'s';
 select tests.login(tests.founder());
-select public.founder_start_analysis(:'s') as sa \gset
+select tests.start_legacy_screenshot_analysis(:'s') as sa \gset
 select tests.as_owner();
 update public.case_screenshots set file_deleted_at = now() where case_id = :'s' and position = 2;
 create function pg_temp.shot_v2(p_pos int) returns jsonb language sql as $$

@@ -80,6 +80,7 @@ async function startScreenshotCase(page: Page, ref: string, files: Fixture[]) {
   await f.getByRole('button', { name: 'Upload screenshots' }).click();
   await f.getByTestId('shots-input').setInputFiles(files);
   await expect(f.getByText(`${files.length} screenshot${files.length === 1 ? '' : 's'} selected`)).toBeVisible();
+  await f.getByLabel('My phone (my messages are on the right)').check(); // Stage 3A: the owner decides who is speaking
   return f;
 }
 
@@ -90,6 +91,24 @@ const filesOf = (caseRef: string) => {
 };
 
 test.describe('client uploads screenshots', () => {
+  test('Stage 3A: the screenshot owner question is required and is recorded before submission', async ({ page }) => {
+    await login(page, 'client');
+    const f = form(page);
+    await f.getByLabel('Reference').fill('SHOT-OWNER');
+    await f.getByLabel('Product or service').fill('Synthetic Corolla');
+    await f.getByLabel('Lead source').selectOption('Referral');
+    await f.getByRole('button', { name: 'Upload screenshots' }).click();
+    await f.getByTestId('shots-input').setInputFiles([fx.png1]);
+    await expect(f.getByTestId('owner-question')).toContainText('Whose phone took these screenshots?');
+    await f.getByRole('button', { name: 'Submit Case' }).click();
+    await expect(f.getByText('Please say whose phone took these screenshots.')).toBeVisible();
+    expect(mock.cases.some((c) => c.reference === 'SHOT-OWNER')).toBe(false);
+    await f.getByLabel("The customer's phone (their messages are on the right)").check();
+    await f.getByRole('button', { name: 'Submit Case' }).click();
+    await expect(f.getByRole('status')).toHaveText('Case SHOT-OWNER submitted for review with 1 screenshot.');
+    expect(mock.ownerRoles).toEqual([{ p_case_id: mock.cases.find((c) => c.reference === 'SHOT-OWNER')!.id, p_role: 'PROSPECT' }]);
+  });
+
   test('processed (metadata removed), reordered, uploaded to the right paths, recorded and submitted', async ({ page }) => {
     const f = await startScreenshotCase(page, 'SHOT-001', [fx.png1, fx.jpegExif]);
     await f.getByRole('button', { name: 'Move screenshot 2 earlier' }).click();

@@ -83,7 +83,7 @@ const KNOWN_STOPS = ['max_tokens', 'refusal', 'pause_turn', 'tool_use', 'stop_se
  * Start errors passed through as codes (the database raises "<CODE>: <text>"); anything else is
  * START_FAILED. An analysis already running on the case shows as INVALID_STATE (case is ANALYZING).
  */
-const START_CODES = ['INSUFFICIENT_EVIDENCE', 'INVALID_STATE', 'FORBIDDEN', 'NOT_FOUND'];
+const START_CODES = ['INSUFFICIENT_EVIDENCE', 'INVALID_STATE', 'FORBIDDEN', 'NOT_FOUND', 'TRANSCRIPT_NOT_CONFIRMED', 'PROCESSOR_NOT_APPROVED'];
 /** Reservation refusals passed through as codes; anything else is SPEND_RESERVATION_FAILED. */
 const SPEND_CODES = ['SPENDING_DISABLED', 'BUDGET_EXCEEDED', 'RATE_LIMITED', 'MODEL_NOT_PRICED', 'RESERVATION_TOO_LARGE'];
 /** The database accepts 0..10,000,000 tokens per count. */
@@ -246,6 +246,7 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
    */
   async function checkInput(role: Role, request: Omit<ProviderRequest, 'signal'>, bound: TermsCall): Promise<void> {
     if (!provider.countInputTokens) return; // a priced call without a counter was refused before its dispatch
+    await slot(role, 'ESTIMATE', 0);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let counted: number | null;
@@ -279,6 +280,23 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
     return Math.round(usage.costUsd * 10000) / 10000;
   }
 
+  /**
+   * Stage 3A: waits for the provider-wide scheduler to admit one request start (providers that share capacity
+   * only). The wait may use at most the time that still leaves the existing deadline minimum (`1 + keep` ms);
+   * nothing is sent if the start cannot be admitted in time, and the deadline is re-checked afterwards.
+   */
+  async function slot(role: Role, purpose: 'ESTIMATE' | 'GENERATE', keep: number): Promise<void> {
+    if (!provider.awaitSlot) return;
+    const maxWait = deadline(role, 1 + keep) - 1 - keep;
+    try {
+      await provider.awaitSlot(role, purpose, maxWait);
+    } catch (e) {
+      logger.event('provider.slot_refused', { analysisId, role, purpose });
+      throw e instanceof PipelineFailure ? e : new PipelineFailure(`PROVIDER_SLOT_UNAVAILABLE_${role}`);
+    }
+    deadline(role, 1 + keep);
+  }
+
   /** Throws DEADLINE if less than the completion reserve (plus `need`) remains. */
   function deadline(phase: string, need: number): number {
     const left = config.deadlineMs - (now() - startedAt) - config.completionReserveMs;
@@ -308,8 +326,11 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
       throw new PipelineFailure(`DISPATCH_MISMATCH_${role}`);
     }
     // Count the exact request (it carries the conversation: hence after the dispatch record).
+    const keep = role === 'ANALYST' ? config.reviewerReserveMs ?? 0 : 0;
     try {
       await checkInput(role, { role, model: approved.model, system, content, schema, maxOutputTokens: approved.maxOutputTokens }, bound);
+      // Stage 3A: the generation request's start is admitted by the shared scheduler BEFORE its timer starts
+      await slot(role, 'GENERATE', keep);
     } catch (e) {
       // No generation request was made and counting is free: the call's usage is exactly 0/0.
       try {
@@ -320,7 +341,6 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
       throw e;
     }
     const cap = role === 'ANALYST' ? config.analystCallTimeoutMs ?? config.callTimeoutMs : config.callTimeoutMs;
-    const keep = role === 'ANALYST' ? config.reviewerReserveMs ?? 0 : 0;
     const timeout = Math.min(cap, deadline(role, 1 + keep) - keep);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;

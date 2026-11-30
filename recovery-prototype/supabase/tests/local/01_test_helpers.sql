@@ -28,6 +28,10 @@ begin
     (tests.biz_a(), 'Synthetic Autos A', 'Automotive'), (tests.biz_b(), 'Synthetic Academy B', 'Training');
   insert into public.business_members (business_id, user_id) values
     (tests.biz_a(), tests.client_a()), (tests.biz_a(), tests.client_a2()), (tests.biz_b(), tests.client_b());
+  -- Stage 3A (when installed): the synthetic test businesses are classified SYNTHETIC, as the founder would.
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'businesses' and column_name = 'data_class') then
+    execute 'update public.businesses set data_class = ''SYNTHETIC'' where id in (tests.biz_a(), tests.biz_b())';
+  end if;
 end $$;
 
 -- Switch identity for the rest of the transaction, like PostgREST does per request.
@@ -173,3 +177,24 @@ create function tests.latest_analysis(p_case uuid) returns public.analyses langu
 $$;
 
 grant execute on all functions in schema tests to public;
+
+-- Stage 3A: new analyses of screenshot cases require a confirmed transcript (TRANSCRIPT_NOT_CONFIRMED). Older
+-- tests that exercise the analysis contract on screenshot evidence (manifest v2, SCREENSHOT citations) create
+-- such an analysis row directly, exactly as founder_start_analysis did before Stage 3A. Fixture only.
+create function tests.start_legacy_screenshot_analysis(p_case uuid) returns uuid language plpgsql as $$
+declare
+  v_case public.cases;
+  v_version integer;
+  v_id uuid;
+begin
+  perform tests.as_owner();
+  select * into v_case from public.cases where id = p_case for update;
+  select coalesce(max(version), 0) + 1 into v_version from public.analyses where case_id = p_case;
+  insert into public.analyses (case_id, business_id, version, evidence_version, evidence_manifest, prior_state, requested_by)
+  values (p_case, v_case.business_id, v_version, v_case.evidence_version, private.evidence_manifest(p_case, v_case.evidence_version),
+          v_case.workflow_state, tests.founder())
+  returning id into v_id;
+  update public.cases set workflow_state = 'ANALYZING' where id = p_case;
+  perform tests.login(tests.founder());
+  return v_id;
+end $$;

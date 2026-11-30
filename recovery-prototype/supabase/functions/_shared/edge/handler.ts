@@ -28,13 +28,15 @@ import { anthropicModelConfig, AnthropicProvider, type MessagesClient } from './
 import { readConfig, type EdgeConfig } from './config.ts';
 import { KimiProvider, kimiModelConfig } from './kimiProvider.ts';
 import { FAKE_MODEL_CONFIG, FakeAnalysisProvider } from './fakeProvider.ts';
-import { founderRest, serviceRest, UUID } from './supabaseRest.ts';
+import { founderRest, serviceClient, serviceRest, UUID } from './supabaseRest.ts';
+import { capacityDb, withProviderSlots } from './providerCapacity.ts';
 
 export const MAX_BODY_BYTES = 1024;
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const OUTCOMES = ['COMPLETED', 'NOT_STARTED', 'FAILED', 'REJECTED', 'LOCK_HELD', 'ERROR'] as const;
 const NOT_STARTED_STATUS: Record<string, number> = {
   CONTACT_RESTRICTED: 409, INVALID_STATE: 409, INSUFFICIENT_EVIDENCE: 409, FORBIDDEN: 403, NOT_FOUND: 404,
+  TRANSCRIPT_NOT_CONFIRMED: 409, PROCESSOR_NOT_APPROVED: 403, PROVIDER_BUSY: 503,
 };
 
 export interface HandlerDeps {
@@ -43,6 +45,10 @@ export interface HandlerDeps {
   /** One structured line per event: names, ids and codes only. */
   log: (line: string) => void;
   now?: () => number;
+  /** Stage 3A: sleeping while the provider-wide scheduler asks to wait (tests inject a virtual clock). */
+  sleep?: (ms: number) => Promise<void>;
+  /** Stage 3A: holder id for the provider lease (tests make it deterministic). */
+  holderId?: () => string;
   /**
    * Stage 2A-6b: builds the Anthropic SDK client for a key (analyze-case/index.ts passes the pinned
    * SDK). Without it, ANALYSIS_PROVIDER=anthropic is refused with PROVIDER_NOT_CONFIGURED.
@@ -175,9 +181,30 @@ export function createAnalyzeCaseHandler(deps: HandlerDeps): (req: Request) => P
       const logger: PipelineLogger = { event: (name, fields) => log(name, fields ?? {}) };
       const paid = config.anthropic;
       const kimi = config.kimi;
-      const provider = kimi ? new KimiProvider({ apiKey: kimi.apiKey, fetch: deps.fetch })
+      // Stage 3A: the Kimi account is shared with screenshot extraction. Before anything is started or reserved,
+      // the analysis takes the provider lease (quiet-start admission); every Kimi request start (token counts
+      // included) is then admitted by the shared scheduler before its timer starts. Busy → PROVIDER_BUSY, no spend.
+      const capacity = kimi ? capacityDb((fn, args) => serviceClient(rest, config.serviceKey).rpc(fn, args)) : null;
+      const holder = `analysis:${deps.holderId ? deps.holderId() : crypto.randomUUID()}`;
+      if (capacity) {
+        let lease;
+        try {
+          lease = await capacity.acquire('ANALYSIS', holder, 150);
+        } catch {
+          log('capacity.refused', { code: 'PROVIDER_CAPACITY_UNAVAILABLE' });
+          return respond(503, sanitize('NOT_STARTED', 'PROVIDER_CAPACITY_UNAVAILABLE', null), cors);
+        }
+        if (!lease.granted) {
+          log('capacity.busy', { code: 'PROVIDER_BUSY', retryAfterMs: lease.retryAfterMs ?? null });
+          return respond(503, sanitize('NOT_STARTED', 'PROVIDER_BUSY', null), cors);
+        }
+      }
+      const base = kimi ? new KimiProvider({ apiKey: kimi.apiKey, fetch: deps.fetch })
         : paid ? new AnthropicProvider(deps.anthropicClient!(paid.apiKey), paid.effort) : new FakeAnalysisProvider();
-      const result: PipelineResult = await runAnalysisPipeline(parsed.caseId, {
+      const provider = capacity ? withProviderSlots(base, capacity, holder, deps.sleep, now) : base;
+      let result: PipelineResult;
+      try {
+      result = await runAnalysisPipeline(parsed.caseId, {
         founderDb: founderRest(rest, auth.jwt),
         serviceDb: serviceRest(rest, config.serviceKey),
         provider,
@@ -194,6 +221,9 @@ export function createAnalyzeCaseHandler(deps: HandlerDeps): (req: Request) => P
           now,
         },
       });
+      } finally {
+        if (capacity) { try { await capacity.release(holder); } catch { log('capacity.release_failed', {}); } }
+      }
       const status = result.outcome === 'NOT_STARTED' ? (NOT_STARTED_STATUS[result.code] ?? 503)
         : result.outcome === 'LOCK_HELD' ? 503 : 200;
       log('request.done', { outcome: result.outcome, code: result.code, analysisId: result.analysisId, ms: now() - started });

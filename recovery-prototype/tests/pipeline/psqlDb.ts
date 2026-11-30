@@ -125,7 +125,35 @@ export function makeRoomForCase(business = BIZ_A) {
  * Fixture only, LOCAL TEST DATABASE: spending on (it is off by default and stays off on staging),
  * synthetic prices for the test models, and old ledger rows reconciled so the budget never fills.
  */
+/**
+ * Stage 3A: the provider-wide scheduler is exercised by the SQL tests (22_screenshot_intelligence) and the unit
+ * tests; pipeline tests that run several analyses back to back reset it and lift the per-minute limit so they do not
+ * wait 60 s of real time between runs. The lease is still taken and every request start is still logged.
+ */
+export function resetProviderCapacity() {
+  sql(`do $$ begin
+         if to_regclass('private.provider_capacity') is not null then
+           update private.provider_capacity set rpm = 1000, min_gap_ms = 0, holder_kind = null, holder_id = null, lease_expires_at = null, analysis_waiting_since = null;
+           delete from private.provider_request_log;
+         end if;
+       end $$;`);
+}
+
+/** Stage 3A: a confirmed transcript for a SCREENSHOTS case (draft inserted as a fixture, confirmed by client A through the real RPC). */
+export function confirmTranscript(caseId: string, messages: Record<string, unknown>[]): { transcriptId: string; messageId: string; body: string; version: number } {
+  const t = JSON.stringify({ schema: 'rre-transcript/1', messages });
+  const v = Number(one(`select coalesce(max(version), 0) + 1 from public.case_transcripts where case_id = :'c'`, { c: caseId }));
+  sql(`insert into public.case_transcripts (case_id, business_id, version, status_at_creation, transcript, sha256, edit_summary)
+       select c.id, c.business_id, :'v'::int, 'DRAFT', :'t'::jsonb, encode(sha256(convert_to((:'t'::jsonb)::text, 'UTF8')), 'hex'), 'fixture draft'
+       from public.cases c where c.id = :'c'`, { c: caseId, t, v: String(v) });
+  const sha = one(`select sha256 from public.case_transcripts where case_id = :'c' and version = :'v'::int`, { c: caseId, v: String(v) })!;
+  const r = JSON.parse(one(`select public.client_confirm_transcript(:'c', :'v'::int, :'s')`, { c: caseId, v: String(v), s: sha }, { role: 'authenticated', sub: CLIENT_A })!);
+  return { transcriptId: r.transcript_id, messageId: r.message_id, version: r.version,
+    body: one(`select body from public.case_messages where id = :'m'`, { m: r.message_id })! };
+}
+
 export function enableTestSpending(on = true) {
+  resetProviderCapacity();
   sql(`update private.ai_spend_config set enabled = :'on'::boolean, budget_usd = 20, stop_at_usd = 18 where id;
        insert into private.ai_model_prices (model, input_usd_per_mtok, output_usd_per_mtok, max_output_tokens, active, note)
        values ('fake-analyst', 2, 10, 8000, true, 'synthetic test price'), ('fake-reviewer', 4, 20, 4000, true, 'synthetic test price')
