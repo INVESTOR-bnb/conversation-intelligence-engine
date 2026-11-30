@@ -237,7 +237,7 @@ test('interrupted run (SIGTERM, as on cancel or timeout): completed answers are 
 test('cumulative budget: remaining = USD 1.00 minus every recorded run; a reservation that does not fit is refused before any paid request, with the stage that fits', async () => {
   const real = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
   expect(ledgerPermission({ ...real, active_authorization: { id: 'bench-x-1', mode: 'benchmark', cap_usd: 0.9, images: null } }, 'benchmark'))
-    .toEqual({ ok: true, authorization: 'bench-x-1', cap: 0.473161, images: null, committed: 0.526839, remaining: 0.473161 });
+    .toEqual({ ok: true, authorization: 'bench-x-1', cap: 0.430084, images: null, committed: 0.569916, remaining: 0.430084 });
   const r = await run('benchmark', { ledger: ledger({ runs: [CAP_RUN, { mode: 'benchmark', actual_usd: 0.85 }] }) }); // remaining 0.127668
   expect(r.out).toMatch(/worst-case reservation USD 0\.\d+ for 13 image\(s\) exceeds the cap USD 0\.1277; staged execution: the first 2 image\(s\) fit/);
   expect(paid()).toBe(0);
@@ -368,33 +368,36 @@ test('Stage 1 shape (11 images, S01–S10): each scenario scored as soon as its 
   expect(s05).toBeGreaterThan(lines.findIndex((l) => l.startsWith('RRE_PAID_REQUEST') && l.includes('S05-overlap-2')));
 });
 
-test('Stage 1 (run 58) is consumed and recorded; the committed Stage 2 authorisation is exactly S11 + S12, cap USD 0.15 within the remaining USD 0.473161', () => {
+test('Stage 1 (run 58) and Stage 2 (run 60) are consumed and recorded; no active authorisation remains; USD 0.430084 left of USD 1', () => {
   const real = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
-  expect(real.consumed_authorizations.map((a: { id: string }) => a.id)).toEqual(['cap-2026-11-30-1', 'bench-2026-11-30-1', 'bench-s1-2026-11-30-1']);
+  expect(real.consumed_authorizations.map((a: { id: string }) => a.id)).toEqual(['cap-2026-11-30-1', 'bench-2026-11-30-1', 'bench-s1-2026-11-30-1', 'bench-s2-2026-11-30-1']);
   const s1 = real.runs.find((r: { authorization: string }) => r.authorization === 'bench-s1-2026-11-30-1');
   expect(s1).toMatchObject({ run: 'https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46404355164', commit: '8aa5c8c77a1b2815aef8921dda1e905df2905084',
     calls: 11, successful_calls: 11, actual_usd: 0.231234, technical_result: 'PASS', stage_accuracy: 'PASS', accuracy_result: 'INCOMPLETE', critical_failures: 0 });
-  expect(real.active_authorization).toEqual({ id: 'bench-s2-2026-11-30-1', mode: 'benchmark', stage: 'Stage 2 of 2 (S11-S12); reuses the 11 preserved Stage 1 answers', cap_usd: 0.15,
-    images: ['images/S11-naira-dates-1.png', 'images/S12-edited-forwarded-1.png'] });
-  expect(ledgerPermission(real, 'benchmark')).toEqual({ ok: true, authorization: 'bench-s2-2026-11-30-1', cap: 0.15, images: real.active_authorization.images, committed: 0.526839, remaining: 0.473161 });
-  const worst = (e: number) => (Math.ceil(e * 1.25) + 256) * 3e-6 + 3000 * 15e-6;
-  expect(largestStage([worst(4095), worst(4095)], 0.15)).toEqual({ images: 2, worst_usd: 0.12225 }); // S11/S12 are 1082x2402 like S01 (estimate 4095)
-  expect(+(0.526839 + 0.15).toFixed(6)).toBeLessThan(1); // even a fully spent cap stays inside the USD 1 budget
+  const s2 = real.runs.find((r: { authorization: string }) => r.authorization === 'bench-s2-2026-11-30-1');
+  expect(s2).toMatchObject({ run: 'https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46409673990', commit: '1518b286164bbef85daaf82ca080608e5a8e76b0',
+    calls: 2, successful_calls: 2, actual_usd: 0.043077, technical_result: 'PASS', accuracy_result: 'PASS', benchmark_complete: true, scenarios_scored: 12, critical_failures: 0 });
+  expect(real.active_authorization).toBeNull();
+  expect(ledgerPermission(real, 'benchmark')).toMatchObject({ ok: false, reason: 'no active authorisation in the ledger', committed: 0.569916, remaining: 0.430084 });
+  expect(ledgerPermission(real, 'capability')).toMatchObject({ ok: false });
 });
 
 const REAL_CP = `${DIR}results/checkpoints`;
-test('the 11 preserved run-58 answers reproduce the Stage 1 score offline: 10/10 PASS, 0 critical, 1 fidelity (skin tone, flagged), 5 to review, 2 missing', () => {
-  const recs = parseCheckpoints(readFileSync(`${REAL_CP}/bench-s1-2026-11-30-1-run46404355164.jsonl`, 'utf8'));
-  expect(recs).toHaveLength(11);
-  expect(recs.every((r: { status: string; run_id: string }) => r.status === 'OK' && r.run_id === '46404355164')).toBe(true);
-  const r = scoreCheckpoints(recs);
-  expect(r).toMatchObject({ accuracy_result: 'INCOMPLETE', scenarios_scored: 10, scenarios_missing: 2, scenarios_invalid: 0, critical_failures: 0, fidelity_errors: 1, messages_requiring_review: 5, rejected_records: [] });
-  expect(r.results.filter((x: { status: string }) => x.status === 'PASS')).toHaveLength(10);
-  expect(r.results.filter((x: { status: string }) => x.status === 'MISSING').map((x: { scenario: string }) => x.scenario)).toEqual(['S11-naira-dates', 'S12-edited-forwarded']);
+const stage1Only = () => { const d = tmp('rre-s1-'); writeFileSync(join(d, 's1.jsonl'), readFileSync(`${REAL_CP}/bench-s1-2026-11-30-1-run46404355164.jsonl`)); return d; };
+test('the preserved answers reproduce both CI scores offline: run 58 alone = 10/10 PASS, INCOMPLETE; all 13 answers = full benchmark PASS 12/12', () => {
+  const s1 = parseCheckpoints(readFileSync(`${REAL_CP}/bench-s1-2026-11-30-1-run46404355164.jsonl`, 'utf8'));
+  const s2 = parseCheckpoints(readFileSync(`${REAL_CP}/bench-s2-2026-11-30-1-run46409673990.jsonl`, 'utf8'));
+  expect(s1).toHaveLength(11); expect(s2).toHaveLength(2);
+  expect([...s1, ...s2].every((r: { status: string }) => r.status === 'OK')).toBe(true);
+  const r1 = scoreCheckpoints(s1);
+  expect(r1).toMatchObject({ accuracy_result: 'INCOMPLETE', scenarios_scored: 10, scenarios_missing: 2, critical_failures: 0, fidelity_errors: 1, messages_requiring_review: 5, rejected_records: [] });
+  const all = scoreCheckpoints([...s1, ...s2]);
+  expect(all).toMatchObject({ accuracy_result: 'PASS', scenarios_scored: 12, scenarios_missing: 0, scenarios_invalid: 0, critical_failures: 0, fidelity_errors: 1, messages_requiring_review: 5, rejected_records: [] });
+  expect(all.results.every((x: { status: string }) => x.status === 'PASS')).toBe(true);
 });
 
 test('Stage 2 shape with the REAL preserved Stage 1 answers: only S11 and S12 are requested; the full benchmark is scored over all 12 scenarios', async () => {
-  const r = await run('benchmark', { ledger: ledger({ id: 'bench-s2-test', cap: 0.15, images: ['images/S11-naira-dates-1.png', 'images/S12-edited-forwarded-1.png'] }), prevDir: REAL_CP });
+  const r = await run('benchmark', { ledger: ledger({ id: 'bench-s2-test', cap: 0.15, images: ['images/S11-naira-dates-1.png', 'images/S12-edited-forwarded-1.png'] }), prevDir: stage1Only() });
   expect(r.code, r.out).toBe(0);
   expect(paid()).toBe(2);
   const rec = record(r.out);

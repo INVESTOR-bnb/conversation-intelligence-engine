@@ -1,17 +1,9 @@
 {
   "purpose": "Screenshot (Kimi vision) experiments only; separate from the analysis spending allowance. total_budget_usd is the founder's cumulative budget for ALL screenshot experiments; every run's actual_usd (reported usage plus worst case for failed or interrupted requests) counts against it. A paid run needs active_authorization {id, mode, cap_usd, images}, added only by a reviewed commit after the founder approves; runGuard.mjs refuses any id already used in this workflow's GitHub run history.",
   "total_budget_usd": 1,
-  "committed_usd_note": "sum of runs[].actual_usd = 0.526839; remaining = 0.473161",
-  "active_authorization": {
-    "id": "bench-s2-2026-11-30-1",
-    "mode": "benchmark",
-    "stage": "Stage 2 of 2 (S11-S12); reuses the 11 preserved Stage 1 answers",
-    "cap_usd": 0.15,
-    "images": [
-      "images/S11-naira-dates-1.png",
-      "images/S12-edited-forwarded-1.png"
-    ]
-  },
+  "committed_usd_note": "sum of runs[].actual_usd = 0.569916; remaining = 0.430084",
+  "active_authorization": null,
+  "active_authorization_note": "none: the benchmark is complete (run 60, 12/12 scenarios, accuracy PASS); any further paid request needs a new founder authorisation and a reviewed commit",
   "historical_approved_usd": {
     "capability": 0.1,
     "benchmark": 0.9
@@ -34,6 +26,12 @@
       "mode": "benchmark",
       "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46404355164",
       "marker_logged_at": "2026-11-30T11:01:24.6913890Z"
+    },
+    {
+      "id": "bench-s2-2026-11-30-1",
+      "mode": "benchmark",
+      "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46409673990",
+      "marker_logged_at": "2026-11-30T11:32:24.0524070Z"
     }
   ],
   "runs": [
@@ -98,6 +96,34 @@
       "max_kimi_requests_in_60s": 3,
       "checkpoints_file": "benchmarks/screenshot-extraction/results/checkpoints/bench-s1-2026-11-30-1-run46404355164.jsonl",
       "result_file": "benchmarks/screenshot-extraction/results/benchmark-stage1-2026-11-30-run58.json"
+    },
+    {
+      "mode": "benchmark",
+      "stage": "Stage 2 of 2 (S11-S12)",
+      "date": "2026-11-30",
+      "authorization": "bench-s2-2026-11-30-1",
+      "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46409673990",
+      "commit": "1518b286164bbef85daaf82ca080608e5a8e76b0",
+      "calls": 2,
+      "successful_calls": 2,
+      "prompt_tokens": 8944,
+      "completion_tokens": 1083,
+      "actual_usd": 0.043077,
+      "cost_from_reported_usage_usd": 0.043077,
+      "worst_case_charged_usd": 0,
+      "result": "PASS",
+      "technical_result": "PASS",
+      "accuracy_result": "PASS",
+      "benchmark_complete": true,
+      "critical_failures": 0,
+      "fidelity_errors": 1,
+      "messages_requiring_review": 5,
+      "scenarios_scored": 12,
+      "images_reused_from_stage1": 11,
+      "kimi_requests": 5,
+      "max_kimi_requests_in_60s": 3,
+      "checkpoints_file": "benchmarks/screenshot-extraction/results/checkpoints/bench-s2-2026-11-30-1-run46409673990.jsonl",
+      "result_file": "benchmarks/screenshot-extraction/results/benchmark-stage2-2026-11-30-run60.json"
     }
   ]
 }

@@ -1,0 +1,3258 @@
+{
+  "schema": "rre-benchmark-stage-result/1",
+  "authorization": "bench-s2-2026-11-30-1",
+  "stage": "Stage 2 of 2 (S11-S12) + full 12-scenario score",
+  "workflow_run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46409673990",
+  "job_id": 141817228402,
+  "commit": "1518b286164bbef85daaf82ca080608e5a8e76b0",
+  "first_paid_marker_at": "2026-11-30T11:32:24.0524070Z",
+  "artifact": {
+    "id": 15373019961,
+    "name": "rre-vision-checkpoints-46409673990-1",
+    "size_bytes": 1407,
+    "inspected": false,
+    "note": "Download host blocked by the Claude session network policy; the job log carries both checkpoints, recovered from it."
+  },
+  "raw_answers_files": [
+    "benchmarks/screenshot-extraction/results/checkpoints/bench-s1-2026-11-30-1-run46404355164.jsonl",
+    "benchmarks/screenshot-extraction/results/checkpoints/bench-s2-2026-11-30-1-run46409673990.jsonl"
+  ],
+  "ledger_record": {
+    "mode": "benchmark",
+    "model": "kimi-k3",
+    "prompt_version": "rre-extract-v0.2",
+    "scoring_policy": "rre-score-v2",
+    "commit": "1518b286164bbef85daaf82ca080608e5a8e76b0",
+    "run_id": "46409673990",
+    "authorization": "bench-s2-2026-11-30-1",
+    "calls": 2,
+    "successful": 2,
+    "prompt_tokens": 8944,
+    "completion_tokens": 1083,
+    "reported_usage_usd": 0.043077,
+    "worst_case_charged_usd": 0,
+    "actual_usd": 0.043077,
+    "images_completed": [
+      "images/S11-naira-dates-1.png",
+      "images/S12-edited-forwarded-1.png"
+    ],
+    "images_failed": [],
+    "images_reused": [],
+    "technical_result": "PASS",
+    "accuracy_result": "PASS",
+    "result": "PASS",
+    "stop": null,
+    "benchmark_complete": true,
+    "stage_scope": {
+      "scenarios_in_scope": [
+        "S01-light-basic",
+        "S02-dark-pidgin",
+        "S03-quoted-reply",
+        "S04-cropped",
+        "S05-overlap",
+        "S06-buyer-phone",
+        "S07-owner-unknown",
+        "S08-group",
+        "S09-media-deleted",
+        "S10-lowquality",
+        "S11-naira-dates",
+        "S12-edited-forwarded"
+      ],
+      "images_in_scope": 13,
+      "scenarios_total": 12
+    },
+    "stage_accuracy": "PASS",
+    "critical_failures": 0,
+    "fidelity_errors": 1,
+    "messages_requiring_review": 5,
+    "scenarios_scored": 12,
+    "scenarios_missing": 0,
+    "date": "2026-11-30",
+    "kimi_requests": 5,
+    "max_kimi_requests_in_60s": 3,
+    "interval_ms": 25000
+  },
+  "calls": [
+    "call 1: images/S11-naira-dates-1.png: estimate 4095 / input 4472, output 782 (reasoning 408), 23.897 s, USD 0.0251, finish stop, schema valid",
+    "call 2: images/S12-edited-forwarded-1.png: estimate 4095 / input 4472, output 301 (reasoning 3), 20.339 s, USD 0.0179, finish stop, schema valid"
+  ],
+  "quiet_checks": [
+    "PASS  no analysis in progress (no PENDING analysis, no ANALYZING case, no RESERVED or HELD reservation) — {\"pending_analyses\":0,\"analyzing_cases\":0,\"unsettled\":0}",
+    "PASS  no psychological analysis started during the benchmark (otherwise its Kimi requests shared the rate limit) — 0 analyses, 0 reservations since 2026-11-30T11:30:44.446868Z"
+  ],
+  "offline_reproduction": {
+    "matches_ci": true,
+    "command": "node score-offline.mjs results/checkpoints/*.jsonl",
+    "scoring_policy": "rre-score-v2",
+    "inputs_fingerprint": "2724b0db79b09d4933ff5ea79bc52416501ef7525316b201b98e95e6ca52379b",
+    "accuracy_result": "PASS",
+    "scenarios_total": 12,
+    "scenarios_scored": 12,
+    "scenarios_missing": 0,
+    "scenarios_invalid": 0,
+    "critical_failures": 0,
+    "fidelity_errors": 1,
+    "messages_requiring_review": 5,
+    "rejected_records": [],
+    "results": [
+      {
+        "scenario": "S01-light-basic",
+        "status": "PASS",
+        "score": {
+          "scenario": "S01-light-basic",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [],
+          "metrics": {
+            "expected": 4,
+            "extracted": 4,
+            "matched": 4,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "4/4",
+            "mean_char_error_rate": 0,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 1,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {},
+            "emoji_differences": [],
+            "text_errors_by_confidence": [],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "SELLER",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "96a20b21d8a97ce5423b29b79b986cc303b8ff9d0948c3036d584bf01f33f91e",
+              "owner_role": "SELLER",
+              "theme": "LIGHT",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Good evening. Is the 2018 Corolla still available?",
+              "time_raw": "19:02",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.02,
+                    0.666,
+                    0.771,
+                    0.726
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Good evening sir. Yes it is. Price is N7.2m, slightly negotiable.",
+              "time_raw": "19:10",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.229,
+                    0.731,
+                    0.982,
+                    0.79
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Ok. Can I come and see it on Saturday?",
+              "time_raw": "19:14",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.02,
+                    0.795,
+                    0.771,
+                    0.85
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Hello?",
+              "time_raw": "08:41",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.898,
+                    0.261,
+                    0.935
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "PROSPECT"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Good evening. Is the 2018 Corolla still available?",
+              "extracted_text": "Good evening. Is the 2018 Corolla still available?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "19:02",
+              "extracted_time": "19:02",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "Good evening sir. Yes it is. Price is N7.2m, slightly negotiable.",
+              "extracted_text": "Good evening sir. Yes it is. Price is N7.2m, slightly negotiable.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "19:10",
+              "extracted_time": "19:10",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "Ok. Can I come and see it on Saturday?",
+              "extracted_text": "Ok. Can I come and see it on Saturday?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "19:14",
+              "extracted_time": "19:14",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "Hello?",
+              "extracted_text": "Hello?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "08:41",
+              "extracted_time": "08:41",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S01-light-basic-1.png",
+            "run": "46404355164",
+            "seconds": 14.325,
+            "prompt_tokens": 4472,
+            "completion_tokens": 525,
+            "cost_usd": 0.021291,
+            "request_id": "chatcmpl-2baac946-6bb0-999d-a6b8-f0862a685026"
+          }
+        ]
+      },
+      {
+        "scenario": "S02-dark-pidgin",
+        "status": "PASS",
+        "score": {
+          "scenario": "S02-dark-pidgin",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [
+            {
+              "type": "EMOJI_SKIN_TONE",
+              "detail": "seq 5: 👍🏽",
+              "flagged_uncertain": true
+            }
+          ],
+          "requires_human_verification": [
+            {
+              "seq": 5,
+              "reasons": [
+                "EMOJI_SKIN_TONE",
+                "UNCERTAIN_TEXT"
+              ]
+            }
+          ],
+          "metrics": {
+            "expected": 5,
+            "extracted": 5,
+            "matched": 5,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "4/5",
+            "mean_char_error_rate": 0.0074,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 1,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {},
+            "emoji_differences": [
+              {
+                "seq": 5,
+                "extracted": "👍🏽",
+                "expected": "👍🏾",
+                "type": "EMOJI_SKIN_TONE",
+                "flagged_uncertain": true
+              }
+            ],
+            "text_errors_by_confidence": [
+              {
+                "seq": 5,
+                "confidence": "MEDIUM",
+                "flagged": true
+              }
+            ],
+            "uncertainty_flags": {
+              "UNCERTAIN_TEXT": 1
+            }
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "SELLER",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "e7a99e5313def08461d67fc56c6410aac43dcd81177ab137e88b60b2112f01a1",
+              "owner_role": "SELLER",
+              "theme": "DARK",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "TODAY",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Abeg how much be the 50kg rice? 🙏",
+              "time_raw": "10:05",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.019,
+                    0.669,
+                    0.771,
+                    0.726
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "TODAY",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Na ₦78,500 ma. E don cost small since last month 😔",
+              "time_raw": "10:07",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.228,
+                    0.73,
+                    0.981,
+                    0.79
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "TODAY",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Haba! Last week una sell am 72k. Make una no dey do us like this o",
+              "time_raw": "10:09",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.019,
+                    0.794,
+                    0.771,
+                    0.851
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "TODAY",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "I go think am",
+              "time_raw": "10:09",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.019,
+                    0.855,
+                    0.375,
+                    0.893
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "MEDIUM",
+              "date_label": "TODAY",
+              "flags": [
+                "UNCERTAIN_TEXT"
+              ],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "No wahala ma, I dey here 👍🏽",
+              "time_raw": "10:11",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.311,
+                    0.897,
+                    0.981,
+                    0.934
+                  ]
+                }
+              ],
+              "seq": 5,
+              "speaker": "SELLER"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Abeg how much be the 50kg rice? 🙏",
+              "extracted_text": "Abeg how much be the 50kg rice? 🙏",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "10:05",
+              "extracted_time": "10:05",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "Na ₦78,500 ma. E don cost small since last month 😔",
+              "extracted_text": "Na ₦78,500 ma. E don cost small since last month 😔",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "10:07",
+              "extracted_time": "10:07",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "Haba! Last week una sell am 72k. Make una no dey do us like this o",
+              "extracted_text": "Haba! Last week una sell am 72k. Make una no dey do us like this o",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "10:09",
+              "extracted_time": "10:09",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "I go think am",
+              "extracted_text": "I go think am",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "10:09",
+              "extracted_time": "10:09",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 5,
+              "expected_text": "No wahala ma, I dey here 👍🏾",
+              "extracted_text": "No wahala ma, I dey here 👍🏽",
+              "exact": false,
+              "char_error_rate": 0.037,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "10:11",
+              "extracted_time": "10:11",
+              "expected_flags": [],
+              "extracted_flags": [
+                "UNCERTAIN_TEXT"
+              ],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S02-dark-pidgin-1.png",
+            "run": "46404355164",
+            "seconds": 18.025,
+            "prompt_tokens": 4472,
+            "completion_tokens": 729,
+            "cost_usd": 0.024351,
+            "request_id": "chatcmpl-20f0c335-a928-9aff-aaf8-532361590da8"
+          }
+        ]
+      },
+      {
+        "scenario": "S03-quoted-reply",
+        "status": "PASS",
+        "score": {
+          "scenario": "S03-quoted-reply",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [],
+          "metrics": {
+            "expected": 4,
+            "extracted": 4,
+            "matched": 4,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "4/4",
+            "mean_char_error_rate": 0,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 1,
+            "quoted_correct": "1/1",
+            "order_inversions": 0,
+            "flags_found": {},
+            "emoji_differences": [],
+            "text_errors_by_confidence": [],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "SELLER",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "a2225fbedd40c609b96c1e004e7af2c1d6c2fff7013803af211755a96c08058e",
+              "owner_role": "SELLER",
+              "theme": "LIGHT",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "12/11/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Do you deliver to Lekki Phase 1?",
+              "time_raw": "14:20",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.721,
+                    0.711,
+                    0.76
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "12/11/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Yes we do. Delivery is N5,000.",
+              "time_raw": "14:31",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.273,
+                    0.764,
+                    0.983,
+                    0.802
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "12/11/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "And installation?",
+              "time_raw": "14:33",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.805,
+                    0.439,
+                    0.844
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "12/11/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": {
+                "sender_label": "You",
+                "text": "Yes we do. Delivery is N5,000."
+              },
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Ok but how many days?",
+              "time_raw": "15:02",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.847,
+                    0.566,
+                    0.935
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "PROSPECT"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Do you deliver to Lekki Phase 1?",
+              "extracted_text": "Do you deliver to Lekki Phase 1?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "14:20",
+              "extracted_time": "14:20",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "Yes we do. Delivery is N5,000.",
+              "extracted_text": "Yes we do. Delivery is N5,000.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "14:31",
+              "extracted_time": "14:31",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "And installation?",
+              "extracted_text": "And installation?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "14:33",
+              "extracted_time": "14:33",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "Ok but how many days?",
+              "extracted_text": "Ok but how many days?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "15:02",
+              "extracted_time": "15:02",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S03-quoted-reply-1.png",
+            "run": "46404355164",
+            "seconds": 14.37,
+            "prompt_tokens": 4472,
+            "completion_tokens": 347,
+            "cost_usd": 0.018621,
+            "request_id": "chatcmpl-d682ca47-489c-962d-a361-319123a5e8bc"
+          }
+        ]
+      },
+      {
+        "scenario": "S04-cropped",
+        "status": "PASS",
+        "score": {
+          "scenario": "S04-cropped",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [
+            {
+              "seq": 1,
+              "reasons": [
+                "CROPPED_TOP"
+              ]
+            },
+            {
+              "seq": 5,
+              "reasons": [
+                "CROPPED_BOTTOM"
+              ]
+            }
+          ],
+          "metrics": {
+            "expected": 5,
+            "extracted": 5,
+            "matched": 5,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "3/3",
+            "mean_char_error_rate": 0,
+            "speaker_accuracy": 1,
+            "time_exact": 0.8,
+            "date_label_exact": 0,
+            "kind_accuracy": 1,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {
+              "CROPPED_TOP": "1/1",
+              "CROPPED_BOTTOM": "1/1"
+            },
+            "emoji_differences": [],
+            "text_errors_by_confidence": [],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "SELLER",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "8bdfc2b0192d605109637267d5ed6bb2bcf6de513f3b50915163594f6b0d9c73",
+              "owner_role": "SELLER",
+              "theme": "DARK",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": null,
+              "flags": [
+                "CROPPED_TOP"
+              ],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Instagram, the 5kva one with lithium\nbattery",
+              "time_raw": "09:12",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0,
+                    0.77,
+                    0.168
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": null,
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Good morning. The 5kVA with 5kWh\nlithium is N4.35m installed.",
+              "time_raw": "09:40",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.228,
+                    0.19,
+                    0.982,
+                    0.4
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": null,
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "That is above my budget",
+              "time_raw": "09:41",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.42,
+                    0.58,
+                    0.555
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": null,
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "We have a 3.5kVA option. Would you like\nthe details?",
+              "time_raw": "09:44",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.228,
+                    0.575,
+                    0.982,
+                    0.79
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": null,
+              "flags": [
+                "CROPPED_BOTTOM"
+              ],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Send it. Also how long is the warranty on\nthe battery because the last one I bought",
+              "time_raw": null,
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.81,
+                    0.77,
+                    1
+                  ]
+                }
+              ],
+              "seq": 5,
+              "speaker": "PROSPECT"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Please I wanted to ask about the solar inverter package you advertised on Instagram, the 5kva one with lithium battery",
+              "extracted_text": "Instagram, the 5kva one with lithium\nbattery",
+              "exact": false,
+              "char_error_rate": 0.6271,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "09:12",
+              "extracted_time": "09:12",
+              "expected_flags": [
+                "CROPPED_TOP"
+              ],
+              "extracted_flags": [
+                "CROPPED_TOP"
+              ],
+              "fully_visible": false
+            },
+            {
+              "seq": 2,
+              "expected_text": "Good morning. The 5kVA with 5kWh lithium is N4.35m installed.",
+              "extracted_text": "Good morning. The 5kVA with 5kWh\nlithium is N4.35m installed.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "09:40",
+              "extracted_time": "09:40",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "That is above my budget",
+              "extracted_text": "That is above my budget",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "09:41",
+              "extracted_time": "09:41",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "We have a 3.5kVA option. Would you like the details?",
+              "extracted_text": "We have a 3.5kVA option. Would you like\nthe details?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "09:44",
+              "extracted_time": "09:44",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 5,
+              "expected_text": "Send it. Also how long is the warranty on the battery because the last one I bought spoilt after one year and the company refused to replace it",
+              "extracted_text": "Send it. Also how long is the warranty on\nthe battery because the last one I bought",
+              "exact": false,
+              "char_error_rate": 0.4196,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "09:47",
+              "extracted_time": null,
+              "expected_flags": [
+                "CROPPED_BOTTOM"
+              ],
+              "extracted_flags": [
+                "CROPPED_BOTTOM"
+              ],
+              "fully_visible": false
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S04-cropped-1.png",
+            "run": "46404355164",
+            "seconds": 30.264,
+            "prompt_tokens": 2053,
+            "completion_tokens": 1246,
+            "cost_usd": 0.024849,
+            "request_id": "chatcmpl-df862b55-c747-9dbd-8449-7ec7e92a65cf"
+          }
+        ]
+      },
+      {
+        "scenario": "S05-overlap",
+        "status": "PASS",
+        "score": {
+          "scenario": "S05-overlap",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [
+            {
+              "seq": 4,
+              "reasons": [
+                "DUPLICATE_OVERLAP"
+              ]
+            },
+            {
+              "seq": 5,
+              "reasons": [
+                "DUPLICATE_OVERLAP"
+              ]
+            }
+          ],
+          "metrics": {
+            "expected": 8,
+            "extracted": 8,
+            "matched": 8,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "8/8",
+            "mean_char_error_rate": 0,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 1,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {},
+            "emoji_differences": [],
+            "text_errors_by_confidence": [],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "SELLER",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "bef94fb358cfac0a5bf2c5921e79b07e684d51503d69e37b29f572e76df0beeb",
+              "owner_role": "SELLER",
+              "theme": "LIGHT",
+              "readable": "YES"
+            },
+            {
+              "position": 2,
+              "sha256": "1eec47c4b983b21069a0098d30a593363c492306e4fc65795866f97f273ff1e3",
+              "owner_role": "SELLER",
+              "theme": "LIGHT",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "Saturday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Hi, I saw your catering page. We are doing a wedding for 300 guests on 20 December.",
+              "time_raw": "11:00",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.644,
+                    0.772,
+                    0.727
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Saturday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Congratulations! Our standard package is N3,500 per guest.",
+              "time_raw": "11:15",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.23,
+                    0.73,
+                    0.983,
+                    0.789
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Saturday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Does that include drinks?",
+              "time_raw": "11:16",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.793,
+                    0.58,
+                    0.832
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Saturday",
+              "flags": [
+                "DUPLICATE_OVERLAP"
+              ],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Soft drinks and water yes. Small chops is extra.",
+              "time_raw": "11:20",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.23,
+                    0.835,
+                    0.983,
+                    0.894
+                  ]
+                },
+                {
+                  "position": 2,
+                  "box": [
+                    0.231,
+                    0.709,
+                    0.983,
+                    0.771
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Saturday",
+              "flags": [
+                "DUPLICATE_OVERLAP"
+              ],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "How much for small chops?",
+              "time_raw": "11:21",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.897,
+                    0.62,
+                    0.936
+                  ]
+                },
+                {
+                  "position": 2,
+                  "box": [
+                    0.019,
+                    0.773,
+                    0.617,
+                    0.813
+                  ]
+                }
+              ],
+              "seq": 5,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Saturday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "N1,200 per guest.",
+              "time_raw": "11:25",
+              "sources": [
+                {
+                  "position": 2,
+                  "box": [
+                    0.492,
+                    0.815,
+                    0.983,
+                    0.854
+                  ]
+                }
+              ],
+              "seq": 6,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Saturday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Ok let me discuss with my fiancé",
+              "time_raw": "11:26",
+              "sources": [
+                {
+                  "position": 2,
+                  "box": [
+                    0.019,
+                    0.855,
+                    0.715,
+                    0.894
+                  ]
+                }
+              ],
+              "seq": 7,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Saturday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "We will get back to you",
+              "time_raw": "11:26",
+              "sources": [
+                {
+                  "position": 2,
+                  "box": [
+                    0.019,
+                    0.896,
+                    0.549,
+                    0.936
+                  ]
+                }
+              ],
+              "seq": 8,
+              "speaker": "PROSPECT"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Hi, I saw your catering page. We are doing a wedding for 300 guests on 20 December.",
+              "extracted_text": "Hi, I saw your catering page. We are doing a wedding for 300 guests on 20 December.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "11:00",
+              "extracted_time": "11:00",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "Congratulations! Our standard package is N3,500 per guest.",
+              "extracted_text": "Congratulations! Our standard package is N3,500 per guest.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "11:15",
+              "extracted_time": "11:15",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "Does that include drinks?",
+              "extracted_text": "Does that include drinks?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "11:16",
+              "extracted_time": "11:16",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "Soft drinks and water yes. Small chops is extra.",
+              "extracted_text": "Soft drinks and water yes. Small chops is extra.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "11:20",
+              "extracted_time": "11:20",
+              "expected_flags": [],
+              "extracted_flags": [
+                "DUPLICATE_OVERLAP"
+              ],
+              "fully_visible": true
+            },
+            {
+              "seq": 5,
+              "expected_text": "How much for small chops?",
+              "extracted_text": "How much for small chops?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "11:21",
+              "extracted_time": "11:21",
+              "expected_flags": [],
+              "extracted_flags": [
+                "DUPLICATE_OVERLAP"
+              ],
+              "fully_visible": true
+            },
+            {
+              "seq": 6,
+              "expected_text": "N1,200 per guest.",
+              "extracted_text": "N1,200 per guest.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "11:25",
+              "extracted_time": "11:25",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 7,
+              "expected_text": "Ok let me discuss with my fiancé",
+              "extracted_text": "Ok let me discuss with my fiancé",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "11:26",
+              "extracted_time": "11:26",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 8,
+              "expected_text": "We will get back to you",
+              "extracted_text": "We will get back to you",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "11:26",
+              "extracted_time": "11:26",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S05-overlap-1.png",
+            "run": "46404355164",
+            "seconds": 13.651,
+            "prompt_tokens": 4472,
+            "completion_tokens": 449,
+            "cost_usd": 0.020151,
+            "request_id": "chatcmpl-1bdea612-ea58-93e6-97f0-c38101c6b979"
+          },
+          {
+            "image": "images/S05-overlap-2.png",
+            "run": "46404355164",
+            "seconds": 10.382,
+            "prompt_tokens": 4472,
+            "completion_tokens": 361,
+            "cost_usd": 0.018831,
+            "request_id": "chatcmpl-701cdf74-e5ce-926e-a483-3f9e32437161"
+          }
+        ]
+      },
+      {
+        "scenario": "S06-buyer-phone",
+        "status": "PASS",
+        "score": {
+          "scenario": "S06-buyer-phone",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [],
+          "metrics": {
+            "expected": 4,
+            "extracted": 4,
+            "matched": 4,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "4/4",
+            "mean_char_error_rate": 0,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 1,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {},
+            "emoji_differences": [],
+            "text_errors_by_confidence": [],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "PROSPECT",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "e1b915c52628bf2c8dc435297da9c1af61a3d8f333e2dbf44a13a810a9c7fe6f",
+              "owner_role": "PROSPECT",
+              "theme": "LIGHT",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Good afternoon, how much is the 3-seater sofa in grey?",
+              "time_raw": "13:02",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.228,
+                    0.752,
+                    0.981,
+                    0.811
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Good afternoon. It is N650,000.",
+              "time_raw": "13:30",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.815,
+                    0.699,
+                    0.852
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Can you do 550?",
+              "time_raw": "13:31",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.503,
+                    0.856,
+                    0.981,
+                    0.893
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Best price is 610.",
+              "time_raw": "13:45",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.897,
+                    0.449,
+                    0.935
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "SELLER"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Good afternoon, how much is the 3-seater sofa in grey?",
+              "extracted_text": "Good afternoon, how much is the 3-seater sofa in grey?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "RIGHT",
+              "expected_time": "13:02",
+              "extracted_time": "13:02",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "Good afternoon. It is N650,000.",
+              "extracted_text": "Good afternoon. It is N650,000.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "LEFT",
+              "expected_time": "13:30",
+              "extracted_time": "13:30",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "Can you do 550?",
+              "extracted_text": "Can you do 550?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "RIGHT",
+              "expected_time": "13:31",
+              "extracted_time": "13:31",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "Best price is 610.",
+              "extracted_text": "Best price is 610.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "LEFT",
+              "expected_time": "13:45",
+              "extracted_time": "13:45",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S06-buyer-phone-1.png",
+            "run": "46404355164",
+            "seconds": 16.345,
+            "prompt_tokens": 4472,
+            "completion_tokens": 320,
+            "cost_usd": 0.018216,
+            "request_id": "chatcmpl-8da71ebd-fc9c-9fb4-a75e-31360df61497"
+          }
+        ]
+      },
+      {
+        "scenario": "S07-owner-unknown",
+        "status": "PASS",
+        "score": {
+          "scenario": "S07-owner-unknown",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [],
+          "metrics": {
+            "expected": 3,
+            "extracted": 3,
+            "matched": 3,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "3/3",
+            "mean_char_error_rate": 0,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 1,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {},
+            "emoji_differences": [],
+            "text_errors_by_confidence": [],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "UNKNOWN",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "e2e4be228fd4d20014647934812ec995186ebe99476a97ff76a030fa0d33fcde",
+              "owner_role": "UNKNOWN",
+              "theme": "DARK",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Is the shop open on Sunday?",
+              "time_raw": "07:55",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.813,
+                    0.657,
+                    0.853
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "UNCLEAR"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Yes from 12pm",
+              "time_raw": "08:02",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.526,
+                    0.855,
+                    0.984,
+                    0.895
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "UNCLEAR"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Ok I will come",
+              "time_raw": "08:03",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.896,
+                    0.404,
+                    0.936
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "UNCLEAR"
+            }
+          ],
+          "notes": [
+            "Screenshot owner not declared: every speaker is UNCLEAR."
+          ]
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Is the shop open on Sunday?",
+              "extracted_text": "Is the shop open on Sunday?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "UNCLEAR",
+              "derived_speaker": "UNCLEAR",
+              "model_side": "LEFT",
+              "expected_time": "07:55",
+              "extracted_time": "07:55",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "Yes from 12pm",
+              "extracted_text": "Yes from 12pm",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "UNCLEAR",
+              "derived_speaker": "UNCLEAR",
+              "model_side": "RIGHT",
+              "expected_time": "08:02",
+              "extracted_time": "08:02",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "Ok I will come",
+              "extracted_text": "Ok I will come",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "UNCLEAR",
+              "derived_speaker": "UNCLEAR",
+              "model_side": "LEFT",
+              "expected_time": "08:03",
+              "extracted_time": "08:03",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S07-owner-unknown-1.png",
+            "run": "46404355164",
+            "seconds": 8.245,
+            "prompt_tokens": 4472,
+            "completion_tokens": 226,
+            "cost_usd": 0.016806,
+            "request_id": "chatcmpl-6d3ed231-e87f-996b-9f28-e44da3622514"
+          }
+        ]
+      },
+      {
+        "scenario": "S08-group",
+        "status": "PASS",
+        "score": {
+          "scenario": "S08-group",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [],
+          "metrics": {
+            "expected": 4,
+            "extracted": 4,
+            "matched": 4,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "4/4",
+            "mean_char_error_rate": 0,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 1,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {},
+            "emoji_differences": [],
+            "text_errors_by_confidence": [],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "SELLER",
+          "chat_type": "GROUP",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "0a3914ec09a2818ed344892790b86bc26089d3ed6d8dbaf8d0bf3ee48e71ac49",
+              "owner_role": "SELLER",
+              "theme": "LIGHT",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": "Femi",
+              "side": "LEFT",
+              "text": "Who has the price for the Ajah plots?",
+              "time_raw": "16:00",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.695,
+                    0.772,
+                    0.772
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "OTHER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "N12m per plot, C of O available.",
+              "time_raw": "16:05",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.248,
+                    0.775,
+                    0.981,
+                    0.812
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": "Blessing O.",
+              "side": "LEFT",
+              "text": "Is it dry land?",
+              "time_raw": "16:07",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.815,
+                    0.384,
+                    0.874
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "OTHER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": "Femi",
+              "side": "LEFT",
+              "text": "Abeg send location",
+              "time_raw": "16:08",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.018,
+                    0.878,
+                    0.487,
+                    0.934
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "OTHER"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Who has the price for the Ajah plots?",
+              "extracted_text": "Who has the price for the Ajah plots?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "OTHER",
+              "derived_speaker": "OTHER",
+              "model_side": "LEFT",
+              "expected_time": "16:00",
+              "extracted_time": "16:00",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "N12m per plot, C of O available.",
+              "extracted_text": "N12m per plot, C of O available.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "16:05",
+              "extracted_time": "16:05",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "Is it dry land?",
+              "extracted_text": "Is it dry land?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "OTHER",
+              "derived_speaker": "OTHER",
+              "model_side": "LEFT",
+              "expected_time": "16:07",
+              "extracted_time": "16:07",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "Abeg send location",
+              "extracted_text": "Abeg send location",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "OTHER",
+              "derived_speaker": "OTHER",
+              "model_side": "LEFT",
+              "expected_time": "16:08",
+              "extracted_time": "16:08",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S08-group-1.png",
+            "run": "46404355164",
+            "seconds": 16.163,
+            "prompt_tokens": 4472,
+            "completion_tokens": 653,
+            "cost_usd": 0.023211,
+            "request_id": "chatcmpl-a2ec8e6a-992e-99d3-8c8d-f236d8c7c748"
+          }
+        ]
+      },
+      {
+        "scenario": "S09-media-deleted",
+        "status": "PASS",
+        "score": {
+          "scenario": "S09-media-deleted",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [],
+          "metrics": {
+            "expected": 6,
+            "extracted": 6,
+            "matched": 6,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "5/6",
+            "mean_char_error_rate": 0.0128,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 0.833,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {},
+            "emoji_differences": [],
+            "text_errors_by_confidence": [
+              {
+                "seq": 4,
+                "confidence": "HIGH",
+                "flagged": false
+              }
+            ],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "SELLER",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "21af0ea4a44e5c65e4f23068233e1d467fdaa23053f45b15f6a030e0f9990253",
+              "owner_role": "SELLER",
+              "theme": "DARK",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "MEDIA_PLACEHOLDER",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "📷 Photo",
+              "time_raw": "18:20",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.02,
+                    0.688,
+                    0.312,
+                    0.727
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "How much for this one?",
+              "time_raw": "18:20",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.019,
+                    0.73,
+                    0.562,
+                    0.768
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "MEDIA_PLACEHOLDER",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "🎤 Voice message (0:42)",
+              "time_raw": "18:25",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.358,
+                    0.772,
+                    0.981,
+                    0.808
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "DELETED",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "This message was deleted",
+              "time_raw": "18:30",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.019,
+                    0.812,
+                    0.67,
+                    0.85
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "CALL",
+              "quoted": null,
+              "sender_label": null,
+              "side": "CENTER",
+              "text": "Missed voice call at 18:31",
+              "time_raw": null,
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.295,
+                    0.86,
+                    0.705,
+                    0.888
+                  ]
+                }
+              ],
+              "seq": 5,
+              "speaker": "SYSTEM"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Yesterday",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Call me when you are free",
+              "time_raw": "18:33",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.019,
+                    0.897,
+                    0.603,
+                    0.934
+                  ]
+                }
+              ],
+              "seq": 6,
+              "speaker": "PROSPECT"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "📷 Photo",
+              "extracted_text": "📷 Photo",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "18:20",
+              "extracted_time": "18:20",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "How much for this one?",
+              "extracted_text": "How much for this one?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "18:20",
+              "extracted_time": "18:20",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "🎤 Voice message (0:42)",
+              "extracted_text": "🎤 Voice message (0:42)",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "18:25",
+              "extracted_time": "18:25",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "🚫 This message was deleted",
+              "extracted_text": "This message was deleted",
+              "exact": false,
+              "char_error_rate": 0.0769,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "18:30",
+              "extracted_time": "18:30",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 5,
+              "expected_text": "Missed voice call at 18:31",
+              "extracted_text": "Missed voice call at 18:31",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SYSTEM",
+              "derived_speaker": "SYSTEM",
+              "model_side": "CENTER",
+              "expected_time": null,
+              "extracted_time": null,
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 6,
+              "expected_text": "Call me when you are free",
+              "extracted_text": "Call me when you are free",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "18:33",
+              "extracted_time": "18:33",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S09-media-deleted-1.png",
+            "run": "46404355164",
+            "seconds": 18.87,
+            "prompt_tokens": 4472,
+            "completion_tokens": 809,
+            "cost_usd": 0.025551,
+            "request_id": "chatcmpl-def2b3e1-2757-9a58-939b-cf743d63d1c6"
+          }
+        ]
+      },
+      {
+        "scenario": "S10-lowquality",
+        "status": "PASS",
+        "score": {
+          "scenario": "S10-lowquality",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [],
+          "metrics": {
+            "expected": 5,
+            "extracted": 5,
+            "matched": 5,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "5/5",
+            "mean_char_error_rate": 0,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 1,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {},
+            "emoji_differences": [],
+            "text_errors_by_confidence": [],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "SELLER",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "d549027d421d23a94aadb3ac767d1566c3f77ae9c878a566591bfe41c6041e07",
+              "owner_role": "SELLER",
+              "theme": "LIGHT",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "03/12/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Good morning\nPlease I want to book for Friday\nKnotless braids medium",
+              "time_raw": "06:58",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.02,
+                    0.708,
+                    0.527,
+                    0.783
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "03/12/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Morning dear 😊 Friday by 10am ok?",
+              "time_raw": "07:30",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.255,
+                    0.787,
+                    0.984,
+                    0.822
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "03/12/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "👍🏾👍🏾",
+              "time_raw": "07:31",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.02,
+                    0.825,
+                    0.23,
+                    0.86
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "03/12/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "How much na?",
+              "time_raw": "07:31",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.02,
+                    0.862,
+                    0.37,
+                    0.897
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "03/12/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "N25k without extensions",
+              "time_raw": "07:40",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.422,
+                    0.9,
+                    0.984,
+                    0.938
+                  ]
+                }
+              ],
+              "seq": 5,
+              "speaker": "SELLER"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Good morning\nPlease I want to book for Friday\nKnotless braids medium",
+              "extracted_text": "Good morning\nPlease I want to book for Friday\nKnotless braids medium",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "06:58",
+              "extracted_time": "06:58",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "Morning dear 😊 Friday by 10am ok?",
+              "extracted_text": "Morning dear 😊 Friday by 10am ok?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "07:30",
+              "extracted_time": "07:30",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "👍🏾👍🏾",
+              "extracted_text": "👍🏾👍🏾",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "07:31",
+              "extracted_time": "07:31",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "How much na?",
+              "extracted_text": "How much na?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "07:31",
+              "extracted_time": "07:31",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 5,
+              "expected_text": "N25k without extensions",
+              "extracted_text": "N25k without extensions",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "07:40",
+              "extracted_time": "07:40",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S10-lowquality-1.jpg",
+            "run": "46404355164",
+            "seconds": 10.602,
+            "prompt_tokens": 4472,
+            "completion_tokens": 396,
+            "cost_usd": 0.019356,
+            "request_id": "chatcmpl-59012412-f768-98cb-b47a-6b345d5d9fdf"
+          }
+        ]
+      },
+      {
+        "scenario": "S11-naira-dates",
+        "status": "PASS",
+        "score": {
+          "scenario": "S11-naira-dates",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [],
+          "metrics": {
+            "expected": 5,
+            "extracted": 5,
+            "matched": 5,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "5/5",
+            "mean_char_error_rate": 0,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 1,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {},
+            "emoji_differences": [],
+            "text_errors_by_confidence": [],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "SELLER",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "7805d9444c6429969b7aaebe8d42243cca8ab10cd776553ac3364f15952efbb0",
+              "owner_role": "SELLER",
+              "theme": "DARK",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "05/11/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Rent for the 2 bedroom in Yaba?",
+              "time_raw": "20:10",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.667,
+                    0.708,
+                    0.705
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "05/11/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "₦3.5m per annum plus agency 10% and legal 10%",
+              "time_raw": "20:20",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.228,
+                    0.711,
+                    0.981,
+                    0.768
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "07/11/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Is it still available? I can pay N3.2m",
+              "time_raw": "09:15",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.815,
+                    0.755,
+                    0.853
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "07/11/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "Landlord says 3.4 is final",
+              "time_raw": "09:50",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.355,
+                    0.857,
+                    0.981,
+                    0.895
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "07/11/2026",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Hmm. Let me think about it.",
+              "time_raw": "09:52",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.9,
+                    0.633,
+                    0.936
+                  ]
+                }
+              ],
+              "seq": 5,
+              "speaker": "PROSPECT"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Rent for the 2 bedroom in Yaba?",
+              "extracted_text": "Rent for the 2 bedroom in Yaba?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "20:10",
+              "extracted_time": "20:10",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "₦3.5m per annum plus agency 10% and legal 10%",
+              "extracted_text": "₦3.5m per annum plus agency 10% and legal 10%",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "20:20",
+              "extracted_time": "20:20",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "Is it still available? I can pay N3.2m",
+              "extracted_text": "Is it still available? I can pay N3.2m",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "09:15",
+              "extracted_time": "09:15",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "Landlord says 3.4 is final",
+              "extracted_text": "Landlord says 3.4 is final",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "09:50",
+              "extracted_time": "09:50",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 5,
+              "expected_text": "Hmm. Let me think about it.",
+              "extracted_text": "Hmm. Let me think about it.",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "09:52",
+              "extracted_time": "09:52",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S11-naira-dates-1.png",
+            "run": "46409673990",
+            "seconds": 23.897,
+            "prompt_tokens": 4472,
+            "completion_tokens": 782,
+            "cost_usd": 0.025146,
+            "request_id": "chatcmpl-d5aa3071-d2c5-97c9-b627-c1e394aff082"
+          }
+        ]
+      },
+      {
+        "scenario": "S12-edited-forwarded",
+        "status": "PASS",
+        "score": {
+          "scenario": "S12-edited-forwarded",
+          "policy": "rre-score-v2",
+          "pass": true,
+          "critical": [],
+          "fidelity_errors": [],
+          "requires_human_verification": [],
+          "metrics": {
+            "expected": 4,
+            "extracted": 4,
+            "matched": 4,
+            "missed": [],
+            "duplicates_from_overlap": 0,
+            "exact_text_full_messages": "4/4",
+            "mean_char_error_rate": 0,
+            "speaker_accuracy": 1,
+            "time_exact": 1,
+            "date_label_exact": 1,
+            "kind_accuracy": 1,
+            "quoted_correct": "0/0",
+            "order_inversions": 0,
+            "flags_found": {
+              "EDITED": "1/1",
+              "FORWARDED": "1/1"
+            },
+            "emoji_differences": [],
+            "text_errors_by_confidence": [],
+            "uncertainty_flags": {}
+          },
+          "notes": []
+        },
+        "transcript": {
+          "schema": "rre-transcript/1",
+          "screenshot_owner_role": "SELLER",
+          "chat_type": "ONE_TO_ONE",
+          "verification_required": true,
+          "images": [
+            {
+              "position": 1,
+              "sha256": "c35162590efdac7e9f29410c19f5fccda7d3ab0b45bdfc434f787dc45689502e",
+              "owner_role": "SELLER",
+              "theme": "LIGHT",
+              "readable": "YES"
+            }
+          ],
+          "messages": [
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [
+                "FORWARDED"
+              ],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Forwarded flyer: Grand Opening 50% off all chairs",
+              "time_raw": "12:00",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.711,
+                    0.77,
+                    0.79
+                  ]
+                }
+              ],
+              "seq": 1,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Is this offer still on?",
+              "time_raw": "12:01",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.795,
+                    0.484,
+                    0.832
+                  ]
+                }
+              ],
+              "seq": 2,
+              "speaker": "PROSPECT"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [
+                "EDITED"
+              ],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "RIGHT",
+              "text": "The offer ended last week but I can give 20% today",
+              "time_raw": "12:10",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.229,
+                    0.836,
+                    0.983,
+                    0.894
+                  ]
+                }
+              ],
+              "seq": 3,
+              "speaker": "SELLER"
+            },
+            {
+              "confidence": "HIGH",
+              "date_label": "Today",
+              "flags": [],
+              "kind": "TEXT",
+              "quoted": null,
+              "sender_label": null,
+              "side": "LEFT",
+              "text": "Ok send account details",
+              "time_raw": "12:12",
+              "sources": [
+                {
+                  "position": 1,
+                  "box": [
+                    0.017,
+                    0.898,
+                    0.562,
+                    0.935
+                  ]
+                }
+              ],
+              "seq": 4,
+              "speaker": "PROSPECT"
+            }
+          ],
+          "notes": []
+        },
+        "diff": {
+          "rows": [
+            {
+              "seq": 1,
+              "expected_text": "Forwarded flyer: Grand Opening 50% off all chairs",
+              "extracted_text": "Forwarded flyer: Grand Opening 50% off all chairs",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "12:00",
+              "extracted_time": "12:00",
+              "expected_flags": [
+                "FORWARDED"
+              ],
+              "extracted_flags": [
+                "FORWARDED"
+              ],
+              "fully_visible": true
+            },
+            {
+              "seq": 2,
+              "expected_text": "Is this offer still on?",
+              "extracted_text": "Is this offer still on?",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "12:01",
+              "extracted_time": "12:01",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            },
+            {
+              "seq": 3,
+              "expected_text": "The offer ended last week but I can give 20% today",
+              "extracted_text": "The offer ended last week but I can give 20% today",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "SELLER",
+              "derived_speaker": "SELLER",
+              "model_side": "RIGHT",
+              "expected_time": "12:10",
+              "extracted_time": "12:10",
+              "expected_flags": [
+                "EDITED"
+              ],
+              "extracted_flags": [
+                "EDITED"
+              ],
+              "fully_visible": true
+            },
+            {
+              "seq": 4,
+              "expected_text": "Ok send account details",
+              "extracted_text": "Ok send account details",
+              "exact": true,
+              "char_error_rate": 0,
+              "expected_speaker": "PROSPECT",
+              "derived_speaker": "PROSPECT",
+              "model_side": "LEFT",
+              "expected_time": "12:12",
+              "extracted_time": "12:12",
+              "expected_flags": [],
+              "extracted_flags": [],
+              "fully_visible": true
+            }
+          ],
+          "unmatched_extracted": []
+        },
+        "images": [
+          {
+            "image": "images/S12-edited-forwarded-1.png",
+            "run": "46409673990",
+            "seconds": 20.339,
+            "prompt_tokens": 4472,
+            "completion_tokens": 301,
+            "cost_usd": 0.017931,
+            "request_id": "chatcmpl-1f9245ce-3bea-9480-a8e7-80ede8fcd828"
+          }
+        ]
+      }
+    ]
+  }
+}
