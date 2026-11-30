@@ -54,9 +54,10 @@ test('renderer fix: colour emoji font before the monochrome fallback, so 😔 an
 test('authorisation cap-2026-11-30-1 is consumed: the ledger refuses another capability run; the prompt correction is a new version', () => {
   const ledger = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
   expect(ledger.consumed_authorizations.map((a: { id: string }) => a.id)).toContain('cap-2026-11-30-1');
-  expect(ledger.authorizations).toEqual({ benchmark: 'bench-2026-11-30-1' }); // no capability id remains
+  expect(ledger.authorizations).toEqual({}); // no active authorisation: capability and benchmark ids both consumed
   expect(ledgerPermission(ledger, 'capability')).toMatchObject({ ok: false });
-  expect(ledgerPermission(ledger, 'benchmark')).toEqual({ ok: true, cap: 0.9, authorization: 'bench-2026-11-30-1' }); // new one-time id
+  expect(ledger.consumed_authorizations.map((a: { id: string }) => a.id)).toEqual(['cap-2026-11-30-1', 'bench-2026-11-30-1']);
+  expect(ledgerPermission(ledger, 'benchmark')).toMatchObject({ ok: false }); // run 53 recorded: no second benchmark without a new approval
   expect(EXTRACT_PROMPT_VERSION).toBe('rre-extract-v0.2');
   expect(EXTRACT_SYSTEM).toContain('never replace it with a similar emoji');
   expect(EXTRACT_SYSTEM).toContain('add the flag UNCERTAIN_TEXT');
@@ -96,4 +97,15 @@ test('benchmark freeze: every input matches benchmark-freeze.json; any change is
   const changed = { ...manifest, files: { ...manifest.files, 'images/S02-dark-pidgin-1.png': 'f'.repeat(64) } };
   expect(freezeDifferences(changed)).toEqual(['images/S02-dark-pidgin-1.png']);
   expect(freezeDifferences({ ...manifest, prompt_sha256: '0'.repeat(64) })).toEqual(['prompt_sha256']);
+});
+
+test('run 53 record: ten successful calls preserved as metadata (raw answers not logged), costs reconcile with the ledger', () => {
+  const r53 = JSON.parse(readFileSync(`${DIR}results/benchmark-2026-11-30-run53.json`, 'utf8'));
+  expect(r53.completed_calls).toHaveLength(10);
+  expect(r53.completed_calls.every((c: { raw_answer: unknown }) => c.raw_answer === null)).toBe(true);
+  const sum = r53.completed_calls.reduce((n: number, c: { prompt_tokens: number; completion_tokens: number }) => n + c.prompt_tokens * 3e-6 + c.completion_tokens * 15e-6, 0);
+  expect(sum).toBeCloseTo(0.212148, 6);
+  expect(sum + r53.totals.conservative_worst_case_for_failed_request_usd).toBeCloseTo(r53.ledger_record.actual_usd, 6);
+  expect(r53.failed_call).toMatchObject({ image: 'images/S10-lowquality-1.jpg', error: 'HTTP 429' });
+  expect(r53.accuracy_result).toBe('NOT_RUN');
 });

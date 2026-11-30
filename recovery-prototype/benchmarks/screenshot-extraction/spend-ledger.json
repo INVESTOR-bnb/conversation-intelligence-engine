@@ -21,17 +21,39 @@
       "accuracy_result": "FAIL",
       "critical_failures": 2,
       "result_file": "benchmarks/screenshot-extraction/results/capability-2026-11-30-run50.json"
+    },
+    {
+      "mode": "benchmark",
+      "date": "2026-11-30",
+      "authorization": "bench-2026-11-30-1",
+      "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46366568256",
+      "commit": "7eff072b577044a6996c800aa331d84e09bd9e85",
+      "calls": 11,
+      "successful_calls": 10,
+      "prompt_tokens": 42301,
+      "completion_tokens": 5683,
+      "actual_usd": 0.273273,
+      "cost_from_reported_usage_usd": 0.212148,
+      "result": "FAIL",
+      "technical_result": "FAIL",
+      "accuracy_result": "NOT_RUN",
+      "stop": "HTTP 429 at images/S10-lowquality-1.jpg",
+      "result_file": "benchmarks/screenshot-extraction/results/benchmark-2026-11-30-run53.json"
     }
   ],
-  "authorizations": {
-    "benchmark": "bench-2026-11-30-1"
-  },
+  "authorizations": {},
   "consumed_authorizations": [
     {
       "id": "cap-2026-11-30-1",
       "mode": "capability",
       "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46362063898",
       "marker_logged_at": "2026-11-30T05:50:51.0443866Z"
+    },
+    {
+      "id": "bench-2026-11-30-1",
+      "mode": "benchmark",
+      "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46366568256",
+      "marker_logged_at": "2026-11-30T06:29:58.6633865Z"
     }
   ]
 }
