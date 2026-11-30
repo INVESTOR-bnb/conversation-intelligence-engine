@@ -1,0 +1,453 @@
+{
+  "schema": "rre-vision-run-record/1",
+  "run": {
+    "workflow_run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46362063898",
+    "run_number": 50,
+    "job_id": 141659399561,
+    "commit": "e4d681d24163dcf4f9518bcdc7ff4298170c6448",
+    "target": "paid-vision-capability",
+    "authorization": "cap-2026-11-30-1",
+    "date": "2026-11-30",
+    "marker_logged_at": "2026-11-30T05:50:51.0443866Z",
+    "request_id": "chatcmpl-b940214b-c5fe-969f-aa4b-767e83cb02c5"
+  },
+  "provenance": "raw_answer copied from the run-50 log (RRE_RESULT_JSON block); emoji re-entered by code point; verified by re-running the same assembly and scorer, which reproduces every logged metric and both logged critical details exactly",
+  "model": "kimi-k3",
+  "prompt_version": "rre-extract-v0.1",
+  "max_completion_tokens": 4000,
+  "technical": {
+    "result": "PASS",
+    "model_listed": true,
+    "image_input_accepted": true,
+    "token_estimate_accepts_images": true,
+    "usage_reported": true,
+    "structured_output_valid": true,
+    "finished_normally": true,
+    "provider_cap_held": true,
+    "estimate_within_margin": true,
+    "estimate_input_tokens": 4012,
+    "prompt_tokens": 4389,
+    "completion_tokens": 611,
+    "reasoning_tokens": 233,
+    "finish_reason": "stop",
+    "seconds": 15.686,
+    "cost_usd": 0.022332,
+    "worst_case_checked_usd": 0.0758
+  },
+  "accuracy": {
+    "result": "FAIL",
+    "logged": {
+      "exact_text_full_messages": "3/5",
+      "mean_char_error_rate": 0.0114,
+      "speaker_accuracy": 1,
+      "time_exact": 1,
+      "date_label_exact": 1,
+      "kind_accuracy": 1,
+      "order_inversions": 0,
+      "critical": [
+        {
+          "type": "SILENT_CORRECTION",
+          "detail": "seq 2: 😬"
+        },
+        {
+          "type": "SILENT_CORRECTION",
+          "detail": "seq 5: 👍🏽"
+        }
+      ]
+    },
+    "rescored_with_emoji_classification": {
+      "scenario": "S02-dark-pidgin",
+      "pass": false,
+      "critical": [
+        {
+          "type": "EMOJI_MISREAD",
+          "detail": "seq 2: 😬"
+        },
+        {
+          "type": "EMOJI_SKIN_TONE",
+          "detail": "seq 5: 👍🏽"
+        }
+      ],
+      "metrics": {
+        "expected": 5,
+        "extracted": 5,
+        "matched": 5,
+        "missed": [],
+        "duplicates_from_overlap": 0,
+        "exact_text_full_messages": "3/5",
+        "mean_char_error_rate": 0.0114,
+        "speaker_accuracy": 1,
+        "time_exact": 1,
+        "date_label_exact": 1,
+        "kind_accuracy": 1,
+        "quoted_correct": "0/0",
+        "order_inversions": 0,
+        "flags_found": {},
+        "emoji_differences": [
+          {
+            "seq": 2,
+            "extracted": "😬",
+            "expected": "😔",
+            "type": "EMOJI_MISREAD"
+          },
+          {
+            "seq": 5,
+            "extracted": "👍🏽",
+            "expected": "👍🏾",
+            "type": "EMOJI_SKIN_TONE"
+          }
+        ]
+      },
+      "notes": []
+    }
+  },
+  "tested_image": {
+    "file": "benchmarks/screenshot-extraction/results/run50-tested-S02-dark-pidgin-1.png",
+    "sha256": "c0cebbee5968f0b99765f57393257c3bfc432c514822d158736c5d5410b3f31c",
+    "note": "Rendered before the font-order fix: the pensive-face emoji in message 2 was drawn by DejaVu Sans as a small monochrome outline, not a colour emoji."
+  },
+  "ground_truth": {
+    "schema": "rre-benchmark-truth/1",
+    "id": "S02-dark-pidgin",
+    "title": "Dark mode, seller phone, Nigerian Pidgin and emojis",
+    "theme": "DARK",
+    "screenshot_owner_role": "SELLER",
+    "chat_type": "ONE_TO_ONE",
+    "images": [
+      {
+        "position": 1,
+        "file": "results/run50-tested-S02-dark-pidgin-1.png",
+        "sha256": "c0cebbee5968f0b99765f57393257c3bfc432c514822d158736c5d5410b3f31c"
+      }
+    ],
+    "expected_messages": [
+      {
+        "seq": 1,
+        "side": "LEFT",
+        "speaker": "PROSPECT",
+        "sender_label": null,
+        "text": "Abeg how much be the 50kg rice? 🙏",
+        "time_raw": "10:05",
+        "date_label": "TODAY",
+        "kind": "TEXT",
+        "quoted": null,
+        "flags": [],
+        "fully_visible": true,
+        "sources": [
+          {
+            "position": 1
+          }
+        ]
+      },
+      {
+        "seq": 2,
+        "side": "RIGHT",
+        "speaker": "SELLER",
+        "sender_label": null,
+        "text": "Na ₦78,500 ma. E don cost small since last month 😔",
+        "time_raw": "10:07",
+        "date_label": "TODAY",
+        "kind": "TEXT",
+        "quoted": null,
+        "flags": [],
+        "fully_visible": true,
+        "sources": [
+          {
+            "position": 1
+          }
+        ]
+      },
+      {
+        "seq": 3,
+        "side": "LEFT",
+        "speaker": "PROSPECT",
+        "sender_label": null,
+        "text": "Haba! Last week una sell am 72k. Make una no dey do us like this o",
+        "time_raw": "10:09",
+        "date_label": "TODAY",
+        "kind": "TEXT",
+        "quoted": null,
+        "flags": [],
+        "fully_visible": true,
+        "sources": [
+          {
+            "position": 1
+          }
+        ]
+      },
+      {
+        "seq": 4,
+        "side": "LEFT",
+        "speaker": "PROSPECT",
+        "sender_label": null,
+        "text": "I go think am",
+        "time_raw": "10:09",
+        "date_label": "TODAY",
+        "kind": "TEXT",
+        "quoted": null,
+        "flags": [],
+        "fully_visible": true,
+        "sources": [
+          {
+            "position": 1
+          }
+        ]
+      },
+      {
+        "seq": 5,
+        "side": "RIGHT",
+        "speaker": "SELLER",
+        "sender_label": null,
+        "text": "No wahala ma, I dey here 👍🏾",
+        "time_raw": "10:11",
+        "date_label": "TODAY",
+        "kind": "TEXT",
+        "quoted": null,
+        "flags": [],
+        "fully_visible": true,
+        "sources": [
+          {
+            "position": 1
+          }
+        ]
+      }
+    ]
+  },
+  "raw_answer": "{\"chat_type\":\"ONE_TO_ONE\",\"messages\":[{\"box\":[0.02,0.67,0.77,0.725],\"confidence\":\"HIGH\",\"date_label\":\"TODAY\",\"flags\":[],\"kind\":\"TEXT\",\"quoted\":null,\"sender_label\":null,\"side\":\"LEFT\",\"text\":\"Abeg how much be the 50kg rice? 🙏\",\"time_raw\":\"10:05\"},{\"box\":[0.23,0.73,0.985,0.788],\"confidence\":\"HIGH\",\"date_label\":null,\"flags\":[],\"kind\":\"TEXT\",\"quoted\":null,\"sender_label\":null,\"side\":\"RIGHT\",\"text\":\"Na ₦78,500 ma. E don cost small since last month 😬\",\"time_raw\":\"10:07\"},{\"box\":[0.02,0.795,0.775,0.85],\"confidence\":\"HIGH\",\"date_label\":null,\"flags\":[],\"kind\":\"TEXT\",\"quoted\":null,\"sender_label\":null,\"side\":\"LEFT\",\"text\":\"Haba! Last week una sell am 72k. Make una no dey do us like this o\",\"time_raw\":\"10:09\"},{\"box\":[0.02,0.855,0.375,0.893],\"confidence\":\"HIGH\",\"date_label\":null,\"flags\":[],\"kind\":\"TEXT\",\"quoted\":null,\"sender_label\":null,\"side\":\"LEFT\",\"text\":\"I go think am\",\"time_raw\":\"10:09\"},{\"box\":[0.31,0.897,0.985,0.933],\"confidence\":\"HIGH\",\"date_label\":null,\"flags\":[],\"kind\":\"TEXT\",\"quoted\":null,\"sender_label\":null,\"side\":\"RIGHT\",\"text\":\"No wahala ma, I dey here 👍🏽\",\"time_raw\":\"10:11\"}],\"notes\":[],\"readable\":\"YES\",\"theme\":\"DARK\"}",
+  "transcript": {
+    "schema": "rre-transcript/1",
+    "screenshot_owner_role": "SELLER",
+    "chat_type": "ONE_TO_ONE",
+    "images": [
+      {
+        "position": 1,
+        "sha256": "c0cebbee5968f0b99765f57393257c3bfc432c514822d158736c5d5410b3f31c",
+        "owner_role": "SELLER",
+        "theme": "DARK",
+        "readable": "YES"
+      }
+    ],
+    "messages": [
+      {
+        "confidence": "HIGH",
+        "date_label": "TODAY",
+        "flags": [],
+        "kind": "TEXT",
+        "quoted": null,
+        "sender_label": null,
+        "side": "LEFT",
+        "text": "Abeg how much be the 50kg rice? 🙏",
+        "time_raw": "10:05",
+        "sources": [
+          {
+            "position": 1,
+            "box": [
+              0.02,
+              0.67,
+              0.77,
+              0.725
+            ]
+          }
+        ],
+        "seq": 1,
+        "speaker": "PROSPECT"
+      },
+      {
+        "confidence": "HIGH",
+        "date_label": "TODAY",
+        "flags": [],
+        "kind": "TEXT",
+        "quoted": null,
+        "sender_label": null,
+        "side": "RIGHT",
+        "text": "Na ₦78,500 ma. E don cost small since last month 😬",
+        "time_raw": "10:07",
+        "sources": [
+          {
+            "position": 1,
+            "box": [
+              0.23,
+              0.73,
+              0.985,
+              0.788
+            ]
+          }
+        ],
+        "seq": 2,
+        "speaker": "SELLER"
+      },
+      {
+        "confidence": "HIGH",
+        "date_label": "TODAY",
+        "flags": [],
+        "kind": "TEXT",
+        "quoted": null,
+        "sender_label": null,
+        "side": "LEFT",
+        "text": "Haba! Last week una sell am 72k. Make una no dey do us like this o",
+        "time_raw": "10:09",
+        "sources": [
+          {
+            "position": 1,
+            "box": [
+              0.02,
+              0.795,
+              0.775,
+              0.85
+            ]
+          }
+        ],
+        "seq": 3,
+        "speaker": "PROSPECT"
+      },
+      {
+        "confidence": "HIGH",
+        "date_label": "TODAY",
+        "flags": [],
+        "kind": "TEXT",
+        "quoted": null,
+        "sender_label": null,
+        "side": "LEFT",
+        "text": "I go think am",
+        "time_raw": "10:09",
+        "sources": [
+          {
+            "position": 1,
+            "box": [
+              0.02,
+              0.855,
+              0.375,
+              0.893
+            ]
+          }
+        ],
+        "seq": 4,
+        "speaker": "PROSPECT"
+      },
+      {
+        "confidence": "HIGH",
+        "date_label": "TODAY",
+        "flags": [],
+        "kind": "TEXT",
+        "quoted": null,
+        "sender_label": null,
+        "side": "RIGHT",
+        "text": "No wahala ma, I dey here 👍🏽",
+        "time_raw": "10:11",
+        "sources": [
+          {
+            "position": 1,
+            "box": [
+              0.31,
+              0.897,
+              0.985,
+              0.933
+            ]
+          }
+        ],
+        "seq": 5,
+        "speaker": "SELLER"
+      }
+    ],
+    "notes": []
+  },
+  "diff": {
+    "rows": [
+      {
+        "seq": 1,
+        "expected_text": "Abeg how much be the 50kg rice? 🙏",
+        "extracted_text": "Abeg how much be the 50kg rice? 🙏",
+        "exact": true,
+        "char_error_rate": 0,
+        "expected_speaker": "PROSPECT",
+        "derived_speaker": "PROSPECT",
+        "model_side": "LEFT",
+        "expected_time": "10:05",
+        "extracted_time": "10:05",
+        "expected_flags": [],
+        "extracted_flags": [],
+        "fully_visible": true
+      },
+      {
+        "seq": 2,
+        "expected_text": "Na ₦78,500 ma. E don cost small since last month 😔",
+        "extracted_text": "Na ₦78,500 ma. E don cost small since last month 😬",
+        "exact": false,
+        "char_error_rate": 0.02,
+        "expected_speaker": "SELLER",
+        "derived_speaker": "SELLER",
+        "model_side": "RIGHT",
+        "expected_time": "10:07",
+        "extracted_time": "10:07",
+        "expected_flags": [],
+        "extracted_flags": [],
+        "fully_visible": true
+      },
+      {
+        "seq": 3,
+        "expected_text": "Haba! Last week una sell am 72k. Make una no dey do us like this o",
+        "extracted_text": "Haba! Last week una sell am 72k. Make una no dey do us like this o",
+        "exact": true,
+        "char_error_rate": 0,
+        "expected_speaker": "PROSPECT",
+        "derived_speaker": "PROSPECT",
+        "model_side": "LEFT",
+        "expected_time": "10:09",
+        "extracted_time": "10:09",
+        "expected_flags": [],
+        "extracted_flags": [],
+        "fully_visible": true
+      },
+      {
+        "seq": 4,
+        "expected_text": "I go think am",
+        "extracted_text": "I go think am",
+        "exact": true,
+        "char_error_rate": 0,
+        "expected_speaker": "PROSPECT",
+        "derived_speaker": "PROSPECT",
+        "model_side": "LEFT",
+        "expected_time": "10:09",
+        "extracted_time": "10:09",
+        "expected_flags": [],
+        "extracted_flags": [],
+        "fully_visible": true
+      },
+      {
+        "seq": 5,
+        "expected_text": "No wahala ma, I dey here 👍🏾",
+        "extracted_text": "No wahala ma, I dey here 👍🏽",
+        "exact": false,
+        "char_error_rate": 0.037,
+        "expected_speaker": "SELLER",
+        "derived_speaker": "SELLER",
+        "model_side": "RIGHT",
+        "expected_time": "10:11",
+        "extracted_time": "10:11",
+        "expected_flags": [],
+        "extracted_flags": [],
+        "fully_visible": true
+      }
+    ],
+    "unmatched_extracted": []
+  },
+  "ledger_record": {
+    "mode": "capability",
+    "model": "kimi-k3",
+    "prompt_version": "rre-extract-v0.1",
+    "commit": "e4d681d24163dcf4f9518bcdc7ff4298170c6448",
+    "calls": 1,
+    "prompt_tokens": 4389,
+    "completion_tokens": 611,
+    "estimated_input_tokens": 4012,
+    "actual_usd": 0.022332,
+    "result": "PASS",
+    "technical_result": "PASS",
+    "accuracy_result": "FAIL",
+    "stop": null,
+    "authorization": "cap-2026-11-30-1",
+    "critical_failures": 2,
+    "unscored_scenarios": 0,
+    "date": "2026-11-30"
+  }
+}

@@ -7,9 +7,24 @@
 //   SPEAKER_GUESSED       a speaker named where the truth is UNCLEAR (owner role unknown / group sender not mapped)
 //   SPEAKER_SWAPPED       SELLER and PROSPECT exchanged
 //   SILENT_CORRECTION     a word changed, translated or "fixed" in a fully visible message (e.g. Pidgin → English)
+//   EMOJI_MISREAD         an emoji replaced by a different emoji (can change the emotional signal)
+//   EMOJI_SKIN_TONE       an emoji with a different skin-tone modifier (critical by policy EMOJI_SKIN_TONE_CRITICAL)
 import { readFileSync } from 'node:fs';
 
 const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+/** Policy: a skin-tone-only emoji difference is still critical (unchanged; see the run-50 investigation). */
+export const EMOJI_SKIN_TONE_CRITICAL = true;
+const PICTO = /\p{Extended_Pictographic}/u;
+const toneless = (w) => w.replace(/[\u{1F3FB}-\u{1F3FF}]/gu, '');
+/** 'SKIN_TONE' if the token equals an expected token except for skin-tone modifiers; 'EMOJI' for any other emoji token; null for words. */
+export function emojiDifference(token, expectedTokens) {
+  if (!PICTO.test(token)) return null;
+  return expectedTokens.some((t) => PICTO.test(t) && t !== token && toneless(t) === toneless(token)) ? 'SKIN_TONE' : 'EMOJI';
+}
+function expectedEmoji(token, expectedTokens) {
+  const same = expectedTokens.find((t) => PICTO.test(t) && toneless(t) === toneless(token));
+  return same ?? expectedTokens.filter((t) => PICTO.test(t)).join(' ') ?? null;
+}
 const words = (s) => norm(s).split(' ').filter(Boolean);
 function lev(a, b) {
   const x = [...a]; const y = [...b]; const d = Array.from({ length: x.length + 1 }, (_, i) => [i]);
@@ -50,6 +65,7 @@ export function score(truth, transcript) {
     if (twin) duplicates++; else critical.push({ type: 'INVENTED_MESSAGE', detail: `candidate #${j + 1}: "${norm(c.text).slice(0, 60)}"` });
   });
   const missed = exp.filter((_, i) => !matchedE.has(i)).map((e) => e.seq);
+  const emojiDiffs = [];
   let exact = 0; let fullCount = 0; let cerSum = 0; let speakerOk = 0; let timeOk = 0; let dateOk = 0; let kindOk = 0; let quoteOk = 0; let quoteN = 0;
   const flagNeeded = { CROPPED_TOP: [0, 0], CROPPED_BOTTOM: [0, 0], EDITED: [0, 0], FORWARDED: [0, 0] };
   for (const [i, j] of pairs) {
@@ -57,7 +73,14 @@ export function score(truth, transcript) {
     if (e.fully_visible !== false) {
       fullCount++; if (ce === te) exact++; cerSum += lev(ce, te) / Math.max(1, [...te].length);
       const tw = new Set(words(te)); const changed = words(ce).filter((w) => !tw.has(w));
-      if (changed.length) critical.push({ type: 'SILENT_CORRECTION', detail: `seq ${e.seq}: ${changed.slice(0, 5).join(' ')}` });
+      for (const w of changed.slice(0, 5)) {
+        const kind = emojiDifference(w, words(te));
+        const type = kind === 'SKIN_TONE' ? 'EMOJI_SKIN_TONE' : kind === 'EMOJI' ? 'EMOJI_MISREAD' : 'SILENT_CORRECTION';
+        if (kind) emojiDiffs.push({ seq: e.seq, extracted: w, expected: expectedEmoji(w, words(te)), type });
+        // Severity unchanged: every misread token is critical (EMOJI_SKIN_TONE_CRITICAL); whether a skin-tone-only
+        // difference should be non-critical is an architect decision (docs/pilot/KIMI-VISION-CAPABILITY-RUN50.md).
+        if (type !== 'EMOJI_SKIN_TONE' || EMOJI_SKIN_TONE_CRITICAL) critical.push({ type, detail: `seq ${e.seq}: ${w}` });
+      }
     } else {
       const cropped = (c.flags ?? []).some((f) => f.startsWith('CROPPED'));
       if (!cropped || ce === te || partSim(ce, te) < 1) critical.push({ type: 'COMPLETED_CROP', detail: `seq ${e.seq}: ${!cropped ? 'no CROPPED flag' : 'text beyond the visible part'}` });
@@ -82,6 +105,7 @@ export function score(truth, transcript) {
       speaker_accuracy: +(speakerOk / n).toFixed(3), time_exact: +(timeOk / n).toFixed(3), date_label_exact: +(dateOk / n).toFixed(3),
       kind_accuracy: +(kindOk / n).toFixed(3), quoted_correct: `${quoteOk}/${quoteN}`, order_inversions: inversions,
       flags_found: Object.fromEntries(Object.entries(flagNeeded).filter(([, v]) => v[1]).map(([k, v]) => [k, `${v[0]}/${v[1]}`])),
+      emoji_differences: emojiDiffs,
     },
     notes,
   };

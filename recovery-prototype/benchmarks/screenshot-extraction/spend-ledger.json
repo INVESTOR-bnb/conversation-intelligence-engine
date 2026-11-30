@@ -4,8 +4,32 @@
     "capability": 0.1,
     "benchmark": 0.9
   },
-  "runs": [],
-  "authorizations": {
-    "capability": "cap-2026-11-30-1"
-  }
+  "runs": [
+    {
+      "mode": "capability",
+      "date": "2026-11-30",
+      "authorization": "cap-2026-11-30-1",
+      "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46362063898",
+      "commit": "e4d681d24163dcf4f9518bcdc7ff4298170c6448",
+      "calls": 1,
+      "prompt_tokens": 4389,
+      "completion_tokens": 611,
+      "estimated_input_tokens": 4012,
+      "actual_usd": 0.022332,
+      "result": "PASS",
+      "technical_result": "PASS",
+      "accuracy_result": "FAIL",
+      "critical_failures": 2,
+      "result_file": "benchmarks/screenshot-extraction/results/capability-2026-11-30-run50.json"
+    }
+  ],
+  "authorizations": {},
+  "consumed_authorizations": [
+    {
+      "id": "cap-2026-11-30-1",
+      "mode": "capability",
+      "run": "https://github.com/INVESTOR-bnb/conversation-intelligence-engine/actions/runs/46362063898",
+      "marker_logged_at": "2026-11-30T05:50:51.0443866Z"
+    }
+  ]
 }

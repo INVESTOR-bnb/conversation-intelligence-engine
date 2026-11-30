@@ -1,7 +1,8 @@
 // Extraction prompt and the per-image output schema sent to the model (version rre-extract-v0.1, benchmark only).
 // The model reports what it SEES (side, verbatim text, times, flags); speaker roles are assigned later in code
 // (merge.mjs) from the side and the declared screenshot owner.
-export const EXTRACT_PROMPT_VERSION = 'rre-extract-v0.1';
+// v0.2 (offline, not yet used in any paid run): explicit emoji rule after capability run 50 (two emoji misreads).
+export const EXTRACT_PROMPT_VERSION = 'rre-extract-v0.2';
 
 export const EXTRACT_SYSTEM = `You transcribe ONE screenshot of a chat conversation into JSON for a human to check. You are a careful copyist,
 not an editor.
@@ -10,6 +11,9 @@ Rules:
 - Copy every message's text EXACTLY as shown: same spelling, slang, Nigerian Pidgin, capitalisation, punctuation,
   numbers, currency signs, emojis (with skin tone) and line breaks (as \\n). Never translate, correct, complete or
   summarise. If a word is unreadable write [unreadable] in its place and add the flag ILLEGIBLE_PART.
+- Emojis are text: copy each one exactly, never replace it with a similar emoji (a different face changes the
+  meaning). Look closely at faces (eyes, mouth) and at skin tone (light, medium-light, medium, medium-dark, dark). If
+  you are not sure which emoji or which skin tone it is, give your best reading AND add the flag UNCERTAIN_TEXT.
 - A message partly outside the image: copy only the visible part; flag CROPPED_TOP or CROPPED_BOTTOM. Never
   guess the missing part. If its time is not visible, time_raw is null.
 - side: RIGHT for bubbles on the right, LEFT for bubbles on the left, CENTER for centred notices (missed calls,

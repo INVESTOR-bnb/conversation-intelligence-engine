@@ -34,7 +34,7 @@ function page(sc, items, t) {
     return `<div class="row ${it.side}" data-seq="${it.seq}"><div class="b${italic}">${name}${fwd}${q}<span class="txt">${esc(it.text)}</span><span class="meta">${ed}${esc(it.time)}${ticks}</span></div></div>`;
   }).join('');
   return `<!doctype html><html><head><meta charset="utf-8"><style>
-  *{box-sizing:border-box;margin:0} body{font-family:Inter,"DejaVu Sans",sans-serif,"Noto Color Emoji";background:${t.bg};width:${VIEW.width}px;height:${VIEW.height}px;overflow:hidden;display:flex;flex-direction:column}
+  *{box-sizing:border-box;margin:0} body{font-family:Inter,"Noto Color Emoji","DejaVu Sans",sans-serif;background:${t.bg};width:${VIEW.width}px;height:${VIEW.height}px;overflow:hidden;display:flex;flex-direction:column}
   .status{height:24px;background:${t.status};color:#fff;font-size:12px;display:flex;justify-content:space-between;padding:4px 12px}
   .hdr{height:56px;background:${t.header};color:${t.headerText};display:flex;align-items:center;gap:10px;padding:0 10px;font-size:17px}
   .av{width:36px;height:36px;border-radius:50%;background:#9bb;display:inline-block}
