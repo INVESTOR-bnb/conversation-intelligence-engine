@@ -46,7 +46,7 @@
 2. Run the read-only preflight (section 2). **All PASS.**
 3. In the Supabase Dashboard SQL Editor, save (do **not** run) a snippet named **"RRE emergency stop"** with the exact contents of `supabase/admin/emergency_stop.sql`.
 
-### B. Deploy automation (offline, reviewed — not yet built, intentionally)
+### B. Deploy automation — BUILT and rehearsed offline (see `STAGE-3A-DEPLOYMENT-AUTOMATION.md`; the details below are superseded there)
 
 A read-only token cannot deploy, so the deployment needs a **time-boxed write path**. Recommended:
 - A new target `paid-stage3a-deploy`, rehearsed offline like every earlier stage. It would:

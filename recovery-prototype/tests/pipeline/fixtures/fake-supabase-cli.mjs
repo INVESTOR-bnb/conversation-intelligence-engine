@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+// Offline stand-in for the Supabase CLI in the Stage 3A deployment rehearsal. Records every call; refuses a token
+// other than the deployment token; checks that each deployed function is in the project directory with the JWT check
+// on. Failure injection (FAKE_CLI_FAIL): init | list | deploy:<fn> | inactive:<fn> | nojwt:<fn>.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const STATE = process.env.FAKE_CLI_STATE;
+const s = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : { deployed: {}, calls: [] };
+const args = process.argv.slice(2);
+const wd = args[args.indexOf('--workdir') + 1];
+const fail = process.env.FAKE_CLI_FAIL ?? '';
+const save = () => writeFileSync(STATE, JSON.stringify(s));
+s.calls.push({ args: args.filter((a, i) => a !== '--workdir' && args[i - 1] !== '--workdir'), token: process.env.SUPABASE_ACCESS_TOKEN === process.env.FAKE_CLI_TOKEN ? 'deploy' : 'OTHER' });
+save();
+if (process.env.SUPABASE_ACCESS_TOKEN !== process.env.FAKE_CLI_TOKEN) { console.error('Unauthorized: invalid access token'); process.exit(1); }
+if (args[args.indexOf('--project-ref') + 1] !== 'aqwdwswpmbnzmkvyuqil') { console.error('wrong project'); process.exit(1); }
+if (args[0] === 'init') {
+  if (fail === 'init') { console.error('init failed'); process.exit(1); }
+  mkdirSync(join(wd, 'supabase'), { recursive: true }); writeFileSync(join(wd, 'supabase', 'config.toml'), 'project_id = "x"\n'); process.exit(0);
+}
+if (args[0] === 'functions' && args[1] === 'list') {
+  if (fail === 'list') { console.error('Forbidden: functions'); process.exit(1); }
+  console.log(JSON.stringify(Object.entries(s.deployed).map(([slug, version]) => ({ slug, name: slug, version,
+    status: fail === `inactive:${slug}` ? 'INACTIVE' : 'ACTIVE', verify_jwt: fail !== `nojwt:${slug}` }))));
+  process.exit(0);
+}
+if (args[0] === 'functions' && args[1] === 'deploy') {
+  const fn = args[2];
+  if (fail === `deploy:${fn}`) { console.error(`Error: failed to deploy ${fn}: bundling error`); process.exit(1); }
+  const toml = readFileSync(join(wd, 'supabase', 'config.toml'), 'utf8');
+  if (!existsSync(join(wd, 'supabase', 'functions', fn, 'index.ts')) || !existsSync(join(wd, 'supabase', 'functions', '_shared'))) { console.error('function source missing'); process.exit(1); }
+  if (!toml.includes(`[functions.${fn}]\nverify_jwt = true`) || !args.includes('--use-api')) { console.error('JWT check not on or not --use-api'); process.exit(1); }
+  s.deployed[fn] = (s.deployed[fn] ?? 0) + 1; save();
+  console.log(`Deployed Function ${fn}`); process.exit(0);
+}
+console.error(`unknown command ${args.join(' ')}`); process.exit(1);

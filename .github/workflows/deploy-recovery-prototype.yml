@@ -20,6 +20,14 @@
 #                                  no Supabase access, no analysis; benchmarks/screenshot-extraction/kimi-harness.mjs
 #   paid-vision-benchmark          the same for all 13 synthetic screenshots (hard cap USD 0.90), only after a
 #                                  capability PASS recorded in benchmarks/screenshot-extraction/spend-ledger.json
+#   paid-stage3a-deploy            the controlled Stage 3A deployment (supabase/scripts/stage3a-deploy.mjs): gates, spending
+#                                  OFF, migration, verification, the four functions one by one, the approved synthetic
+#                                  business only; stops at the first failure (spending stays off, no frontend release).
+#                                  Needs the TEMPORARY secret SUPABASE_DEPLOY_TOKEN (deployment window only); the
+#                                  read-only SUPABASE_ACCESS_TOKEN does every check. The frontend job runs only after it
+#                                  succeeded in the same run.
+#   paid-stage3a-deploy-resume     after a stop PAST the migration only: requires Stage 3A installed and verified, never
+#                                  re-runs the migration; completes the functions, classification and final checks
 #   paid-stage3a-preflight         READ-ONLY facts before the Stage 3A deployment (table reads only; works with a
 #                                  read-only access token; no provider key used, nothing changed)
 #   paid-vision-validation         the six rendered synthetic fixtures (validation/real-android-v1; cap USD 0.40, one-time
@@ -58,7 +66,7 @@ on:
         type: choice
         required: true
         default: frontend
-        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark, paid-vision-validation, paid-stage3a-preflight]
+        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark, paid-vision-validation, paid-stage3a-preflight, paid-stage3a-deploy, paid-stage3a-deploy-resume]
       expected_sha:
         description: Paid targets only — the full 40-character commit hash this run must execute
         type: string
@@ -70,8 +78,14 @@ permissions:
 
 jobs:
   deploy:
-    # Only the development branch may be deployed.
-    if: github.ref == 'refs/heads/claude/revenue-recovery-engine-stage-1-8xg8vf' && (inputs.target == 'frontend' || inputs.target == '')
+    # Only the development branch may be deployed. For the Stage 3A deployment the frontend is released ONLY after the
+    # backend job (paid-staging: migration, verification, functions, classification) succeeded in this same run.
+    needs: [paid-staging]
+    if: >-
+      !cancelled()
+      && github.ref == 'refs/heads/claude/revenue-recovery-engine-stage-1-8xg8vf'
+      && (inputs.target == 'frontend' || inputs.target == ''
+          || (startsWith(inputs.target, 'paid-stage3a-deploy') && needs.paid-staging.result == 'success'))
     runs-on: ubuntu-24.04 # pinned: Playwright 1.56.1 cannot install Chromium on ubuntu-latest (26.04)
     concurrency:
       group: cloudflare-pages-revenue-recovery-v0
@@ -309,7 +323,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund --ignore-scripts
           npm run typecheck
-          npx playwright test --config playwright.unit.config.ts tests/unit/stage2a6d.spec.ts tests/unit/paidStagingWorkflow.spec.ts tests/unit/paidStagingGate.spec.ts tests/unit/kimiVisionHarness.spec.ts tests/unit/screenshotBenchmark.spec.ts tests/unit/syntheticFixtures.spec.ts tests/unit/fixtureValidation.spec.ts
+          npx playwright test --config playwright.unit.config.ts tests/unit/stage2a6d.spec.ts tests/unit/paidStagingWorkflow.spec.ts tests/unit/paidStagingGate.spec.ts tests/unit/kimiVisionHarness.spec.ts tests/unit/screenshotBenchmark.spec.ts tests/unit/syntheticFixtures.spec.ts tests/unit/fixtureValidation.spec.ts tests/unit/stage3aDeployAutomation.spec.ts tests/unit/emergencyStop.spec.ts
 
   paid-staging:
     needs: paid-gate
@@ -359,9 +373,15 @@ jobs:
           TARGET: ${{ inputs.target }}
           HAS_SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
           HAS_KIMI_API_KEY: ${{ secrets.KIMI_API_KEY != '' }}
+          HAS_SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN != '' }}
         run: |
           fail=0
           [ "$HAS_SUPABASE_ACCESS_TOKEN" = "true" ] || { echo "::error::Missing secret SUPABASE_ACCESS_TOKEN in environment staging-paid"; fail=1; }
+          if [ "$TARGET" = paid-stage3a-deploy ] || [ "$TARGET" = paid-stage3a-deploy-resume ]; then
+            [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ] || { echo "::error::Missing the temporary secret SUPABASE_DEPLOY_TOKEN in environment staging-paid (deployment window only)"; fail=1; }
+          elif [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ]; then
+            echo "::warning::SUPABASE_DEPLOY_TOKEN still exists: delete it from staging-paid and revoke it in Supabase (it is only for the Stage 3A deployment window)"
+          fi
           case "$TARGET" in paid-activate|paid-vision-*) [ "$HAS_KIMI_API_KEY" = "true" ] || { echo "::error::Missing secret KIMI_API_KEY in environment staging-paid"; fail=1; } ;; esac
           exit $fail
 
@@ -426,8 +446,28 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
+      - name: Stage 3A controlled deployment (stops at the first failed gate)
+        if: inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume'
+        timeout-minutes: 30
+        env:
+          TARGET: ${{ inputs.target }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}
+          RRE_DEPLOY_PROGRESS: ${{ runner.temp }}/rre-stage3a-progress.json
+        run: |
+          if [ "$TARGET" = paid-stage3a-deploy-resume ]; then node supabase/scripts/stage3a-deploy.mjs resume; else node supabase/scripts/stage3a-deploy.mjs run; fi
+
+      - name: Stage 3A deployment stopped — keep spending off and show the recovery procedure
+        if: failure() && (inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume')
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}
+          RRE_DEPLOY_PROGRESS: ${{ runner.temp }}/rre-stage3a-progress.json
+        run: node supabase/scripts/stage3a-deploy.mjs on-failure
+
       - name: Run the chosen paid-staging action
-        if: ${{ !startsWith(inputs.target, 'paid-vision-') }}
+        if: ${{ !startsWith(inputs.target, 'paid-vision-') && !startsWith(inputs.target, 'paid-stage3a-deploy') }}
         env:
           TARGET: ${{ inputs.target }}
           RRE_SNAPSHOT_FILE: ${{ runner.temp }}/rre-before-function-deploy.json
