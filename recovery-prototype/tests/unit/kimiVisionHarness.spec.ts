@@ -41,7 +41,7 @@ function perfectAnswer(t: Truth, position: number) {
 const imageIndex = new Map<string, { t: Truth; position: number }>();
 for (const t of allTruths) for (const im of t.images) imageIndex.set(createHash('sha256').update(readFileSync(`${DIR}${im.file}`)).digest('hex'), { t, position: im.position });
 
-const fake = { listed: true, estimate: 2000 as number | null, calls: [] as { url: string; at: number }[], chatN: 0,
+const fake = { listed: true, estimate: 2000 as number | null, calls: [] as { url: string; at: number; vt: number }[], chatN: 0, rpm: 3,
   failAt: 0, failStatus: 429, usageMissingAt: 0, malformedAt: 0, delayAt: 0, delayMs: 0, usage: { prompt_tokens: 2100, completion_tokens: 900 } as Record<string, unknown> };
 const gh = { runs: [] as { id: number }[], jobs: new Map<number, unknown[]>(), logs: new Map<number, string | null>(), listStatus: 200 };
 const STEP = 'Run the Kimi vision harness (synthetic screenshots only)';
@@ -60,7 +60,10 @@ test.beforeAll(async () => {
         return send(404, {});
       }
       if (req.headers.authorization !== `Bearer ${KEY}`) return send(401, { error: 'no' });
-      fake.calls.push({ url: `${req.method} ${req.url}`, at: Date.now() });
+      const vt = Number(req.headers['x-rre-virtual-time'] ?? NaN);
+      fake.calls.push({ url: `${req.method} ${req.url}`, at: Date.now(), vt });
+      // the account's limit, enforced on the harness's simulated clock: more than fake.rpm requests in any 60 s -> 429
+      if (fake.calls.filter((c) => c.vt > vt - 60_000 && c.vt <= vt).length > fake.rpm) return send(429, { error: { type: 'rate_limit_reached_error' } }, { 'retry-after': '20' });
       if (req.url === '/v1/models') return send(200, { data: fake.listed ? [{ id: 'kimi-k3' }] : [{ id: 'kimi-k2.6' }] });
       if (req.url === '/v1/tokenizers/estimate-token-count') return fake.estimate === null ? send(400, { error: { type: 'invalid_request_error' } }) : send(200, { data: { total_tokens: fake.estimate } });
       if (req.url === '/v1/chat/completions') {
@@ -80,7 +83,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => new Promise<void>((r) => server.close(() => r())));
 test.beforeEach(() => {
-  Object.assign(fake, { listed: true, estimate: 2000, calls: [], chatN: 0, failAt: 0, failStatus: 429, usageMissingAt: 0, malformedAt: 0, delayAt: 0, delayMs: 0, usage: { prompt_tokens: 2100, completion_tokens: 900 } });
+  Object.assign(fake, { listed: true, estimate: 2000, calls: [], chatN: 0, rpm: 3, failAt: 0, failStatus: 429, usageMissingAt: 0, malformedAt: 0, delayAt: 0, delayMs: 0, usage: { prompt_tokens: 2100, completion_tokens: 900 } });
   Object.assign(gh, { runs: [{ id: 900 }], jobs: new Map([[900, [harnessJob(9001, 'in_progress', null)]]]), logs: new Map(), listStatus: 200 });
 });
 
@@ -97,14 +100,15 @@ function ledger(o: { id?: string; mode?: string; cap?: number; images?: string[]
 }
 function limits(o: Record<string, unknown> = {}) {
   const f = join(tmp('rre-limits-'), 'l.json');
-  writeFileSync(f, JSON.stringify({ verified: true, source: 'test', requests_per_minute: 60000, tokens_per_minute: 1e12, safety_factor: 1, ...o })); return f;
+  writeFileSync(f, JSON.stringify({ verified: true, source: 'test', concurrency: 1, requests_per_minute: 3, tokens_per_minute: 500000, tokens_per_day: 1500000, min_interval_ms: 25000, safety_factor: 1.25, ...o })); return f;
 }
 type Run = { code: number | null; out: string; cpFile: string };
 function run(mode: string, opts: { ledger: string; limits?: string; prevDir?: string; env?: Record<string, string>; onLine?: (l: string, kill: () => void) => void }): Promise<Run> {
   const cpFile = join(tmp('rre-cp-'), 'cp.jsonl');
   const child = spawn(process.execPath, [HARNESS, mode], { env: { PATH: process.env.PATH ?? '', KIMI_API_KEY: KEY, KIMI_BASE_URL: URL_, RRE_HARNESS_TEST: '1',
     RRE_LEDGER_FILE: opts.ledger, RRE_LIMITS_FILE: opts.limits ?? limits(), RRE_CHECKPOINT_DIR: opts.prevDir ?? tmp('rre-prev-'), RRE_CHECKPOINT_FILE: cpFile,
-    GITHUB_API_URL_TEST: URL_, GITHUB_REPOSITORY: 'INVESTOR-bnb/conversation-intelligence-engine', GITHUB_RUN_ID: '900', GITHUB_RUN_ATTEMPT: '1', GITHUB_TOKEN: 'ghs_TESTONLY', ...(opts.env ?? {}) } });
+    GITHUB_API_URL_TEST: URL_, GITHUB_REPOSITORY: 'INVESTOR-bnb/conversation-intelligence-engine', GITHUB_RUN_ID: '900', GITHUB_RUN_ATTEMPT: '1', GITHUB_TOKEN: 'ghs_TESTONLY',
+    RRE_TEST_VIRTUAL_CLOCK: '1', ...(opts.env ?? {}) } });
   let out = ''; let buf = '';
   child.stdout.on('data', (d) => { out += d; buf += d; const lines = buf.split('\n'); buf = lines.pop() ?? ''; for (const l of lines) opts.onLine?.(l, () => child.kill('SIGTERM')); });
   child.stderr.on('data', (d) => { out += d; });
@@ -238,14 +242,33 @@ test('cumulative budget: remaining = USD 1.00 minus every recorded run; a reserv
   expect(largestStage(ests.map(worst), 0.704395)).toEqual({ images: 11, worst_usd: 0.663303 });
 });
 
-test('pacing comes from VERIFIED account limits: unverified refuses; verified limits space every Kimi request', async () => {
-  let r = await run('capability', { ledger: ledger({ id: 'cap-test-1', mode: 'capability', cap: 0.1, runs: [] }), limits: limits({ verified: false }) });
-  expect(r.out).toContain('Kimi account limits are not verified'); expect(fake.calls).toEqual([]);
-  expect(pacingMs({ verified: true, requests_per_minute: 3, tokens_per_minute: 32000, safety_factor: 1.5 }, 7095)).toBe(Math.ceil(Math.max(20000, 7095 * 60000 / 32000) * 1.5));
-  r = await run('capability', { ledger: ledger({ id: 'cap-test-2', mode: 'capability', cap: 0.1, runs: [] }), limits: limits({ requests_per_minute: 300 }) });
+test('rate limiter in the harness (simulated clock): every Kimi request, estimates included, ≥ 25 s apart and never more than 3 in 60 s; a full 13-image run meets an RPM-3 account without a 429', async () => {
+  const r = await run('benchmark', { ledger: ledger() });
   expect(r.code, r.out).toBe(0);
-  const kimi = fake.calls.filter((c) => !c.url.endsWith('/v1/models'));
-  for (let i = 1; i < kimi.length; i++) expect(kimi[i].at - kimi[i - 1].at).toBeGreaterThanOrEqual(190);
+  expect(fake.calls.filter((c) => c.url.includes('/estimate-token-count'))).toHaveLength(13); // estimates are rate-limited too
+  const vts = fake.calls.map((c) => c.vt);
+  expect(vts.every((v) => Number.isFinite(v))).toBe(true); // every Kimi request went through the limiter
+  for (let i = 1; i < vts.length; i++) expect(vts[i] - vts[i - 1]).toBeGreaterThanOrEqual(25_000);
+  expect(record(r.out)).toMatchObject({ technical_result: 'PASS', accuracy_result: 'PASS', kimi_requests: 27, max_kimi_requests_in_60s: 3, interval_ms: 25000 });
+  expect(r.out).toContain('rate limiter: 25000 ms between Kimi request starts, one at a time');
+});
+
+test('a stricter account (2 per minute) answers 429 during the free estimates: the harness stops before any paid request, with no retry', async () => {
+  fake.rpm = 2;
+  const r = await run('benchmark', { ledger: ledger() });
+  expect(r.out).toMatch(/token estimate unavailable for images\/S0\d[^ ]* \(HTTP 429 rate_limit_reached_error\); no paid request sent/);
+  expect(paid()).toBe(0);
+  const urls = fake.calls.map((c) => c.url);
+  expect(urls.filter((u) => u.includes('estimate')).length).toBe(urls.length - 1); // models + estimates only; the failed one not repeated
+  expect(record(r.out)).toMatchObject({ technical_result: 'FAIL', accuracy_result: 'INCOMPLETE', calls: 0 });
+});
+
+test('unverified limits, or a concurrency other than 1, refuse before any Kimi request', async () => {
+  let r = await run('capability', { ledger: ledger({ id: 'cap-test-1', mode: 'capability', cap: 0.1, runs: [] }), limits: limits({ verified: false }) });
+  expect(r.out).toContain('Kimi account limits are not verified or concurrency is not 1'); expect(fake.calls).toEqual([]);
+  r = await run('capability', { ledger: ledger({ id: 'cap-test-2', mode: 'capability', cap: 0.1, runs: [] }), limits: limits({ concurrency: 2 }) });
+  expect(r.out).toContain('concurrency is not 1'); expect(fake.calls).toEqual([]);
+  expect(pacingMs({ verified: true, concurrency: 1, requests_per_minute: 60, tokens_per_minute: 1e9, safety_factor: 1 }, 5000)).toBe(25_000); // never below the floor
 });
 
 test('ledger: no active authorisation, a consumed id or a mode mismatch refuses; the cap never exceeds the hard cap', () => {

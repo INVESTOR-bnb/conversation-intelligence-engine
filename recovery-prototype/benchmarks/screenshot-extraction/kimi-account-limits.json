@@ -1,10 +1,15 @@
 {
-  "purpose": "Kimi account rate limits used to pace the vision harness. Must be VERIFIED by the founder from the Kimi console (rate-limit / tier page) and committed by a reviewed change before any paid run; the harness refuses to send paid requests while verified is false.",
-  "verified": false,
-  "source": null,
-  "verified_on": null,
-  "requests_per_minute": null,
-  "tokens_per_minute": null,
+  "purpose": "Kimi account rate limits used to pace the vision harness. Verified by the founder in the Kimi console; changed only by a reviewed commit. The harness never paces faster than 25 s between request starts, whatever this file says.",
+  "verified": true,
+  "source": "founder, Kimi console (account limits page)",
+  "verified_on": "2026-11-30",
+  "tier": "Tier 0",
   "concurrency": 1,
-  "safety_factor": 1.5
+  "requests_per_minute": 3,
+  "tokens_per_minute": 500000,
+  "tokens_per_day": 1500000,
+  "min_interval_ms": 25000,
+  "safety_factor": 1.25,
+  "balance_usd_at_verification": 9.12096,
+  "auto_recharge": false
 }

@@ -178,3 +178,33 @@ Worst case per image with run-53 estimates and 3,000 output tokens: USD 0.061125
 4. **Stage 2 — continuation, 2 images** (S11, S12): worst case USD 0.12225, fits the remaining budget after stage 1;
    expected ≈ USD 0.04. New authorisation. Accuracy then covers all 12 scenarios without repeating any stage-1 request.
 Expected total ≈ USD 0.25–0.28; cumulative spend ≈ USD 0.55–0.58 of USD 1.00.
+
+## 10. Verified account limits and the central rate limiter (30 Nov 2026)
+Founder-verified in the Kimi console (`kimi-account-limits.json`): **Tier 0, concurrency 1, 3 requests/minute, 500,000
+tokens/minute, 1,500,000 tokens/day**, balance USD 9.12096, auto-recharge off. Run 53 sent about 8 requests in its last
+minute (estimates and chats, no pause), far above 3/minute: the most likely cause of its HTTP 429.
+
+| Requirement | Implementation | Test |
+|---|---|---|
+| One limiter for every Kimi request | `ratelimit.mjs` `RateLimiter`: the model list, every token estimate (not documented as exempt, so counted) and every chat completion go through it | harness test: all 27 requests carry the limiter's timestamp; 13 estimates counted |
+| ≥ 25 s between requests | floor `HARD_MIN_INTERVAL_MS = 25 000` in code, whatever the file says; the interval can only grow (60 s / RPM × 1.25 = 25 s; tokens/minute) | `kimiRateLimit.spec.ts`: starts 0, 25, 50, 75 s…; at most 3 in any 60 s; a 10 s interval is rejected |
+| Concurrency 1 | a queue: the next request starts only after the previous one finished (a slow response delays the next start); a failed request still holds its slot | concurrency and failure tests |
+| No analysis at the same time (shared key) | workflow steps before and after the harness (read-only, Supabase token only): before refuses if an analysis is in progress (PENDING analysis, ANALYZING case, unsettled reservation) and records the start; after (`always()`) fails visibly if any analysis or reservation was created during the benchmark. Founder rule: do not press "Run paid analysis" during a benchmark | `paid-staging.spec.ts` against the local database |
+| Daily tokens | the run's worst-case tokens (estimates + worst input + output cap) must fit 1,500,000/day | in the harness before any paid request |
+| Timeouts | harness step 40 min, job 45 min: 13 images = 27 requests × 25 s ≈ 11 min of pacing (≈ 12–16 min with responses) | workflow test |
+| Simulated clock and 429 | `RRE_TEST_VIRTUAL_CLOCK` (tests only): the fake Kimi enforces 3/minute on the limiter's clock: a full 13-image run gets no 429; at 2/minute the 429 comes during the free estimates and the run stops before any paid request | harness tests |
+| Preserve each answer; partial scoring | unchanged from section 8 (checkpoint before the next request; log + artifact; INCOMPLETE) | section 8 tests |
+
+## 11. Recommended execution plan (each step separately approved)
+Remaining cumulative screenshot budget: **USD 0.704395** (of USD 1.00). Worst case per image: USD 0.061125 (phone
+screenshots), USD 0.052053 (S04); all 13 = USD 0.785553 > 0.704395 → **staged**:
+1. **Stage 1 — 11 images** (S01–S10 = 10 complete scenarios): 23 Kimi requests (1 model list + 11 estimates + 11 chats)
+   ≈ 10–14 minutes; worst-case reservation USD 0.663303; expected ≈ USD 0.21–0.24. Authorisation `bench-s1-…`, cap
+   USD 0.70, images = the 11. Founder: do not run a psychological analysis during the run.
+2. Claude recovers stage 1's checkpoints (log or artifact) into `results/checkpoints/` by a reviewed commit and reports
+   technical capability and partial accuracy (INCOMPLETE until stage 2).
+3. **Stage 2 — continuation, 2 images** (S11, S12): 5 requests ≈ 3 minutes; worst case USD 0.12225 (fits the remainder
+   after stage 1); expected ≈ USD 0.04. Authorisation `bench-s2-…`, images = the 2. Stage-1 answers are reused, never
+   requested again; accuracy then covers all 12 scenarios.
+Expected total ≈ USD 0.25–0.28 (cumulative ≈ USD 0.55–0.58 of 1.00). The Kimi balance (USD 9.12) covers it with no
+recharge; the tier is unchanged.

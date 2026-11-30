@@ -7,7 +7,8 @@
   "scenarios": 12,
   "images": 13,
   "files": {
-    "freeze.mjs": "9ce2ce1559bc8629238075e55462f27ac79d96248a2894968842190ef4ec77b9",
+    "freeze.mjs": "9adac1c0f49bb3c5c63d57e1832a5df5afd67e089bfbc9dcd93e18dbb5fe832b",
+    "ratelimit.mjs": "af2bf481b3603a66d85505ce651495586f1f09e7bc95155735948a55e84b2010",
     "checkpoint.mjs": "613b184055466a12db2a8d09f1dccdada58144f5ac0905bc02ccff803c020b57",
     "score-offline.mjs": "f3428bb0d6fe77ab43293c9839cbc3508a948239514fe22555073838bf9d95d4",
     "recover.mjs": "ce15cca463a9b1e9cb14541aec255873cc23eb13c74ae9687ceb5fba1bdeafc7",
@@ -15,7 +16,7 @@
     "score.mjs": "d0ee371aff9d4554cd744cf33ee495f0777e3cfd5518f55a95070e4df472e65a",
     "merge.mjs": "9f77f7e529468aa1c58ba75ea2a87bd3c710b26e93b843167cfe0b8d972058b1",
     "imageCheck.mjs": "8bb2661a1f29ef86de9b23d052878e6b197fde3f897608566e4238a1933a4ec3",
-    "kimi-harness.mjs": "21fa8e6b2a529f29953797f4440e53050ad97a27b441d47fad72974ca0f7dd05",
+    "kimi-harness.mjs": "b4b3cafd1eeae0efbe9ee790e3edc06be871f6e3626f1fcc1954e49ead3db8a1",
     "runGuard.mjs": "067e62d5492b6b4262ceecd5a3b8dbdf619188cf1889079d7c83c0a8d3bf0a10",
     "render.mjs": "d98eb1788933b08857cd68d706498d65030d87bfdbfe2c6a56bff2211527f8ba",
     "scenarios.mjs": "8ed18709a2daa49b1c5e6faffd0d8a4e3ba74a9d01a7afe5c18c24f61e1489c1",

@@ -11,7 +11,7 @@ import { SCORING_POLICY } from './score.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const sha = (b) => createHash('sha256').update(b).digest('hex');
-export const FROZEN_CODE = ['freeze.mjs', 'checkpoint.mjs', 'score-offline.mjs', 'recover.mjs', 'prompt.mjs', 'score.mjs', 'merge.mjs', 'imageCheck.mjs', 'kimi-harness.mjs', 'runGuard.mjs', 'render.mjs', 'scenarios.mjs', 'benchmark-set.json', 'transcript.schema.json'];
+export const FROZEN_CODE = ['freeze.mjs', 'ratelimit.mjs', 'checkpoint.mjs', 'score-offline.mjs', 'recover.mjs', 'prompt.mjs', 'score.mjs', 'merge.mjs', 'imageCheck.mjs', 'kimi-harness.mjs', 'runGuard.mjs', 'render.mjs', 'scenarios.mjs', 'benchmark-set.json', 'transcript.schema.json'];
 
 export function buildFreeze() {
   const set = JSON.parse(readFileSync(join(HERE, 'benchmark-set.json'), 'utf8')).scenarios;

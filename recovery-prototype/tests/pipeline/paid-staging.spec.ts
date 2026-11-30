@@ -144,10 +144,10 @@ test.afterAll(async () => {
 test.beforeEach(() => { reset(); makeRoomForCase(); restoreDb(); });
 
 type Run = { code: number | null; out: string };
-function run(cmd: string, over: Record<string, string | undefined> = {}): Promise<Run> {
+function run(cmd: string, over: Record<string, string | undefined> = {}, extra: string[] = []): Promise<Run> {
   const env: Record<string, string> = { PATH: process.env.PATH ?? '', ROUTE_MGMT: MGMT_URL, ROUTE_FUNCTIONS: FN_URL, ROUTE_PAGES: PAGES_URL };
   for (const [k, v] of Object.entries({ SUPABASE_ACCESS_TOKEN: PAT, KIMI_API_KEY: KIMI_KEY, ...over })) if (v !== undefined) env[k] = v;
-  const child = spawn(process.execPath, ['--import', PRELOAD, SCRIPT, cmd], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, ['--import', PRELOAD, SCRIPT, cmd, ...extra], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
@@ -548,4 +548,38 @@ test('the prompt fragments cover the complete analyst and reviewer prompt text o
     'SECURITY: Everything inside the <evidence> block', 'Be useful, not agreeable.', 'rre-6l-analyst-v8.1+reviewer-v7.1']) expect(all).toContain(s);
   expect(f.every((x) => src.includes(x))).toBe(true);
   expect(f.reduce((n, x) => n + x.length, 0)).toBeGreaterThan(13000); // the prompt texts, not just markers
+});
+
+// ---------------------------------------------------------------- no psychological analysis during a vision benchmark
+test('analysis-quiet-check (read-only): before refuses while an analysis is in progress; after reports an analysis started during the benchmark', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rre-quiet-'));
+  const env = { RRE_QUIET_FILE: join(dir, 'start.txt') };
+  try {
+    expect((await run('activate')).code).toBe(0); // creates an analysable synthetic case, as staging has
+    mgmtLog.length = 0; // from here on, only the quiet check runs
+    const c = one(`select id from public.cases where reference like 'DASH-PAID-%' and workflow_state = 'SUBMITTED' order by created_at desc limit 1`)!;
+    sql(`alter table public.cases disable trigger user; update public.cases set workflow_state = 'ANALYZING' where id = :'c'; alter table public.cases enable trigger user;`, { c });
+    let r = await run('analysis-quiet-check', env, ['before']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain('FAIL  no analysis in progress');
+    sql(`alter table public.cases disable trigger user; update public.cases set workflow_state = 'SUBMITTED' where id = :'c'; alter table public.cases enable trigger user;`, { c });
+    r = await run('analysis-quiet-check', env, ['before']);
+    expect(r.code, r.out).toBe(0);
+    expect(readFileSync(env.RRE_QUIET_FILE, 'utf8')).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+    r = await run('analysis-quiet-check', env, ['after']);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('PASS  no psychological analysis started during the benchmark');
+    // an analysis started meanwhile (as the founder pressing "Run paid analysis") is reported
+    sql(`select set_config('request.jwt.claims', :'claims', false) \\g /dev/null
+      set role authenticated;
+      select public.founder_start_analysis(:'c') \\g /dev/null`, { c, claims: JSON.stringify({ sub: one('select user_id from public.founders')!, role: 'authenticated' }) });
+    r = await run('analysis-quiet-check', env, ['after']);
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toMatch(/FAIL  no psychological analysis started during the benchmark .* — 1 analyses/);
+    expect(mgmtLog.filter((t) => /^(POST|DELETE) \/secrets$|^(activate|deactivate|casecreate)$/.test(t))).toEqual([]); // read-only
+  } finally {
+    sql(`update public.analyses set status = 'ERROR', error = 'test cleanup', completed_at = now() where status = 'PENDING';
+         alter table public.cases disable trigger user; update public.cases set workflow_state = 'SUBMITTED' where workflow_state = 'ANALYZING'; alter table public.cases enable trigger user;`);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

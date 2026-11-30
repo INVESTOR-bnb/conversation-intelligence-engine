@@ -62,8 +62,10 @@ test('the gate job has no environment and no secret; secrets exist only in the p
     "HAS_KIMI_API_KEY: ${{ secrets.KIMI_API_KEY != '' }}",
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // snapshot before a code-only deploy (read-only)
     'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}', //                   compared by digest only
-    'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}',
-    'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}', // vision harness: the Kimi key only, no Supabase token
+    'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // the code-only deploy
+    'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // no analysis in progress before the vision harness (read-only)
+    'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}', //                   vision harness: the Kimi key only, no Supabase token
+    'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // analyses started during the vision harness (read-only)
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}',
     'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}',
   ]);
@@ -162,6 +164,13 @@ test('paid-vision-* targets run only the isolated harness: Kimi key only, synthe
   expect(v).toContain('GITHUB_TOKEN: ${{ github.token }}'); // read-only (actions: read) for the one-time guard
   expect(v).toContain('RRE_CHECKPOINT_FILE: ${{ runner.temp }}/rre-vision-checkpoints.jsonl');
   expect(v).toContain('timeout-minutes: 40');
+  const before = JOB.split('\n      - name: ').find((x) => x.startsWith('No psychological analysis in progress'))!;
+  expect(before).toContain('run: node supabase/scripts/paid-staging.mjs analysis-quiet-check before');
+  expect(before).not.toContain('KIMI_API_KEY');
+  const after = JOB.split('\n      - name: ').find((x) => x.startsWith('Analyses started during the benchmark'))!;
+  expect(after).toContain("if: always() && startsWith(inputs.target, 'paid-vision-')");
+  expect(after).toContain('run: node supabase/scripts/paid-staging.mjs analysis-quiet-check after');
+  expect(after).not.toContain('KIMI_API_KEY');
   expect(JOB).toMatch(/\n {4}permissions:\n {6}contents: read\n {6}actions: read /);
   expect(v).toMatch(/paid-vision-capability\) mode=capability ;;\n\s+paid-vision-benchmark\) mode=benchmark ;;\n\s+\*\) echo "::error::unknown target"; exit 1 ;;/);
   expect(v).toContain('node benchmarks/screenshot-extraction/kimi-harness.mjs "$mode"');

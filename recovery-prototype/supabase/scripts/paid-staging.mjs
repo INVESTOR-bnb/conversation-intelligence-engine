@@ -12,6 +12,11 @@
 //   node supabase/scripts/paid-staging.mjs snapshot                   read-only, BEFORE a code-only function deploy: the function,
 //                                                                     settings (digest), spending state and a data fingerprint, to
 //                                                                     the file named by RRE_SNAPSHOT_FILE
+//   node supabase/scripts/paid-staging.mjs analysis-quiet-check before|after
+//                                                                     read-only: the Kimi key is shared by analyses and the vision
+//                                                                     harness (Tier 0: 3 requests/minute); before = refuse if an
+//                                                                     analysis is in progress; after = report any analysis started
+//                                                                     during the benchmark (results possibly rate-limit affected)
 //   node supabase/scripts/paid-staging.mjs function-verify            read-only, AFTER it: the new code is deployed (wording marker),
 //                                                                     and prompts, model, timeouts, JWT check, settings, spending and
 //                                                                     every case, analysis, approval and ledger row are unchanged
@@ -532,6 +537,34 @@ async function functionVerify(kimiKey) {
   await checkPlatformJwt();
 }
 
+// ---------------------------------------------------------------- no analysis during a vision benchmark
+export const ANALYSES_SINCE_SQL = (since) => `json_build_object(
+  'analyses', (select count(*) from public.analyses where created_at > '${since}'::timestamptz),
+  'reservations', (select count(*) from private.ai_spend_ledger where created_at > '${since}'::timestamptz))`;
+async function analysisQuietCheck(phase) {
+  const file = process.env.RRE_QUIET_FILE;
+  if (!file) throw new Stop('RRE_QUIET_FILE is not set');
+  const fs = await import('node:fs');
+  if (phase === 'before') {
+    out('== Before the vision benchmark: no psychological analysis may run at the same time (shared Kimi key, 3 requests/minute)');
+    const flight = await read('inflight', IN_FLIGHT_SQL);
+    must('no analysis in progress (no PENDING analysis, no ANALYZING case, no RESERVED or HELD reservation)',
+      Number(flight.pending_analyses) === 0 && Number(flight.analyzing_cases) === 0 && Number(flight.unsettled) === 0, JSON.stringify(flight));
+    const now = (await read('now', `json_build_object('t', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))`))?.t;
+    if (typeof now !== 'string' || !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(now)) throw new Stop('could not read the database time');
+    fs.writeFileSync(file, now);
+    out(`      start ${now}. Do not run a paid analysis from the founder screen until this run has finished.`);
+    return;
+  }
+  out('== After the vision benchmark: analyses started during it (read-only)');
+  let since = '';
+  try { since = fs.readFileSync(file, 'utf8').trim(); } catch { /* below */ }
+  if (!/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(since)) throw new Stop('no start time recorded (the before-check did not run)');
+  const n = await read('since', ANALYSES_SINCE_SQL(since));
+  must('no psychological analysis started during the benchmark (otherwise its Kimi requests shared the rate limit)',
+    Number(n.analyses) === 0 && Number(n.reservations) === 0, `${n.analyses} analyses, ${n.reservations} reservations since ${since}`);
+}
+
 // ---------------------------------------------------------------- the commands
 async function readState() {
   const schema = await read('schema', SCHEMA_SQL);
@@ -662,8 +695,8 @@ async function diagnose() {
 
 async function main() {
   const cmd = process.argv[2];
-  if (!['readiness', 'activate', 'deactivate', 'deactivate-and-remove-key', 'diagnose', 'snapshot', 'function-verify'].includes(cmd ?? '')) {
-    console.error('usage: paid-staging.mjs readiness|activate|deactivate|deactivate-and-remove-key|diagnose|snapshot|function-verify');
+  if (!['readiness', 'activate', 'deactivate', 'deactivate-and-remove-key', 'diagnose', 'snapshot', 'function-verify', 'analysis-quiet-check'].includes(cmd ?? '')) {
+    console.error('usage: paid-staging.mjs readiness|activate|deactivate|deactivate-and-remove-key|diagnose|snapshot|function-verify|analysis-quiet-check before|after');
     return 2;
   }
   const pat = accessToken(process.env.SUPABASE_ACCESS_TOKEN);
@@ -682,6 +715,11 @@ async function main() {
     else if (cmd === 'diagnose') await diagnose();
     else if (cmd === 'snapshot') await snapshot(kimiKey || null);
     else if (cmd === 'function-verify') await functionVerify(kimiKey || null);
+    else if (cmd === 'analysis-quiet-check') {
+      const phase = process.argv[3];
+      if (!['before', 'after'].includes(phase ?? '')) throw new Stop('analysis-quiet-check needs before or after');
+      await analysisQuietCheck(phase);
+    }
     else await deactivate(cmd === 'deactivate-and-remove-key');
     out(`RESULT: ${cmd.toUpperCase()} PASSED (${results.filter((r) => r.ok).length} checks)`);
     return 0;

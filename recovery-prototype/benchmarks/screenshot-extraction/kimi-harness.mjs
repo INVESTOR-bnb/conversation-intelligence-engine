@@ -8,8 +8,10 @@
 //   1. Ledger (spend-ledger.json, changed only by reviewed commits): one ACTIVE authorisation {id, mode, cap_usd,
 //      images}; cumulative budget: cap = min(authorisation cap, hard cap, total_budget_usd - sum of every recorded
 //      run's actual_usd across all screenshot experiments).
-//   2. Verified account limits (kimi-account-limits.json): no paid request while unverified; pacing interval derived
-//      from the verified requests/tokens per minute × safety factor, applied before every Kimi request.
+//   2. Verified account limits (kimi-account-limits.json): no request while unverified or if concurrency is not 1.
+//      Every Kimi request (model list, token estimates, chat completions) goes through ONE RateLimiter
+//      (ratelimit.mjs): one request in flight, at least 25 s between request starts (Tier 0: 3 requests/minute),
+//      longer if the tokens-per-minute limit requires it; the run's worst-case tokens must fit the daily limit.
 //   3. Images validated server-side; benchmark inputs equal benchmark-freeze.json.
 //   4. Continuation: preserved answers in results/checkpoints/*.jsonl whose inputs fingerprint equals the current one
 //      are reused; those images are never requested again. A fingerprint mismatch is reported and never merged.
@@ -30,6 +32,7 @@ import { checkImage } from './imageCheck.mjs';
 import { EXTRACT_PROMPT_VERSION, EXTRACT_SCHEMA, EXTRACT_SYSTEM, extractUser } from './prompt.mjs';
 import { freezeDifferences } from './freeze.mjs';
 import { checkOneTime, marker } from './runGuard.mjs';
+import { intervalFromLimits, maxStartsInWindow, RateLimiter, realClock, virtualClock } from './ratelimit.mjs';
 import { scoreCheckpoints } from './score-offline.mjs';
 import { SCORING_POLICY } from './score.mjs';
 import { KIMI } from '../../supabase/scripts/paid-staging.mjs';
@@ -58,11 +61,13 @@ const githubBase = () => testUrl(process.env.GITHUB_API_URL_TEST) ?? 'https://ap
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const worstCase = (est, mode) => (Math.ceil(est * 1.25) + 256) * PRICE_IN + MAX_OUT[mode] * PRICE_OUT;
 
-async function api(path, { method = 'GET', body, timeoutMs = 20_000 } = {}) {
+const VIRTUAL = TEST && process.env.RRE_TEST_VIRTUAL_CLOCK === '1';
+async function api(path, { method = 'GET', body, timeoutMs = 20_000, at = null } = {}) {
   let res;
   try {
     res = await fetch(`${kimiBase()}${path}`, { method, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-      headers: { authorization: `Bearer ${process.env.KIMI_API_KEY}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: { authorization: `Bearer ${process.env.KIMI_API_KEY}`, ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(VIRTUAL && at !== null ? { 'x-rre-virtual-time': String(at) } : {}) },
       body: body ? JSON.stringify(body) : undefined });
   } catch (e) {
     return { ok: false, status: 0, kind: e?.name === 'TimeoutError' ? 'TIMEOUT' : 'CONNECTION' };
@@ -95,12 +100,8 @@ export function ledgerPermission(ledger, mode) {
   return { ok: true, authorization: a.id, cap, images: Array.isArray(a.images) ? a.images : null, committed, remaining };
 }
 
-/** Pacing interval (ms) before each Kimi request, from VERIFIED limits; null when unverified. */
-export function pacingMs(limits, tokensPerRequest) {
-  if (!limits?.verified || !(limits.requests_per_minute > 0) || !(limits.tokens_per_minute > 0)) return null;
-  const f = Math.max(1, Number(limits.safety_factor) || 1);
-  return Math.ceil(Math.max(60_000 / limits.requests_per_minute, (tokensPerRequest * 60_000) / limits.tokens_per_minute) * f);
-}
+/** Interval between Kimi request starts from VERIFIED limits (never below 25 s); null when unverified. */
+export const pacingMs = intervalFromLimits;
 
 /** Largest prefix of the planned images whose summed worst case fits the cap (for staged execution). */
 export function largestStage(worsts, cap) {
@@ -124,13 +125,14 @@ async function main() {
     run_id: process.env.GITHUB_RUN_ID ?? null, authorization: null, calls: 0, successful: 0, prompt_tokens: 0, completion_tokens: 0,
     reported_usage_usd: 0, worst_case_charged_usd: 0, actual_usd: 0, images_completed: [], images_failed: [], images_reused: [],
     technical_result: 'FAIL', accuracy_result: 'NOT_RUN', result: 'FAIL', stop: null };
-  let inFlight = null; let finished = false;
+  let inFlight = null; let finished = false; let limiterRef = null;
   const finish = () => {
     if (finished) return; finished = true;
     if (inFlight) { s.worst_case_charged_usd += inFlight.worst; s.images_failed.push({ image: inFlight.image, error: 'INTERRUPTED' }); inFlight = null; }
     s.actual_usd = +(s.reported_usage_usd + s.worst_case_charged_usd).toFixed(6);
     s.reported_usage_usd = +s.reported_usage_usd.toFixed(6); s.worst_case_charged_usd = +s.worst_case_charged_usd.toFixed(6);
     s.date = new Date().toISOString().slice(0, 10);
+    if (limiterRef) { s.kimi_requests = limiterRef.starts.length; s.max_kimi_requests_in_60s = maxStartsInWindow(limiterRef.starts); s.interval_ms = limiterRef.intervalMs; }
     log(`RESULT: technical ${s.technical_result}, accuracy ${s.accuracy_result} — ${s.calls} paid request(s), ${usd(s.actual_usd)} (${usd(s.reported_usage_usd)} reported usage + ${usd(s.worst_case_charged_usd)} worst case for failed/interrupted)`);
     log(`LEDGER_RECORD ${JSON.stringify(s)}`);
     const f = process.env.GITHUB_STEP_SUMMARY;
@@ -147,7 +149,11 @@ async function main() {
     s.authorization = perm.authorization;
     log(`cumulative screenshot budget: committed ${usd(perm.committed)}, remaining ${usd(perm.remaining)}; this run's cap ${usd(perm.cap)} (authorisation ${perm.authorization})`);
     const limits = JSON.parse(readFileSync(limitsFile, 'utf8'));
-    if (pacingMs(limits, 5000) === null) throw new Stop('Kimi account limits are not verified (kimi-account-limits.json); no paid request is sent until they are');
+    if (intervalFromLimits(limits, 8000) === null) throw new Stop('Kimi account limits are not verified or concurrency is not 1 (kimi-account-limits.json); no request is sent');
+    const limiter = new RateLimiter({ intervalMs: intervalFromLimits(limits, 8000), clock: VIRTUAL ? virtualClock(1_700_000_000_000) : realClock });
+    limiterRef = limiter;
+    const kimi = (path, opts = {}) => limiter.run((at) => api(path, { ...opts, at }));
+    log(`rate limiter: ${limiter.intervalMs} ms between Kimi request starts, one at a time (verified ${limits.tier ?? ''} limits: ${limits.requests_per_minute} requests/min, ${limits.tokens_per_minute} tokens/min, ${limits.tokens_per_day ?? '?'} tokens/day)`);
 
     // images: the authorisation's list (or every image of the mode), validated and frozen
     const set = mode === 'capability' ? [CAPABILITY_SCENARIO] : JSON.parse(readFileSync(join(HERE, 'benchmark-set.json'), 'utf8')).scenarios;
@@ -180,18 +186,15 @@ async function main() {
       const guard = await checkOneTime({ mode, authorization: perm.authorization, baseUrl: githubBase() });
       if (!guard.ok) throw new Stop(`one-time guard: ${guard.reason}`);
       log(`PASS  one-time guard: authorisation ${perm.authorization} unused in ${guard.checkedRuns} earlier run(s); attempt 1; no harness running elsewhere`);
-      const models = await api('/v1/models');
+      const models = await kimi('/v1/models');
       if (!(models.ok && Array.isArray(models.json?.data) && models.json.data.some((m) => m?.id === MODEL))) throw new Stop(`model ${MODEL} is not listed by /v1/models (HTTP ${models.status})`);
       log(`PASS  model ${MODEL} is listed by /v1/models`);
 
-      // up-front reservation from free estimates (paced)
-      const interval = pacingMs(limits, 5000);
-      log(`pacing: ${interval} ms before each Kimi request (verified limits: ${limits.requests_per_minute} requests/min, ${limits.tokens_per_minute} tokens/min, × ${limits.safety_factor})`);
+      // up-front reservation from free estimates (rate-limited like every Kimi request)
       for (const w of todo) {
         w.messages = [{ role: 'system', content: EXTRACT_SYSTEM }, { role: 'user', content: [
           { type: 'image_url', image_url: { url: `data:${w.check.mime};base64,${Buffer.from(w.bytes).toString('base64')}` } }, { type: 'text', text: extractUser(w.image.position) }] }];
-        await sleep(interval);
-        const est = await api('/v1/tokenizers/estimate-token-count', { method: 'POST', body: { model: MODEL, messages: w.messages } });
+        const est = await kimi('/v1/tokenizers/estimate-token-count', { method: 'POST', body: { model: MODEL, messages: w.messages } });
         w.est = tok(est.json?.data?.total_tokens);
         if (!est.ok || !w.est) throw new Stop(`token estimate unavailable for ${w.image.file} (HTTP ${est.status}${est.error?.type ? ` ${est.error.type}` : ''}); no paid request sent`);
         w.worst = worstCase(w.est, mode);
@@ -202,16 +205,20 @@ async function main() {
         throw new Stop(`worst-case reservation ${usd(reserve)} for ${todo.length} image(s) exceeds the cap ${usd(perm.cap)}; staged execution: the first ${st.images} image(s) fit (${usd(st.worst_usd)}); no paid request sent`);
       }
       log(`PASS  up-front reservation ${usd(reserve)} for ${todo.length} image(s) fits the cap ${usd(perm.cap)}`);
+      const dayTokens = todo.reduce((n, w) => n + w.est + Math.ceil(w.est * 1.25) + 256 + MAX_OUT[mode], 0);
+      if (limits.tokens_per_day > 0 && dayTokens > limits.tokens_per_day) throw new Stop(`worst-case tokens ${dayTokens} exceed the daily limit ${limits.tokens_per_day}; no paid request sent`);
+      log(`PASS  worst-case tokens ${dayTokens} within the daily limit ${limits.tokens_per_day ?? 'n/a'}; ${todo.length} paid request(s) ≈ ${Math.ceil(((2 * todo.length) * limiter.intervalMs) / 60000)} min of pacing`);
 
       for (const w of todo) {
-        await sleep(pacingMs(limits, w.est + MAX_OUT[mode]));
-        inFlight = { image: w.image.file, worst: w.worst };
-        writeSync(1, `${marker(mode, perm.authorization)} image=${w.image.file} worst_case_usd=${w.worst.toFixed(4)}\n`);
-        const t0 = Date.now();
-        const res = await api('/v1/chat/completions', { method: 'POST', timeoutMs, body: {
+        const res = await limiter.run((at) => {
+          inFlight = { image: w.image.file, worst: w.worst };
+          writeSync(1, `${marker(mode, perm.authorization)} image=${w.image.file} worst_case_usd=${w.worst.toFixed(4)}\n`);
+          w.t0 = Date.now();
+          return api('/v1/chat/completions', { method: 'POST', timeoutMs, at, body: {
           model: MODEL, messages: w.messages, max_completion_tokens: MAX_OUT[mode], reasoning_effort: 'low',
           response_format: { type: 'json_schema', json_schema: { name: 'rre_screenshot_extract', strict: true, schema: EXTRACT_SCHEMA } } } });
-        const seconds = +((Date.now() - t0) / 1000).toFixed(3);
+        });
+        const seconds = +((Date.now() - w.t0) / 1000).toFixed(3);
         s.calls += 1;
         const u = res.json?.usage; const pIn = tok(u?.prompt_tokens); const pOut = tok(u?.completion_tokens);
         const base = { run_id: s.run_id, authorization: perm.authorization, mode, image: w.image.file, image_sha256: w.image.sha256, scenario: w.truth.id,
@@ -241,6 +248,7 @@ async function main() {
     }
     s.technical_result = 'PASS';
   } catch (e) {
+    if (e instanceof Stop) { /* reported below */ }
     s.stop = e instanceof Stop ? e.message : `unexpected error (${e?.name ?? 'error'})`;
     log(`STOPPED: ${s.stop}`);
   }

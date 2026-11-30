@@ -378,10 +378,18 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: bash supabase/scripts/deploy-analyze-case-2a6d.sh
 
+      # The Kimi key is shared with psychological analyses (Tier 0: 3 requests/minute): none may run meanwhile.
+      - name: No psychological analysis in progress (read-only)
+        if: startsWith(inputs.target, 'paid-vision-')
+        env:
+          RRE_QUIET_FILE: ${{ runner.temp }}/rre-vision-start.txt
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node supabase/scripts/paid-staging.mjs analysis-quiet-check before
+
       # Synthetic screenshots only; receives the Kimi key and nothing else (no Supabase token).
       - name: Run the Kimi vision harness (synthetic screenshots only)
         if: startsWith(inputs.target, 'paid-vision-')
-        timeout-minutes: 40
+        timeout-minutes: 40 # 13 images = 27 requests x 25 s + ~13 x 20 s responses = ~16 min; 40 leaves margin
         env:
           TARGET: ${{ inputs.target }}
           KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
@@ -394,6 +402,13 @@ jobs:
             *) echo "::error::unknown target"; exit 1 ;;
           esac
           node benchmarks/screenshot-extraction/kimi-harness.mjs "$mode"
+
+      - name: Analyses started during the benchmark (read-only report)
+        if: always() && startsWith(inputs.target, 'paid-vision-')
+        env:
+          RRE_QUIET_FILE: ${{ runner.temp }}/rre-vision-start.txt
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node supabase/scripts/paid-staging.mjs analysis-quiet-check after
 
       # Durable second channel: every checkpoint written so far, kept even if the harness failed, was cancelled or
       # timed out (always()). Synthetic results only; the key is never written to the file.
