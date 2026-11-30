@@ -46,7 +46,12 @@ jobs:
           if env | grep -E '^(KIMI_API_KEY|ANTHROPIC_API_KEY|SUPABASE_ACCESS_TOKEN|SUPABASE_SERVICE_ROLE_KEY|SUPABASE_SECRET_KEYS)=' ; then
             echo "::error::a provider or Supabase credential is present; refusing"; exit 1
           fi
-          getent hosts api.moonshot.ai | grep -q '^127.0.0.1' && echo "providers blocked"
+          for h in api.moonshot.ai api.anthropic.com aqwdwswpmbnzmkvyuqil.supabase.co api.supabase.com; do
+            grep -q "^127.0.0.1 $h$" /etc/hosts || { echo "::error::$h not blocked"; exit 1; }
+            getent ahostsv4 "$h" | head -1 || true
+            if curl -s -m 5 -o /dev/null "https://$h/" ; then echo "::error::$h is reachable"; exit 1; fi
+          done
+          echo "providers and the live project are unreachable from this runner"
 
       - name: PostgreSQL binaries (local throwaway clusters only)
         run: |
