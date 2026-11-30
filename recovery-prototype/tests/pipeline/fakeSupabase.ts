@@ -29,6 +29,7 @@ const RPCS: Record<string, 'uuid' | 'jsonb' | 'void'> = {
   internal_claim_extraction_image: 'jsonb', internal_reserve_extraction_image: 'jsonb', internal_record_extraction_image: 'jsonb',
   internal_extraction_results: 'jsonb', internal_save_extraction_transcript: 'jsonb', client_authorize_screenshot_view: 'jsonb',
   client_transcript_state: 'jsonb', client_save_transcript_version: 'jsonb', client_confirm_transcript: 'jsonb', founder_request_extraction: 'jsonb',
+  internal_analysis_evidence_current: 'jsonb', internal_mark_extraction_dispatched: 'jsonb', internal_release_extraction_image: 'jsonb',
 };
 
 export interface RequestRecord { method: string; path: string; cred: string; query?: string }

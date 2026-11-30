@@ -85,6 +85,10 @@ const termsCall = (o: Record<string, number | string>): TermsCall => ({
 });
 
 export class PsqlServiceDb implements ServiceDb {
+  async evidenceCurrent(id: string) {
+    const r = JSON.parse(one(`select public.internal_analysis_evidence_current(:'a')`, { a: id }, { role: 'service_role' })!);
+    return { current: r.current === true, reason: r.reason ?? null };
+  }
   async reservationTerms(id: string): Promise<ReservationTerms> {
     const t = JSON.parse(one(`select public.internal_ai_reservation_terms(:'a')`, { a: id }, { role: 'service_role' })!);
     return { analysisId: t.analysis_id, status: t.status, reservedUsd: Number(t.reserved_usd), analyst: termsCall(t.analyst), reviewer: termsCall(t.reviewer) };

@@ -155,6 +155,12 @@ create table public.screenshot_extraction_images (
   request_id text check (request_id is null or char_length(request_id) <= 200),
   error_code text check (error_code is null or error_code ~ '^[A-Z0-9_]{1,80}$'),
   reconciled_note text check (reconciled_note is null or char_length(reconciled_note) <= 500),
+  -- set immediately BEFORE the paid request is sent; a claim without it never reached the provider
+  dispatched_at timestamptz,
+  -- times this image went back to PENDING without any paid request (scheduling refusal, deadline, expired claim)
+  release_count integer not null default 0 check (release_count between 0 and 6),
+  -- SHA-256 of the raw answer, kept after the answer text is deleted under retention (provenance)
+  answer_sha256 text check (answer_sha256 is null or answer_sha256 ~ '^[0-9a-f]{64}$'),
   created_at timestamptz not null default now(),
   finished_at timestamptz,
   foreign key (case_id, business_id) references public.cases (id, business_id) on delete cascade,
@@ -411,8 +417,16 @@ begin
     perform private.fail('NOT_FOUND', 'job not found');
   end if;
   select * into v_cfg from private.extraction_spend_config where id = 1;
-  update public.screenshot_extraction_images set state = 'INTERRUPTED', held_usd = reserved_usd, claimed_by = null,
-    error_code = 'CLAIM_EXPIRED', finished_at = now()
+  -- an expired claim that never dispatched a paid request goes back to PENDING (nothing to hold, retry not used);
+  -- one that did dispatch is INTERRUPTED with its worst case HELD and is never re-sent automatically
+  update public.screenshot_extraction_images set
+    state = case when dispatched_at is null then (case when release_count >= 5 then 'FAILED' else 'PENDING' end) else 'INTERRUPTED' end,
+    held_usd = case when dispatched_at is null then 0 else reserved_usd end,
+    reserved_usd = case when dispatched_at is null then 0 else reserved_usd end,
+    release_count = case when dispatched_at is null then release_count + 1 else release_count end,
+    error_code = case when dispatched_at is null then (case when release_count >= 5 then 'SCHEDULING_EXHAUSTED' else null end) else 'CLAIM_EXPIRED' end,
+    claimed_by = null, claimed_at = case when dispatched_at is null then null else claimed_at end,
+    finished_at = case when dispatched_at is null and release_count < 5 then null else now() end
   where job_id = p_job_id and state = 'CLAIMED' and claimed_at < now() - make_interval(secs => v_cfg.claim_ttl_seconds);
   if v_job.status <> 'ACTIVE' then
     return jsonb_build_object('done', true, 'status', v_job.status);
@@ -494,6 +508,56 @@ begin
     'max_output_tokens', (v_res ->> 'max_output_tokens')::integer);
 end $$;
 
+-- Marks the paid request as dispatched, immediately BEFORE it is sent (requires a reservation). From here on the
+-- image can only be finished by its result or expire as INTERRUPTED with its worst case held.
+create function public.internal_mark_extraction_dispatched(p_image_id uuid, p_invocation text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_img public.screenshot_extraction_images := private.extraction_claimed_image(p_image_id, p_invocation);
+begin
+  perform private.require_service();
+  if v_img.reserved_usd <= 0 or v_img.input_bound is null then
+    perform private.fail('NOT_RESERVED', 'no reservation for this image');
+  end if;
+  if v_img.dispatched_at is not null then
+    perform private.fail('ALREADY_DISPATCHED', 'the paid request for this attempt was already dispatched');
+  end if;
+  update public.screenshot_extraction_images set dispatched_at = clock_timestamp() where id = v_img.id;
+  return jsonb_build_object('dispatched', true);
+end $$;
+
+-- Gives a claimed image back (state PENDING) when NO paid request was dispatched: a scheduling refusal or a deadline
+-- reached before dispatch. Does not use the image's retry and holds nothing; capped (6 releases → FAILED, nothing sent)
+-- so an image can never be claimed forever.
+create function public.internal_release_extraction_image(p_image_id uuid, p_invocation text, p_reason text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_img public.screenshot_extraction_images := private.extraction_claimed_image(p_image_id, p_invocation);
+  v_exhausted boolean;
+begin
+  perform private.require_service();
+  if p_reason is null or p_reason !~ '^[A-Z0-9_]{1,80}$' then
+    perform private.fail('VALIDATION', 'release reason code required');
+  end if;
+  if v_img.dispatched_at is not null then
+    perform private.fail('CANNOT_RELEASE_DISPATCHED', 'a dispatched request is finished by its result or by expiry only');
+  end if;
+  v_exhausted := v_img.release_count >= 5;
+  update public.screenshot_extraction_images set
+    state = case when v_exhausted then 'FAILED' else 'PENDING' end,
+    error_code = case when v_exhausted then 'SCHEDULING_EXHAUSTED' else null end,
+    finished_at = case when v_exhausted then now() else null end,
+    claimed_by = null, claimed_at = null, reserved_usd = 0, held_usd = 0, estimate_tokens = null, input_bound = null,
+    release_count = release_count + 1
+  where id = v_img.id;
+  if v_exhausted then
+    perform private.extraction_finish_job_if_done(v_img.job_id);
+  end if;
+  perform private.audit('EXTRACTION_IMAGE_RELEASED', v_img.case_id, v_img.business_id, 'SYSTEM', null,
+    jsonb_build_object('image_id', v_img.id, 'position', v_img.position, 'reason', p_reason, 'release', v_img.release_count + 1, 'exhausted', v_exhausted));
+  return jsonb_build_object('released', true, 'exhausted', v_exhausted);
+end $$;
+
 -- Answer, usage and settlement in ONE transaction, accepted only from the claim holder.
 create function public.internal_record_extraction_image(
   p_image_id uuid, p_invocation text, p_ok boolean, p_sent boolean, p_raw_answer text,
@@ -514,6 +578,9 @@ begin
   if p_error_code is not null and p_error_code !~ '^[A-Z0-9_]{1,80}$' then
     perform private.fail('VALIDATION', 'error code format');
   end if;
+  if p_sent and v_img.dispatched_at is null then
+    perform private.fail('NOT_DISPATCHED', 'a sent request must be marked dispatched before it is sent');
+  end if;
   if v_usage_known then
     v_cost := round((p_input_tokens * v_cfg.input_usd_per_mtok + p_output_tokens * v_cfg.output_usd_per_mtok) / 1000000.0, 6);
     v_overrun := p_input_tokens > coalesce(v_img.input_bound, 0) or p_output_tokens > v_cfg.max_output_tokens;
@@ -525,7 +592,8 @@ begin
     -- usage unknown after a request that may have reached the provider: the worst case stays held
     held_usd = case when p_sent and not v_usage_known then v_img.reserved_usd else 0 end,
     overrun = v_overrun, latency_ms = p_latency_ms, request_id = left(p_request_id, 200),
-    error_code = case when p_ok then null else coalesce(p_error_code, 'EXTRACTION_FAILED') end
+    error_code = case when p_ok then null else coalesce(p_error_code, 'EXTRACTION_FAILED') end,
+    answer_sha256 = case when p_ok then encode(sha256(convert_to(p_raw_answer, 'UTF8')), 'hex') end
   where id = v_img.id;
   if p_ok then
     insert into private.screenshot_extraction_raw (image_id, raw_answer, raw_sha256)
@@ -1160,6 +1228,77 @@ begin
     'reviewer', jsonb_build_object('model', v_rm.model, 'max_output_tokens', v_rm.max_output_tokens));
 end $$;
 
+-- ================================================================ 9c. evidence freshness (load time and before each paid request)
+-- True only while the analysis is in progress, the case's evidence version is the one snapshotted, and — for a
+-- confirmed-transcript snapshot (manifest v3) — the case's head is still that transcript and message.
+create function public.internal_analysis_evidence_current(p_analysis_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_a public.analyses;
+  v_case public.cases;
+  v_head public.case_transcript_heads;
+begin
+  perform private.require_service();
+  select * into v_a from public.analyses where id = p_analysis_id;
+  if not found then
+    return jsonb_build_object('current', false, 'reason', 'ANALYSIS_NOT_FOUND');
+  end if;
+  if v_a.status <> 'PENDING' then
+    return jsonb_build_object('current', false, 'reason', 'ANALYSIS_NOT_PENDING');
+  end if;
+  select * into v_case from public.cases where id = v_a.case_id;
+  if v_case.evidence_version <> v_a.evidence_version then
+    return jsonb_build_object('current', false, 'reason', 'EVIDENCE_VERSION_CHANGED');
+  end if;
+  if v_a.evidence_manifest ->> 'manifest_version' = '3' then
+    select * into v_head from public.case_transcript_heads where case_id = v_a.case_id;
+    if v_head.case_id is null
+       or v_head.message_id::text is distinct from v_a.evidence_manifest -> 'provenance' ->> 'transcript_message_id'
+       or v_head.transcript_id::text is distinct from v_a.evidence_manifest -> 'provenance' ->> 'transcript_id' then
+      return jsonb_build_object('current', false, 'reason', 'TRANSCRIPT_HEAD_CHANGED');
+    end if;
+  end if;
+  return jsonb_build_object('current', true, 'reason', null);
+end $$;
+
+-- ================================================================ 9d. raw-answer retention (30 days after confirmation)
+-- Deletes the raw model answer TEXT of a case 30 days after its transcript was confirmed. Keeps every transcript
+-- version and head, every message, every analysis and manifest, every image row (cost, usage, request id, and the
+-- answer's SHA-256 as provenance) and the audit trail. Dry run by default. Run by the founder (RPC) or by the owner
+-- in the SQL Editor (supabase/admin/raw_answer_retention.sql). Raw answers of cases never confirmed are kept until the
+-- case is deleted (they are founder-only).
+create function private.purge_expired_raw_answers(p_dry_run boolean, p_older_than interval default interval '30 days')
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_eligible integer;
+  v_deleted integer := 0;
+begin
+  if p_older_than < interval '30 days' then
+    perform private.fail('VALIDATION', 'the approved retention period is 30 days');
+  end if;
+  select count(*) into v_eligible
+  from private.screenshot_extraction_raw r
+  join public.screenshot_extraction_images i on i.id = r.image_id
+  join public.case_transcript_heads h on h.case_id = i.case_id
+  where h.confirmed_at < now() - p_older_than;
+  if not p_dry_run and v_eligible > 0 then
+    delete from private.screenshot_extraction_raw r
+    using public.screenshot_extraction_images i, public.case_transcript_heads h
+    where i.id = r.image_id and h.case_id = i.case_id and h.confirmed_at < now() - p_older_than;
+    get diagnostics v_deleted = row_count;
+    perform private.audit('RAW_ANSWERS_PURGED', null, null, 'SYSTEM', null,
+      jsonb_build_object('deleted', v_deleted, 'older_than', p_older_than::text));
+  end if;
+  return jsonb_build_object('dry_run', p_dry_run, 'eligible', v_eligible, 'deleted', v_deleted);
+end $$;
+
+create function public.founder_purge_expired_raw_answers(p_dry_run boolean default true) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.require_founder();
+  return private.purge_expired_raw_answers(p_dry_run);
+end $$;
+
 -- ================================================================ 10. privileges and row security
 alter table public.screenshot_extraction_jobs enable row level security;
 alter table public.screenshot_extraction_images enable row level security;
@@ -1189,7 +1328,7 @@ create policy screenshot_extraction_images_select on public.screenshot_extractio
 revoke all on function private.processor_allowed(uuid, text), private.extraction_committed_usd(timestamptz, uuid),
   private.extraction_image_reservation(integer), private.require_service(), private.extraction_finish_job_if_done(uuid),
   private.extraction_claimed_image(uuid, text), private.transcript_problems(jsonb), private.render_transcript(jsonb, integer, integer, timestamptz),
-  private.case_for_transcript(uuid), private.evidence_manifest(uuid, integer)
+  private.case_for_transcript(uuid), private.evidence_manifest(uuid, integer), private.purge_expired_raw_answers(boolean, interval)
   from public, anon, authenticated, service_role;
 
 revoke all on function
@@ -1202,7 +1341,9 @@ revoke all on function
   public.internal_schedule_provider_request(text, text, text), public.internal_claim_extraction_image(uuid, text),
   public.internal_reserve_extraction_image(uuid, text, integer),
   public.internal_record_extraction_image(uuid, text, boolean, boolean, text, integer, integer, integer, text, text),
-  public.internal_extraction_results(uuid), public.internal_save_extraction_transcript(uuid, jsonb)
+  public.internal_extraction_results(uuid), public.internal_save_extraction_transcript(uuid, jsonb),
+  public.internal_mark_extraction_dispatched(uuid, text), public.internal_release_extraction_image(uuid, text, text),
+  public.internal_analysis_evidence_current(uuid), public.founder_purge_expired_raw_answers(boolean)
   from public, anon, authenticated, service_role;
 
 grant execute on function
@@ -1210,12 +1351,14 @@ grant execute on function
   public.founder_request_extraction(uuid, uuid), public.founder_retry_extraction_image(uuid),
   public.founder_reconcile_extraction_image(uuid, numeric, text), public.founder_extraction_spend_summary(),
   public.client_save_transcript_version(uuid, integer, jsonb, text), public.client_confirm_transcript(uuid, integer, text),
-  public.client_transcript_state(uuid), public.client_authorize_screenshot_view(uuid)
+  public.client_transcript_state(uuid), public.client_authorize_screenshot_view(uuid), public.founder_purge_expired_raw_answers(boolean)
   to authenticated;
 grant execute on function
   public.internal_acquire_provider_owner(text, text, text, integer), public.internal_release_provider_owner(text, text),
   public.internal_schedule_provider_request(text, text, text), public.internal_claim_extraction_image(uuid, text),
   public.internal_reserve_extraction_image(uuid, text, integer),
   public.internal_record_extraction_image(uuid, text, boolean, boolean, text, integer, integer, integer, text, text),
-  public.internal_extraction_results(uuid), public.internal_save_extraction_transcript(uuid, jsonb)
+  public.internal_extraction_results(uuid), public.internal_save_extraction_transcript(uuid, jsonb),
+  public.internal_mark_extraction_dispatched(uuid, text), public.internal_release_extraction_image(uuid, text, text),
+  public.internal_analysis_evidence_current(uuid)
   to service_role;

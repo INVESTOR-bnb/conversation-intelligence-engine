@@ -111,6 +111,12 @@ export interface ServiceDb {
   reportUsage(analysisId: string, role: Role, inputTokens: number, outputTokens: number): Promise<void>;
   /** public.internal_complete_analysis: records the result and settles the reservation from the dispatch record. */
   completeAnalysis(params: CompletionParams): Promise<void>;
+  /**
+   * Stage 3A: public.internal_analysis_evidence_current — the snapshot is still current (evidence version unchanged
+   * and, for a confirmed-transcript snapshot, the case's transcript head unchanged). Checked at load time and
+   * before each provider dispatch, so stale evidence is refused before any spending where possible.
+   */
+  evidenceCurrent?(analysisId: string): Promise<{ current: boolean; reason: string | null }>;
 }
 
 export type ContentPart =

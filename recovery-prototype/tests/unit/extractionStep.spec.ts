@@ -18,13 +18,19 @@ const CASE = '20000000-0000-4000-8000-000000000001';
 const KEY = `sk-TESTONLY${'x'.repeat(24)}`;
 
 function fakes(o: { lease?: boolean; claim?: Record<string, unknown>; bytes?: Uint8Array | null; estimate?: number | null; reserve?: Record<string, unknown>;
-  extract?: ExtractResult; scheduleFails?: boolean } = {}) {
+  extract?: ExtractResult; scheduleFails?: boolean; markFails?: boolean; exhausted?: boolean; clock?: { t: number }; extractMs?: number; slotWaitMs?: number } = {}) {
   const calls: string[] = [];
+  const slotWaited = new Set<string>();
+  const clock = o.clock ?? { t: 0 };
   const recorded: Record<string, unknown>[] = [];
   const capacity: CapacityDb = {
     acquire: async (kind) => { calls.push(`acquire:${kind}`); return o.lease === false ? { granted: false, code: 'ANALYSIS_WAITING', retryAfterMs: 30000 } : { granted: true }; },
     release: async () => { calls.push('release'); },
-    schedule: async (_h, p) => { if (o.scheduleFails) throw new Error('LEASE_NOT_HELD'); calls.push(`slot:${p}`); return { granted: true }; },
+    schedule: async (_h, p) => {
+      if (o.scheduleFails) throw new Error('LEASE_NOT_HELD');
+      if (o.slotWaitMs && !slotWaited.has(p)) { slotWaited.add(p); return { granted: false, waitMs: o.slotWaitMs }; }
+      calls.push(`slot:${p}`); return { granted: true };
+    },
   };
   const claim = o.claim ?? { image_id: 'img-1', position: 1, attempt: 1, sha256: S01_SHA, storage_path: `${BIZ}/${CASE}/1-${S01_SHA}.png`, mime_type: 'image/png',
     file_deleted: false, case_id: CASE, business_id: BIZ, owner_role: 'SELLER' };
@@ -32,22 +38,25 @@ function fakes(o: { lease?: boolean; claim?: Record<string, unknown>; bytes?: Ui
     claim: async () => { calls.push('claim'); return claim; },
     reserve: async (_i, _v, est) => { calls.push(`reserve:${est}`); return o.reserve ?? { reserved: true, reserved_usd: 0.060051, input_bound: 5017, max_output_tokens: 3000 }; },
     record: async (p) => { calls.push(`record:${p.ok}:${p.errorCode}`); recorded.push(p); return { recorded: true, overrun: false }; },
+    markDispatched: async () => { calls.push('dispatched'); if (o.markFails) throw new Error('NETWORK'); return { dispatched: true }; },
+    release: async (_i, _v, reason) => { calls.push(`release:${reason}`); return { released: true, exhausted: o.exhausted === true }; },
     results: async () => ({}), saveTranscript: async () => ({}),
   };
   const vision: VisionClient = {
     estimate: async () => { calls.push('estimate'); return o.estimate === undefined ? 4095 : o.estimate; },
-    extract: async (_m, max) => { calls.push(`extract:${max}`); return o.extract ?? { ok: true, content: S01_ANSWER, inputTokens: 4472, outputTokens: 525, requestId: 'req1', finishReason: 'stop', latencyMs: 14325 }; },
+    extract: async (_m, max, timeoutMs) => { calls.push(`extract:${max}:${timeoutMs}`); clock.t += o.extractMs ?? 0; return o.extract ?? { ok: true, content: S01_ANSWER, inputTokens: 4472, outputTokens: 525, requestId: 'req1', finishReason: 'stop', latencyMs: 14325 }; },
   };
   const download = async () => { calls.push('download'); return o.bytes === undefined ? S01 : o.bytes; };
   const logs: string[] = [];
-  return { calls, recorded, logs, deps: { db, capacity, vision, download, invocation: 'inv-test-0001', log: (e: string, f?: unknown) => logs.push(JSON.stringify({ e, f })) } };
+  return { calls, recorded, logs, clock, deps: { db, capacity, vision, download, invocation: 'inv-test-0001', now: () => clock.t, sleep: async (ms: number) => { clock.t += ms; },
+    log: (e: string, f?: unknown) => logs.push(JSON.stringify({ e, f })) } };
 }
 
-test('happy path, in order: lease → claim → download/check → ESTIMATE slot → estimate → reserve → GENERATE slot → paid request → record → release', async () => {
+test('happy path, in order: lease → claim → download/check → ESTIMATE slot → estimate → reserve → GENERATE slot → dispatched marker → paid request (full 60 s timeout) → record → release', async () => {
   const f = fakes();
   const r = await runExtractionStep('job-1', f.deps);
   expect(r).toEqual({ state: 'PROCESSED', position: 1, ok: true, code: null });
-  expect(f.calls).toEqual(['acquire:EXTRACTION', 'claim', 'download', 'slot:ESTIMATE', 'estimate', 'reserve:4095', 'slot:GENERATE', 'extract:3000', 'record:true:null', 'release']);
+  expect(f.calls).toEqual(['acquire:EXTRACTION', 'claim', 'download', 'slot:ESTIMATE', 'estimate', 'reserve:4095', 'slot:GENERATE', 'dispatched', 'extract:3000:60000', 'record:true:null', 'release']);
   expect(f.recorded[0]).toMatchObject({ ok: true, sent: true, inputTokens: 4472, outputTokens: 525, rawAnswer: S01_ANSWER });
   expect(f.logs.join('\n')).not.toContain(KEY);
   expect(f.logs.join('\n')).not.toContain('Corolla'); // logs carry counts, never conversation text
@@ -76,20 +85,52 @@ test('file checks refuse BEFORE any provider request: hash mismatch, wrong folde
   }
 });
 
-test('estimate unavailable or refused reservation: the paid request is never sent', async () => {
-  const f1 = fakes({ estimate: null, reserve: { reserved: false, code: 'ESTIMATE_UNAVAILABLE' } });
-  expect(await runExtractionStep('job-1', f1.deps)).toMatchObject({ ok: false, code: 'ESTIMATE_UNAVAILABLE' });
-  expect(f1.calls.some((c) => c.startsWith('extract'))).toBe(false);
+test('estimate unavailable: given back (DEFERRED, same attempt), the paid retry is NOT used; a refused reservation fails the image with nothing sent', async () => {
+  const f1 = fakes({ estimate: null });
+  expect(await runExtractionStep('job-1', f1.deps)).toMatchObject({ state: 'DEFERRED', code: 'ESTIMATE_UNAVAILABLE' });
+  expect(f1.calls).toContain('release:ESTIMATE_UNAVAILABLE');
+  expect(f1.calls.some((c) => c.startsWith('extract') || c.startsWith('reserve') || c === 'dispatched')).toBe(false);
   const f2 = fakes({ reserve: { reserved: false, code: 'BUDGET_EXCEEDED' } });
   expect(await runExtractionStep('job-1', f2.deps)).toMatchObject({ ok: false, code: 'BUDGET_EXCEEDED' });
-  expect(f2.calls.some((c) => c.startsWith('extract'))).toBe(false);
+  expect(f2.calls.some((c) => c.startsWith('extract') || c === 'dispatched')).toBe(false);
 });
 
-test('a refused slot (lease lost) records a failure with nothing sent', async () => {
+test('a refused slot (lease lost) gives the image back without using the paid retry; nothing is sent', async () => {
   const f = fakes({ scheduleFails: true });
-  expect(await runExtractionStep('job-1', f.deps)).toMatchObject({ ok: false, code: 'PROVIDER_SLOT_UNAVAILABLE' });
+  expect(await runExtractionStep('job-1', f.deps)).toMatchObject({ state: 'DEFERRED', code: 'PROVIDER_SLOT_UNAVAILABLE' });
   expect(f.calls).not.toContain('estimate');
-  expect(f.recorded[0]).toMatchObject({ sent: false });
+  expect(f.calls).toContain('release:PROVIDER_SLOT_UNAVAILABLE');
+  expect(f.recorded).toHaveLength(0);
+  const g = fakes({ scheduleFails: true, exhausted: true });
+  expect(await runExtractionStep('job-1', g.deps)).toMatchObject({ state: 'DEFERRED', code: 'SCHEDULING_EXHAUSTED' }); // the cap ends endless deferrals
+});
+
+test('B. bounded execution: a slot wait that would leave less than the full paid timeout + recording is NOT taken — deferred before dispatch', async () => {
+  // the scheduler asks to wait 50 s for a slot: with a 120 s budget that would leave less than estimate + 60 s + 10 s
+  const f = fakes({ slotWaitMs: 50_000 });
+  const r = await runExtractionStep('job-1', { ...f.deps, deadlineMs: 120_000 });
+  expect(r).toMatchObject({ state: 'DEFERRED', code: 'PROVIDER_SLOT_UNAVAILABLE' });
+  expect(f.calls).not.toContain('dispatched');
+  expect(f.calls.some((c) => c.startsWith('extract'))).toBe(false);
+  expect(f.clock.t).toBeLessThanOrEqual(120_000);
+});
+
+test('B. bounded execution: the paid request always gets its full 60 s timeout and the step ends inside the deadline even if it times out', async () => {
+  const f = fakes({ extract: { ok: false, code: 'PROVIDER_TIMEOUT', sent: true, inputTokens: null, outputTokens: null, requestId: null, latencyMs: 60_000 }, extractMs: 60_000 });
+  const r = await runExtractionStep('job-1', { ...f.deps, deadlineMs: 120_000 });
+  expect(r).toMatchObject({ state: 'PROCESSED', ok: false, code: 'PROVIDER_TIMEOUT' });
+  expect(f.calls.find((c) => c.startsWith('extract'))).toBe('extract:3000:60000');
+  expect(f.clock.t).toBeLessThanOrEqual(120_000 - 10_000); // ends with the recording margin left
+  expect(f.recorded[0]).toMatchObject({ sent: true }); // dispatched and sent → worst case held by the database
+});
+
+test('B. a deadline too short to dispatch safely refuses before taking the lease; an unknown dispatch-mark outcome never sends', async () => {
+  const f = fakes();
+  expect(await runExtractionStep('job-1', { ...f.deps, deadlineMs: 80_000 })).toMatchObject({ state: 'BUSY', code: 'DEADLINE_TOO_SHORT' });
+  expect(f.calls).toEqual([]);
+  const g = fakes({ markFails: true });
+  expect(await runExtractionStep('job-1', g.deps)).toMatchObject({ state: 'DEFERRED', code: 'DISPATCH_MARK_FAILED' });
+  expect(g.calls.some((c) => c.startsWith('extract'))).toBe(false);
 });
 
 test('provider failures: timeout = sent with usage unknown (worst case held by the database); invalid or truncated answers = sent with usage known; never retried', async () => {

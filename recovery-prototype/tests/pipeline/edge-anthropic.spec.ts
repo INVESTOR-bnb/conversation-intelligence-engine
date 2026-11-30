@@ -73,9 +73,9 @@ test('a founder run with the Anthropic adapter completes; the explicit key reach
   expect(clients.map((x) => x.key)).toEqual([KEY]);
   expect(clients[0].client.creates.map((x) => x.body.model)).toEqual([OPUS, SONNET]);
   expect(one(`select status || ':' || settled_by from private.ai_spend_ledger where analysis_id = :'a'`, { a: r.body.analysis_id })).toBe('SETTLED:REPORTED_USAGE');
-  expect(fake.requests.filter((x) => x.cred.startsWith('service')).map((x) => x.path)).toEqual(['/rest/v1/rpc/internal_reserve_ai_spend',
-    '/rest/v1/rpc/internal_ai_reservation_terms', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage',
-    '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_complete_analysis']);
+  expect(fake.requests.filter((x) => x.cred.startsWith('service')).map((x) => x.path)).toEqual(['/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_reserve_ai_spend',
+    '/rest/v1/rpc/internal_ai_reservation_terms', '/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage',
+    '/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_complete_analysis']);
   const all = `${r.text}\n${logs.join('\n')}`;
   for (const s of [KEY, 'sk-ant', BODY1, BODY2, 'price feels high', SECRET]) expect(all, s.slice(0, 12)).not.toContain(s);
   // the founder reads the analysis; the business that owns the case does not

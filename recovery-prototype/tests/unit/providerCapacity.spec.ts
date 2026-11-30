@@ -93,3 +93,34 @@ test('a refused slot (lease lost) before the analyst call: no generation request
   expect(inner.requests).toHaveLength(0);
   expect(db.calls).toContain('usage:ANALYST:0:0');
 });
+
+// ---------------------------------------------------------------- A. evidence freshness (load time + before each dispatch)
+test('freshness: stale at load time → refused before any reservation or provider request', async () => {
+  const db = new FakeDb(await manifest());
+  db.freshness = () => ({ current: false, reason: 'TRANSCRIPT_HEAD_CHANGED' });
+  const inner = new FakeProvider({ ANALYST: ok(analystAnswer()) as never, REVIEWER: ok(reviewAnswer('UPHOLD')) as never });
+  const r = await runAnalysisPipeline(CASE, { founderDb: db, serviceDb: db, provider: inner, logger: new MemoryLogger(), config: CONFIG });
+  expect(r).toMatchObject({ outcome: 'FAILED', code: 'STALE_EVIDENCE' });
+  expect(inner.requests).toHaveLength(0);
+  expect(db.calls.some((c) => c.startsWith('reserve'))).toBe(false);
+});
+
+test('freshness: evidence changes after the analyst call → the reviewer is never dispatched; checked before every dispatch', async () => {
+  const db = new FakeDb(await manifest());
+  db.freshness = (n) => (n <= 2 ? { current: true, reason: null } : { current: false, reason: 'EVIDENCE_VERSION_CHANGED' });
+  const inner = new FakeProvider({ ANALYST: ok(analystAnswer()) as never, REVIEWER: ok(reviewAnswer('UPHOLD')) as never });
+  const r = await runAnalysisPipeline(CASE, { founderDb: db, serviceDb: db, provider: inner, logger: new MemoryLogger(), config: CONFIG });
+  expect(r).toMatchObject({ outcome: 'FAILED', code: 'STALE_EVIDENCE' });
+  expect(inner.requests.map((x) => x.role)).toEqual(['ANALYST']);
+  expect(db.freshnessCalls).toBe(3); // load, before the analyst dispatch, before the reviewer dispatch
+  expect(db.calls.filter((c) => c.startsWith('dispatch'))).toEqual(['dispatch:ANALYST']);
+});
+
+test('freshness unknown (database error) fails closed before spending', async () => {
+  const db = new FakeDb(await manifest());
+  db.evidenceCurrent = async () => { throw new DbError('NETWORK_ERROR'); };
+  const inner = new FakeProvider({ ANALYST: ok(analystAnswer()) as never, REVIEWER: ok(reviewAnswer('UPHOLD')) as never });
+  const r = await runAnalysisPipeline(CASE, { founderDb: db, serviceDb: db, provider: inner, logger: new MemoryLogger(), config: CONFIG });
+  expect(r).toMatchObject({ outcome: 'FAILED', code: 'EVIDENCE_FRESHNESS_UNKNOWN' });
+  expect(inner.requests).toHaveLength(0);
+});

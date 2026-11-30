@@ -134,6 +134,14 @@ export class FakeDb implements FounderDb, ServiceDb {
     if (this.dispatchError[role] === 'COMMIT_THEN_LOSE') throw new Error('connection reset after commit');
     return { ...this.approved[role] };
   }
+  /** Stage 3A: what internal_analysis_evidence_current answers (null: the method is absent, as in older fakes). */
+  freshness: ((call: number) => { current: boolean; reason: string | null }) | null = null;
+  freshnessCalls = 0;
+  evidenceCurrent?: (id: string) => Promise<{ current: boolean; reason: string | null }> = async () => {
+    this.calls.push('fresh');
+    this.freshnessCalls += 1;
+    return this.freshness ? this.freshness(this.freshnessCalls) : { current: true, reason: null };
+  };
   async reportUsage(id: string, role: Role, inputTokens: number, outputTokens: number) {
     this.calls.push(`usage:${role}:${inputTokens}:${outputTokens}`);
     if (this.usageError[role] === 'REFUSE') throw new DbError('VALIDATION');

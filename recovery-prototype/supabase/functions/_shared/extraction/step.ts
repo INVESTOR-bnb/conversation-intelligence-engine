@@ -18,6 +18,10 @@ export interface ExtractionDb {
   reserve(imageId: string, invocation: string, estimate: number | null): Promise<Record<string, unknown>>;
   record(p: { imageId: string; invocation: string; ok: boolean; sent: boolean; rawAnswer: string | null; inputTokens: number | null;
     outputTokens: number | null; latencyMs: number | null; requestId: string | null; errorCode: string | null }): Promise<Record<string, unknown>>;
+  /** Marks the paid request dispatched, immediately BEFORE sending it (once per attempt). */
+  markDispatched(imageId: string, invocation: string): Promise<Record<string, unknown>>;
+  /** Gives the claim back (PENDING, same attempt, nothing held) when NO paid request was dispatched. */
+  release(imageId: string, invocation: string, reason: string): Promise<Record<string, unknown>>;
   results(jobId: string): Promise<Record<string, unknown>>;
   saveTranscript(jobId: string, transcript: unknown): Promise<Record<string, unknown>>;
 }
@@ -29,20 +33,33 @@ export interface StepDeps {
   invocation: string;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** Bounded execution: the whole step must finish within this many ms of its start (below the host's wall clock). */
+  deadlineMs?: number;
   log: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
 }
 export type StepResult =
   | { state: 'BUSY'; retryAfterMs: number; code: string }
+  | { state: 'DEFERRED'; position: number; code: string }
   | { state: 'REFUSED'; code: string }
   | { state: 'PROCESSED'; position: number; ok: boolean; code: string | null }
   | { state: 'COMPLETE'; draftVersion: number | null; status: string }
   | { state: 'STOPPED'; status: string };
 
 const MAX_BYTES = 5 * 1024 * 1024;
-const SLOT_WAIT_MS = 65_000;
+/** Default bounded execution per step, below the hosted function wall clock (150 s on the smallest plan). */
+export const STEP_DEADLINE_MS = 120_000;
+/** Time that must remain when the paid request is dispatched: its full timeout plus recording. */
+export const GENERATE_BUDGET_MS = 60_000;
+export const RECORD_MARGIN_MS = 10_000;
+export const ESTIMATE_BUDGET_MS = 15_000;
 
 export async function runExtractionStep(jobId: string, d: StepDeps): Promise<StepResult> {
+  const now = d.now ?? (() => Date.now());
+  const started = now();
+  const deadline = d.deadlineMs ?? STEP_DEADLINE_MS;
+  const left = () => deadline - (now() - started);
   const holder = `extraction:${d.invocation}`;
+  if (left() < ESTIMATE_BUDGET_MS + GENERATE_BUDGET_MS + RECORD_MARGIN_MS) return { state: 'BUSY', retryAfterMs: 1000, code: 'DEADLINE_TOO_SHORT' };
   const lease = await d.capacity.acquire('EXTRACTION', holder, 120);
   if (!lease.granted) return { state: 'BUSY', retryAfterMs: lease.retryAfterMs ?? 30_000, code: lease.code ?? 'PROVIDER_BUSY' };
   try {
@@ -68,16 +85,37 @@ export async function runExtractionStep(jobId: string, d: StepDeps): Promise<Ste
     const env = envelopeProblem(check.width, check.height);
     if (env) return fail(env);
 
-    // ---- token estimate (free, but a scheduled request start like any other)
+    // No paid request has been dispatched before this point: anything that stops us now gives the claim back
+    // (PENDING, same attempt, nothing held) instead of failing the image — the paid retry is not used.
+    const defer = async (code: string): Promise<StepResult> => {
+      const rel = await d.db.release(claim.image_id, d.invocation, code);
+      d.log('extraction.deferred', { position: claim.position, code, exhausted: rel.exhausted === true });
+      return { state: 'DEFERRED', position: claim.position, code: rel.exhausted === true ? 'SCHEDULING_EXHAUSTED' : code };
+    };
+
+    // ---- token estimate (free, but a scheduled request start like any other), bounded by the deadline
     const messages = visionMessages(check.mime, toBase64(bytes), claim.position);
-    try { await awaitProviderSlot(d.capacity, holder, 'ESTIMATE', SLOT_WAIT_MS, d.sleep, d.now); } catch { return fail('PROVIDER_SLOT_UNAVAILABLE'); }
+    const estimateWait = left() - (ESTIMATE_BUDGET_MS + GENERATE_BUDGET_MS + RECORD_MARGIN_MS);
+    if (estimateWait < 0) return defer('DEADLINE_BEFORE_DISPATCH');
+    try { await awaitProviderSlot(d.capacity, holder, 'ESTIMATE', estimateWait, d.sleep, d.now); } catch { return defer('PROVIDER_SLOT_UNAVAILABLE'); }
     const estimate = await d.vision.estimate(messages);
+    if (estimate === null) return defer('ESTIMATE_UNAVAILABLE');
     const res = await d.db.reserve(claim.image_id, d.invocation, estimate);
     if (res.reserved !== true) { d.log('extraction.not_reserved', { position: claim.position, code: String(res.code ?? '') }); return { state: 'PROCESSED', position: claim.position, ok: false, code: String(res.code ?? 'NOT_RESERVED') }; }
 
-    // ---- the paid request: scheduled, sent once, never retried
-    try { await awaitProviderSlot(d.capacity, holder, 'GENERATE', SLOT_WAIT_MS, d.sleep, d.now); } catch { return fail('PROVIDER_SLOT_UNAVAILABLE'); }
-    const r = await d.vision.extract(messages, Number(res.max_output_tokens));
+    // ---- the paid request: scheduled, dispatched only with its full timeout left, sent once, never retried
+    const generateWait = left() - (GENERATE_BUDGET_MS + RECORD_MARGIN_MS);
+    if (generateWait < 0) return defer('DEADLINE_BEFORE_DISPATCH');
+    try { await awaitProviderSlot(d.capacity, holder, 'GENERATE', generateWait, d.sleep, d.now); } catch { return defer('PROVIDER_SLOT_UNAVAILABLE'); }
+    if (left() < GENERATE_BUDGET_MS + RECORD_MARGIN_MS) return defer('DEADLINE_BEFORE_DISPATCH');
+    try {
+      await d.db.markDispatched(claim.image_id, d.invocation);
+    } catch {
+      // outcome unknown: never send; give it back if the database confirms nothing was dispatched, otherwise the
+      // claim expires as INTERRUPTED with its worst case held (conservative)
+      try { return await defer('DISPATCH_MARK_FAILED'); } catch { return { state: 'BUSY', retryAfterMs: 30_000, code: 'DISPATCH_STATE_UNKNOWN' }; }
+    }
+    const r = await d.vision.extract(messages, Number(res.max_output_tokens), Math.min(GENERATE_BUDGET_MS, left() - RECORD_MARGIN_MS));
     if (!r.ok) return fail(r.code, r.sent, r);
     let parsed: unknown = null;
     try { parsed = JSON.parse(unwrapExtraction(r.content)); } catch { parsed = null; }

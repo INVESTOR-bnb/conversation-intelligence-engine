@@ -30,7 +30,7 @@ const safeId = (v: unknown): string | null => (typeof v === 'string' && /^[A-Za-
 
 export interface VisionClient {
   estimate(messages: VisionMessages): Promise<number | null>;
-  extract(messages: VisionMessages, maxOutputTokens: number): Promise<ExtractResult>;
+  extract(messages: VisionMessages, maxOutputTokens: number, timeoutMs?: number): Promise<ExtractResult>;
 }
 export type ExtractResult =
   | { ok: true; content: string; inputTokens: number; outputTokens: number; requestId: string | null; finishReason: string | null; latencyMs: number }
@@ -51,11 +51,11 @@ export function kimiVisionClient(apiKey: string, fetchFn: typeof fetch, baseUrl 
         return null;
       }
     },
-    async extract(messages, maxOutputTokens) {
+    async extract(messages, maxOutputTokens, timeoutMs = EXTRACT_TIMEOUT_MS) {
       const t0 = now();
       let res: Response;
       try {
-        res = await fetchFn(`${baseUrl}/v1/chat/completions`, { method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(EXTRACT_TIMEOUT_MS),
+        res = await fetchFn(`${baseUrl}/v1/chat/completions`, { method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(Math.max(1000, Math.min(EXTRACT_TIMEOUT_MS, timeoutMs))),
           body: JSON.stringify({ model: EXTRACT_MODEL, messages, max_completion_tokens: maxOutputTokens, reasoning_effort: 'low',
             response_format: { type: 'json_schema', json_schema: { name: 'rre_screenshot_extract', strict: true, schema: EXTRACT_SCHEMA } } }) });
       } catch (e) {

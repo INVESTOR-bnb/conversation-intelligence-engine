@@ -12,6 +12,11 @@ const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const MAX_BODY = 512;
 const KIMI_KEY = /^sk-[A-Za-z0-9_-]{20,300}$/;
 export const VIEW_EXPIRY_SECONDS = 300;
+/** Bounded execution per extraction step: 90–140 s (default 120 s), below the hosted function wall clock. */
+export function stepDeadline(v: string | undefined): number {
+  const n = Number(v ?? '');
+  return Number.isFinite(n) && n > 0 ? Math.min(140_000, Math.max(90_000, Math.trunc(n))) : 120_000;
+}
 
 export interface FnConfig { supabaseUrl: string; publishableKey: string; serviceKey: string; allowedOrigins: string[]; kimiKey: string | null }
 export type FnConfigResult = { ok: true; config: FnConfig } | { ok: false; code: string };
@@ -114,6 +119,8 @@ export function createExtractScreenshotsHandler(deps: FnDeps): (req: Request) =>
         reserve: async (img, inv, est) => asObj(await svc.rpc('internal_reserve_extraction_image', { p_image_id: img, p_invocation: inv, p_estimate_tokens: est })),
         record: async (p) => asObj(await svc.rpc('internal_record_extraction_image', { p_image_id: p.imageId, p_invocation: p.invocation, p_ok: p.ok, p_sent: p.sent,
           p_raw_answer: p.rawAnswer, p_input_tokens: p.inputTokens, p_output_tokens: p.outputTokens, p_latency_ms: p.latencyMs, p_request_id: p.requestId, p_error_code: p.errorCode })),
+        markDispatched: async (img, inv) => asObj(await svc.rpc('internal_mark_extraction_dispatched', { p_image_id: img, p_invocation: inv })),
+        release: async (img, inv, reason) => asObj(await svc.rpc('internal_release_extraction_image', { p_image_id: img, p_invocation: inv, p_reason: reason })),
         results: async (job) => asObj(await svc.rpc('internal_extraction_results', { p_job_id: job })),
         saveTranscript: async (job, t) => asObj(await svc.rpc('internal_save_extraction_transcript', { p_job_id: job, p_transcript: t })),
       };
@@ -122,6 +129,7 @@ export function createExtractScreenshotsHandler(deps: FnDeps): (req: Request) =>
         db, capacity: capacityDb((fn, args) => svc.rpc(fn, args)),
         vision: deps.vision ?? kimiVisionClient(c.kimiKey!, deps.fetch, deps.kimiBaseUrl ?? KIMI_API_URL, deps.now),
         download: (path, max) => founder.download(path, max), invocation, sleep: deps.sleep, now: deps.now, log,
+        deadlineMs: stepDeadline(deps.env('EXTRACTION_DEADLINE_MS')),
       });
       if (deps.waitUntil) {
         // the step (and its database writes) completes even if the browser closes; the screen polls the job state

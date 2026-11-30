@@ -128,7 +128,7 @@ test('the service credential is used only for the spending calls and the complet
   const c = textCase();
   const r = await call({ token: founder(), body: caseBody(c) });
   const service = fake.requests.filter((x) => x.cred.startsWith('service'));
-  expect(service.map((x) => x.path)).toEqual(['/rest/v1/rpc/internal_reserve_ai_spend', '/rest/v1/rpc/internal_ai_reservation_terms', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_complete_analysis']);
+  expect(service.map((x) => x.path)).toEqual(['/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_reserve_ai_spend', '/rest/v1/rpc/internal_ai_reservation_terms', '/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_complete_analysis']);
   expect(service.every((x) => x.method === 'POST' && x.cred === 'service:secret')).toBe(true);
   expect(spend(r.body.analysis_id)).toBe('SETTLED:REPORTED_USAGE:0.0000');
   expect(fake.requests.filter((x) => !x.cred.startsWith('service')).every((x) => x.cred === `user:${FOUNDER}`)).toBe(true);
@@ -139,7 +139,7 @@ test('a legacy service_role JWT works too (apikey + Bearer), for the same servic
   const c = textCase();
   const r = await call({ token: founder(), body: caseBody(c), env: { SUPABASE_SECRET_KEYS: undefined, SUPABASE_SERVICE_ROLE_KEY: LEGACY_SERVICE } });
   expect(r.body.outcome).toBe('COMPLETED');
-  expect(fake.requests.filter((x) => x.cred.startsWith('service')).map((x) => x.path)).toEqual(['/rest/v1/rpc/internal_reserve_ai_spend', '/rest/v1/rpc/internal_ai_reservation_terms', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_complete_analysis']);
+  expect(fake.requests.filter((x) => x.cred.startsWith('service')).map((x) => x.path)).toEqual(['/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_reserve_ai_spend', '/rest/v1/rpc/internal_ai_reservation_terms', '/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_complete_analysis']);
 });
 
 // ---------------------------------------------------------------- authentication and authorisation
@@ -401,7 +401,8 @@ test('UNVERIFIED-CASE REHEARSAL: if a secret key does not carry the service_role
   const c = textCase();
   const r = await call({ token: founder(), body: caseBody(c) });
   expect(r.status).toBe(200);
-  expect(r.body).toMatchObject({ outcome: 'FAILED', code: 'SPEND_RESERVATION_FAILED_ABANDONED' });
+  // Stage 3A: the first service call is now the freshness check, which fails closed before any reservation
+  expect(r.body).toMatchObject({ outcome: 'FAILED', code: 'EVIDENCE_FRESHNESS_UNKNOWN_ABANDONED' });
   expect(spend(r.body.analysis_id)).toBe('NONE');
   expect(fake.requests.some((x) => x.path.endsWith('/internal_ai_dispatch'))).toBe(false);
   expect(analysis(r.body.analysis_id)).toMatchObject({ status: 'ERROR', error: 'Abandoned by founder', output: null });

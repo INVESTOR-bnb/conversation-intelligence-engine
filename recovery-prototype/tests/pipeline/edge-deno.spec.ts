@@ -54,7 +54,7 @@ test('under Deno: a founder run completes; unauthenticated, non-founder and malf
   const ok = await post(JSON.stringify({ case_id: c }), { authorization: `Bearer ${founderToken}` });
   expect(ok).toMatchObject({ status: 200, body: { outcome: 'COMPLETED', code: 'OK' } });
   expect(one(`select model from public.analyses where id = :'a'`, { a: ok.body.analysis_id })).toBe('analyst:FAKE-PROVIDER-NOT-AI|reviewer:FAKE-PROVIDER-NOT-AI');
-  expect(fake.requests.filter((x) => x.cred.startsWith('service')).map((x) => x.path)).toEqual(['/rest/v1/rpc/internal_reserve_ai_spend', '/rest/v1/rpc/internal_ai_reservation_terms', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_complete_analysis']);
+  expect(fake.requests.filter((x) => x.cred.startsWith('service')).map((x) => x.path)).toEqual(['/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_reserve_ai_spend', '/rest/v1/rpc/internal_ai_reservation_terms', '/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_analysis_evidence_current', '/rest/v1/rpc/internal_ai_dispatch', '/rest/v1/rpc/internal_ai_report_usage', '/rest/v1/rpc/internal_complete_analysis']);
   expect(spend(ok.body.analysis_id)).toBe('SETTLED:REPORTED_USAGE:0.0000');
   for (const s of [founderToken, SECRET, PUBLISHABLE, BODY1]) expect(output).not.toContain(s);
   expect(output).toContain('"event":"request.done"');

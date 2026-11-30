@@ -1,0 +1,65 @@
+# Stage 3A — independent, repeatable verification of the database layer (architect requirement E).
+# Runs the SQL suites (migrations, deployment files, deployment files + Supabase helper), every deployment and
+# rollback rehearsal (Stage 2A-1 … 3A, incl. test-deploy-3a.sh), the generated-deploy-file check and the pipeline
+# tests against the REAL local PostgreSQL contract (both install modes), plus the Deno type-check of the functions.
+#
+# Safety: no secret, no environment, read-only token, nothing deployed. The paid providers and the staging project
+# are made unreachable on the runner (their hosts resolve to 127.0.0.1) so no test could reach them even by mistake;
+# every provider and Supabase API used by the tests is a local mock on 127.0.0.1.
+name: Offline database tests (no secrets, no paid requests)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/revenue-recovery-engine-stage-1-8xg8vf]
+    paths: ['recovery-prototype/**', '.github/workflows/offline-database-tests.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-database-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  database:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: recovery-prototype
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: recovery-prototype/package-lock.json
+
+      - name: Make paid providers and the live project unreachable (defence in depth)
+        run: |
+          for h in api.moonshot.ai api.anthropic.com aqwdwswpmbnzmkvyuqil.supabase.co api.supabase.com; do
+            echo "127.0.0.1 $h" | sudo tee -a /etc/hosts >/dev/null
+          done
+          if env | grep -E '^(KIMI_API_KEY|ANTHROPIC_API_KEY|SUPABASE_ACCESS_TOKEN|SUPABASE_SERVICE_ROLE_KEY|SUPABASE_SECRET_KEYS)=' ; then
+            echo "::error::a provider or Supabase credential is present; refusing"; exit 1
+          fi
+          getent hosts api.moonshot.ai | grep -q '^127.0.0.1' && echo "providers blocked"
+
+      - name: PostgreSQL binaries (local throwaway clusters only)
+        run: |
+          if ! ls /usr/lib/postgresql/*/bin/initdb >/dev/null 2>&1; then
+            sudo apt-get update -q && sudo apt-get install -y -q postgresql-16
+          fi
+          ls -d /usr/lib/postgresql/*/bin
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Database, deployment/rollback rehearsals and pipeline tests
+        env:
+          KIMI_API_KEY: ''
+          SUPABASE_ACCESS_TOKEN: ''
+        run: npm run test:db

@@ -243,6 +243,10 @@ export function serviceRest(o: RestOptions, serviceKey: string): ServiceDb {
     async reportUsage(analysisId, r, inputTokens, outputTokens) {
       await c.rpc('internal_ai_report_usage', { p_analysis_id: uuid(analysisId), p_role: role(r), p_input_tokens: inputTokens, p_output_tokens: outputTokens });
     },
+    async evidenceCurrent(analysisId) {
+      const r = (await c.rpc('internal_analysis_evidence_current', { p_analysis_id: uuid(analysisId) })) as { current?: unknown; reason?: unknown } | null;
+      return { current: r?.current === true, reason: typeof r?.reason === 'string' ? r.reason : null };
+    },
     async completeAnalysis(p: CompletionParams) {
       await c.rpc('internal_complete_analysis', {
         p_analysis_id: uuid(p.analysisId), p_status: p.status, p_model: p.model, p_prompt_version: p.promptVersion,

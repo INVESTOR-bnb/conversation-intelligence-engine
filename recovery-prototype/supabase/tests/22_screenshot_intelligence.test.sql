@@ -116,6 +116,13 @@ select (:'cl1'::jsonb ->> 'image_id') as img1 \gset
 select pg_temp.svc_throws(format($q$select public.internal_reserve_extraction_image(%L, %L, 4095)$q$, :'img1', 'inv-bbbbbbbb'), 'CLAIM_NOT_HELD',
   'only the claim holder can reserve');
 select pg_temp.svc(format('select public.internal_reserve_extraction_image(%L, %L, 4095)', :'img1', 'inv-aaaaaaaa')) as res1 \gset
+select pg_temp.svc_throws(format($q$select public.internal_record_extraction_image(%L, %L, true, true, '{}', 4472, 500, 15000, 'r0', null)$q$, :'img1', 'inv-aaaaaaaa'),
+  'NOT_DISPATCHED', 'a sent result is refused unless the request was marked dispatched before sending');
+select pg_temp.svc(format('select public.internal_mark_extraction_dispatched(%L, %L)', :'img1', 'inv-aaaaaaaa'));
+select pg_temp.svc_throws(format($q$select public.internal_mark_extraction_dispatched(%L, %L)$q$, :'img1', 'inv-aaaaaaaa'), 'ALREADY_DISPATCHED',
+  'one dispatch per attempt: a second paid request for the same claim is refused');
+select pg_temp.svc_throws(format($q$select public.internal_release_extraction_image(%L, %L, 'SLOT_UNAVAILABLE')$q$, :'img1', 'inv-aaaaaaaa'), 'CANNOT_RELEASE_DISPATCHED',
+  'a dispatched request cannot be released back to PENDING');
 select tests.is((:'res1'::jsonb ->> 'reserved_usd')::numeric, 0.060051, 'reservation from the estimate: (ceil(4095×1.10)+512)×3e-6 + 3000×15e-6 = 0.060051');
 select tests.is((:'res1'::jsonb ->> 'input_bound')::int, 5017, 'input bound 5017 covers the observed estimate+377');
 select pg_temp.svc_throws(format($q$select public.internal_record_extraction_image(%L, %L, true, true, '{}', 4472, 500, 15000, 'r1', null)$q$, :'img1', 'inv-bbbbbbbb'),
@@ -130,6 +137,7 @@ select tests.is((pg_temp.svc(format('select public.internal_claim_extraction_ima
 -- interruption: the claim on image 2 expires → INTERRUPTED, worst case HELD, never re-sent automatically
 select id as img2 from public.screenshot_extraction_images where job_id = :'job' and position = 2 \gset
 select pg_temp.svc(format('select public.internal_reserve_extraction_image(%L, %L, 4095)', :'img2', 'inv-cccccccc'));
+select pg_temp.svc(format('select public.internal_mark_extraction_dispatched(%L, %L)', :'img2', 'inv-cccccccc'));
 update public.screenshot_extraction_images set claimed_at = now() - interval '10 minutes' where id = :'img2';
 select tests.is((pg_temp.svc(format('select public.internal_claim_extraction_image(%L, %L)', :'job', 'inv-dddddddd')) ->> 'done')::boolean, true,
   'after expiry nothing is re-claimed: the job finishes');
@@ -150,6 +158,7 @@ select tests.is((select held_usd from public.screenshot_extraction_images where 
 -- failure without usage after sending: worst case held
 select pg_temp.svc(format('select public.internal_claim_extraction_image(%L, %L)', :'job', 'inv-eeeeeeee')) as cl3 \gset
 select pg_temp.svc(format('select public.internal_reserve_extraction_image(%L, %L, 4095)', :'cl3'::jsonb ->> 'image_id', 'inv-eeeeeeee'));
+select pg_temp.svc(format('select public.internal_mark_extraction_dispatched(%L, %L)', :'cl3'::jsonb ->> 'image_id', 'inv-eeeeeeee'));
 select pg_temp.svc(format($q$select public.internal_record_extraction_image(%L, %L, false, true, null, null, null, 60000, null, 'PROVIDER_TIMEOUT')$q$, :'cl3'::jsonb ->> 'image_id', 'inv-eeeeeeee'));
 select tests.is((select held_usd from public.screenshot_extraction_images where id = (:'cl3'::jsonb ->> 'image_id')::uuid), 0.060051, 'timeout after sending: worst case held, image FAILED');
 
@@ -166,6 +175,7 @@ select tests.is((select held_usd + coalesce(cost_usd, 0) from public.screenshot_
 -- overrun: usage above the reservation stops the job and switches extraction off
 select pg_temp.svc(format('select public.internal_claim_extraction_image(%L, %L)', :'bigjob', 'inv-gggggggg')) as clo \gset
 select pg_temp.svc(format('select public.internal_reserve_extraction_image(%L, %L, 4095)', :'clo'::jsonb ->> 'image_id', 'inv-gggggggg'));
+select pg_temp.svc(format('select public.internal_mark_extraction_dispatched(%L, %L)', :'clo'::jsonb ->> 'image_id', 'inv-gggggggg'));
 select pg_temp.svc(format($q$select public.internal_record_extraction_image(%L, %L, true, true, '{}', 9999, 500, 1000, 'r', null)$q$, :'clo'::jsonb ->> 'image_id', 'inv-gggggggg')) as ov \gset
 select tests.is((:'ov'::jsonb ->> 'overrun')::boolean, true, 'provider usage above the input bound is detected');
 select tests.is((select status from public.screenshot_extraction_jobs where id = :'bigjob'), 'STOPPED', 'overrun stops the job');

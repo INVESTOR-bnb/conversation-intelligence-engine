@@ -155,6 +155,8 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
     if (snapshotRestricted(record.evidenceManifest)) throw new PipelineFailure('CONTACT_RESTRICTED');
     const evidence = await loadEvidence(founderDb, record, config.maxScreenshotBytes);
     if (config.textOnly && evidence.screenshots.length > 0) throw new PipelineFailure('PAID_PROVIDER_TEXT_ONLY');
+    // Stage 3A: the snapshot must still be current before anything is reserved
+    await fresh('LOAD');
 
     // 4a: reserve before any provider request (the database computes the amount)
     deadline('ANALYST', 1);
@@ -297,6 +299,22 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
     deadline(role, 1 + keep);
   }
 
+  /** Stage 3A: refuses stale evidence (changed evidence version or transcript head); fails closed if unknown. */
+  async function fresh(at: string): Promise<void> {
+    if (!serviceDb.evidenceCurrent) return;
+    let r: { current: boolean; reason: string | null };
+    try {
+      r = await serviceDb.evidenceCurrent(analysisId);
+    } catch {
+      logger.event('evidence.freshness_unknown', { analysisId, at });
+      throw new PipelineFailure('EVIDENCE_FRESHNESS_UNKNOWN');
+    }
+    if (!r?.current) {
+      logger.event('evidence.stale', { analysisId, at, reason: r?.reason ?? null });
+      throw new PipelineFailure('STALE_EVIDENCE');
+    }
+  }
+
   /** Throws DEADLINE if less than the completion reserve (plus `need`) remains. */
   function deadline(phase: string, need: number): number {
     const left = config.deadlineMs - (now() - startedAt) - config.completionReserveMs;
@@ -313,6 +331,8 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
     if ((bound.inputUsdPerMTok > 0 || bound.outputUsdPerMTok > 0) && !provider.countInputTokens) {
       throw new PipelineFailure(`TOKEN_COUNT_UNAVAILABLE_${role}`);
     }
+    // Stage 3A: still current right before this call is dispatched (nothing is recorded or sent if stale)
+    await fresh(role);
     // The dispatch record is committed before anything can leave. If it fails or its outcome is
     // unknown, nothing is sent (should it have committed, the database holds the reservation).
     let dispatched: ApprovedCall;

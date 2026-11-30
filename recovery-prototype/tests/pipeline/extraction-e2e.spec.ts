@@ -136,7 +136,9 @@ test('resume after an interrupted invocation: the expired claim is HELD and neve
   const job = request(c).job_id;
   // an invocation claimed image 1 and died before recording (browser closed, runtime killed)
   sql(`select public.internal_claim_extraction_image(:'j', 'inv-dead-000000')`, { j: job }, { role: 'service_role' });
-  sql(`update public.screenshot_extraction_images set claimed_at = now() - interval '10 minutes', reserved_usd = 0.060051 where job_id = :'j' and position = 1`, { j: job });
+  // ... after it had dispatched the paid request (so its cost may be billed)
+  sql(`update public.screenshot_extraction_images set claimed_at = now() - interval '10 minutes', reserved_usd = 0.060051, input_bound = 5017, dispatched_at = now() - interval '9 minutes'
+       where job_id = :'j' and position = 1`, { j: job });
   const founder = fake.tokenFor(FOUNDER);
   const s = await json(await extract({ job_id: job }, founder));
   expect(s.body).toMatchObject({ state: 'PROCESSED', position: 2, ok: true }); // continues with the next image
@@ -148,6 +150,17 @@ test('resume after an interrupted invocation: the expired claim is HELD and neve
   expect(kimiCalls.length).toBe(calls); // a replay after completion sends nothing
   const st = JSON.parse(one(`select public.client_transcript_state(:'c')`, { c }, { role: 'authenticated', sub: CLIENT_A })!);
   expect(st.latest.transcript.messages[0]).toMatchObject({ kind: 'UNREADABLE_SCREENSHOT' }); // the business must type or remove it
+});
+
+test('C. resume after an invocation died BEFORE dispatching: the image is simply processed again (same attempt, nothing held, retry unused)', async () => {
+  const c = overlapCase();
+  const job = request(c).job_id;
+  sql(`select public.internal_claim_extraction_image(:'j', 'inv-dead-000001')`, { j: job }, { role: 'service_role' });
+  sql(`update public.screenshot_extraction_images set claimed_at = now() - interval '10 minutes' where job_id = :'j' and position = 1`, { j: job });
+  const founder = fake.tokenFor(FOUNDER);
+  expect((await json(await extract({ job_id: job }, founder))).body).toMatchObject({ state: 'PROCESSED', position: 1, ok: true });
+  expect(one(`select state || ':' || attempt || ':' || held_usd::float8 || ':' || release_count from public.screenshot_extraction_images where job_id = :'j' and position = 1`, { j: job })).toBe('DONE:1:0:1');
+  expect(Number(one(`select count(*) from public.screenshot_extraction_images where job_id = :'j' and position = 1`, { j: job }))).toBe(1);
 });
 
 test('duplicates and refusals: same idempotency key → same job; a business token is refused; a provider 429 is recorded once, never retried', async () => {
