@@ -6,7 +6,8 @@ import { Button, Card, ErrorBanner, Notice } from '../components/ui';
 import { useAuth } from './auth';
 import { newRequestId } from './cases';
 import {
-  addMessage, canRemove, confirmBlockers, editSummary, editText, EVENT_LABELS, isEvent, removeMessage, reviewQueue, reviewReasons, setSpeaker, speakerLabel,
+  addMessage, canRemove, confirmBlockers, editSummary, editText, EVENT_LABELS, groupMembers, isEvent, keepAllInGroup, keepOnlyThis, needsDecision, removeMessage,
+  reviewQueue, reviewReasons, setSpeaker, speakerLabel, useReading,
   type Speaker, type TMessage, type Transcript,
 } from './transcript';
 
@@ -128,6 +129,27 @@ export function ClientTranscriptReview({ caseId }: { caseId: string }) {
         {m.added_by_business && <p className="muted small">Added by you</p>}
         {m.quoted && <p className="muted small">Replying to {m.quoted.sender_label ?? 'an earlier message'}: “{m.quoted.text}”</p>}
         {reasons.length > 0 && <ul className="tr-reasons small">{reasons.map((x) => <li key={x}>{x}</li>)}</ul>}
+        {m.readings && m.readings.length > 1 && (
+          <div className="tr-readings small" data-testid={`tr-readings-${m.seq}`}>
+            <p className="muted">The screenshots show this message differently:</p>
+            <ul>{m.readings.map((r, i) => (
+              <li key={i}>Screenshot {r.position}: “{r.text}” {needsDecision(m) && <Button small variant="secondary" onClick={() => apply(() => useReading(draft, m.seq, i))}>Use this reading</Button>}</li>
+            ))}</ul>
+          </div>
+        )}
+        {m.review_group && needsDecision(m) && groupMembers(draft, m.review_group).length > 1 && (
+          <div className="btn-row tr-decision" data-testid={`tr-decision-${m.seq}`}>
+            <span className="small muted">Possibly the same as message{groupMembers(draft, m.review_group).filter((x) => x.seq !== m.seq).length > 1 ? 's' : ''} {groupMembers(draft, m.review_group).filter((x) => x.seq !== m.seq).map((x) => x.seq).join(', ')}:</span>
+            <Button small variant="secondary" onClick={() => apply(() => keepOnlyThis(draft, m.seq))}>Same message — keep this copy</Button>
+            <Button small variant="secondary" onClick={() => apply(() => keepAllInGroup(draft, m.review_group!))}>They were all really sent</Button>
+          </div>
+        )}
+        {m.review_group && needsDecision(m) && groupMembers(draft, m.review_group).length === 1 && (
+          <div className="btn-row tr-decision" data-testid={`tr-decision-${m.seq}`}>
+            <Button small variant="secondary" onClick={() => apply(() => keepOnlyThis(draft, m.seq))}>I checked this text against the screenshot</Button>
+          </div>
+        )}
+        {m.review_resolved && <p className="muted small">Checked by you</p>}
         <div className="btn-row tr-actions">
           {m.sources?.[0] && <Button small variant="secondary" onClick={() => void openShot(m.sources![0].position)}>View in screenshot {m.sources[0].position}</Button>}
           {!isEvent(m) && <Button small variant="secondary" onClick={() => { setEditing(m.seq); setEditValue(m.text); }}>Edit text</Button>}

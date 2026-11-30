@@ -1,6 +1,7 @@
 // Stage 3A — transcript review logic for the business (pure; the UI is transcriptReview.tsx).
 // Rules (Revision 2 §10–§12): every flagged item, event, unclear speaker, possible duplicate/gap and unreadable
-// screenshot is listed for checking WHATEVER the model's confidence; the original text is kept when the business
+// screenshot is listed for checking WHATEVER the model's confidence; possible duplicates and conflicting readings across
+// screenshots need an explicit decision (keep one copy / all were sent / choose a reading); the original text is kept when the business
 // edits; events (deleted messages, calls, media) can be removed but never turned into statements; additions are
 // marked as added by the business; nothing is confirmed while a speaker is unclear (unless "Not sure") or an
 // unreadable screenshot remains. The database enforces the same rules (client_confirm_transcript).
@@ -12,6 +13,7 @@ export interface TMessage {
   side?: string; sender_label?: string | null; quoted?: { sender_label: string | null; text: string } | null;
   sources?: { position: number; box: number[] | null }[]; confidence?: string; reactions?: string[];
   speaker_not_sure?: boolean; added_by_business?: boolean; original_text?: string; original_speaker?: Speaker;
+  readings?: { position: number; text: string; kind: string }[]; review_group?: string; review_resolved?: boolean;
 }
 export interface Transcript { schema: 'rre-transcript/1'; messages: TMessage[]; [k: string]: unknown }
 
@@ -33,7 +35,12 @@ export const FLAG_REASONS: Record<string, string> = {
   UNCERTAIN_TEXT: 'The reader was not sure of a word or emoji', EDITED: 'Marked “Edited”', FORWARDED: 'Forwarded — not written by this person',
   DUPLICATE_OVERLAP: 'Appeared on two screenshots (shown once)', POSSIBLE_DUPLICATE: 'Possible repeat — keep it if it was really sent twice',
   POSSIBLE_GAP: 'Messages may be missing before this one',
+  DUPLICATE_CANDIDATE: 'May be the same message as one on another screenshot — keep one copy, or say they were all really sent',
+  READING_CONFLICT: 'Read differently on two screenshots — check the screenshot and choose the correct reading',
 };
+/** Flags that need the business's decision before confirming (the database enforces the same rule). */
+export const DECISION_FLAGS = ['DUPLICATE_CANDIDATE', 'READING_CONFLICT'];
+export const needsDecision = (m: TMessage) => (m.flags ?? []).some((f) => DECISION_FLAGS.includes(f)) && !m.review_resolved;
 
 export function speakerLabel(s: Speaker, senderLabel?: string | null): string {
   return s === 'SELLER' ? 'You' : s === 'PROSPECT' ? 'Customer' : s === 'SYSTEM' ? 'Notice' : s === 'OTHER' ? (senderLabel || 'Someone else') : 'Unclear';
@@ -46,7 +53,10 @@ export function reviewReasons(m: TMessage): string[] {
   if (m.kind === 'UNREADABLE_SCREENSHOT') r.push('Type the messages from this screenshot, or remove it');
   else if (isEvent(m)) r.push(`${EVENT_LABELS[m.kind as Exclude<Kind, 'TEXT'>]} — check it is shown correctly`);
   if (m.speaker === 'UNCLEAR' && !m.speaker_not_sure) r.push('Choose who sent this');
-  for (const f of m.flags ?? []) if (FLAG_REASONS[f]) r.push(FLAG_REASONS[f]);
+  for (const f of m.flags ?? []) {
+    if (DECISION_FLAGS.includes(f) && m.review_resolved) continue;
+    if (FLAG_REASONS[f]) r.push(FLAG_REASONS[f]);
+  }
   return r;
 }
 export function reviewQueue(t: Transcript): { seq: number; reasons: string[] }[] {
@@ -58,6 +68,8 @@ export function confirmBlockers(t: Transcript): string[] {
   const unclear = t.messages.filter((m) => m.speaker === 'UNCLEAR' && !m.speaker_not_sure).length;
   if (unread) b.push(`${unread} screenshot${unread === 1 ? '' : 's'} could not be read: type the messages or remove ${unread === 1 ? 'it' : 'them'}.`);
   if (unclear) b.push(`${unclear} message${unclear === 1 ? ' has' : 's have'} no speaker: choose one, or mark “Not sure”.`);
+  const groups = new Set(t.messages.filter(needsDecision).map((m) => m.review_group ?? `seq-${m.seq}`)).size;
+  if (groups) b.push(`${groups} possible duplicate${groups === 1 ? '' : 's'} or conflicting reading${groups === 1 ? '' : 's'}: decide each one.`);
   if (!t.messages.length) b.push('The transcript is empty.');
   return b;
 }
@@ -86,7 +98,39 @@ export function setSpeaker(t: Transcript, seq: number, speaker: Speaker | 'NOT_S
 }
 /** Only events, unreadable placeholders and possible duplicates can be removed (the removal is in the edit summary). */
 export function canRemove(m: TMessage): boolean {
-  return isEvent(m) || (m.flags ?? []).some((f) => f === 'POSSIBLE_DUPLICATE' || f === 'DUPLICATE_OVERLAP');
+  return isEvent(m) || (m.flags ?? []).some((f) => f === 'POSSIBLE_DUPLICATE' || f === 'DUPLICATE_OVERLAP' || DECISION_FLAGS.includes(f));
+}
+
+// ---------------------------------------------------------------- possible duplicates and conflicting readings
+export const groupMembers = (t: Transcript, group: string) => t.messages.filter((m) => m.review_group === group);
+/** "These are the same message": keep this copy, remove the other copies of its group (the decision is recorded). */
+export function keepOnlyThis(t: Transcript, seq: number): Transcript {
+  const out = clone(t);
+  const keep = out.messages.find((x) => x.seq === seq);
+  if (!keep?.review_group) throw new Error('NOT_IN_A_GROUP');
+  const g = keep.review_group;
+  keep.review_resolved = true;
+  return { ...out, messages: renumber(out.messages.filter((m) => m.review_group !== g || m.seq === seq)) };
+}
+/** "They were all really sent": keep every copy (the decision is recorded on each). */
+export function keepAllInGroup(t: Transcript, group: string): Transcript {
+  const out = clone(t);
+  const members = out.messages.filter((m) => m.review_group === group);
+  if (!members.length) throw new Error('NO_SUCH_GROUP');
+  for (const m of members) m.review_resolved = true;
+  return out;
+}
+/** Choose one of the readings the screenshots gave for this bubble (the first reading stays as the original). */
+export function useReading(t: Transcript, seq: number, index: number): Transcript {
+  const out = clone(t);
+  const m = out.messages.find((x) => x.seq === seq);
+  const r = m?.readings?.[index];
+  if (!m || !r) throw new Error('NO_SUCH_READING');
+  if (m.original_text === undefined) m.original_text = m.text;
+  m.text = r.text;
+  if (!(isEvent(m) && r.kind === 'TEXT')) m.kind = r.kind as Kind; // a reading never turns an event into a statement
+  if (groupMembers(out, m.review_group ?? '').length <= 1) m.review_resolved = true;
+  return out;
 }
 export function removeMessage(t: Transcript, seq: number): Transcript {
   const m = t.messages.find((x) => x.seq === seq);

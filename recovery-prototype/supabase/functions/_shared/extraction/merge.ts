@@ -6,7 +6,10 @@
 //     different date label, or is cut off at the top (messages may be missing in between);
 //   - a placeholder message (kind UNREADABLE_SCREENSHOT) for an image that could not be read; the business must type
 //     or remove it before confirming.
+// Since the run-71 validation, NEW drafts (buildDraftTranscript) use the conservative reconstruction in reconcile.ts
+// instead of the frozen exact-text overlap rule; assemble() is kept unchanged as the frozen benchmark reference.
 import type { ExtractedMessage, Extraction } from './prompt.ts';
+import { reconstruct } from './reconcile.ts';
 
 export type OwnerRole = 'SELLER' | 'PROSPECT' | 'UNKNOWN';
 export type Speaker = 'SELLER' | 'PROSPECT' | 'SYSTEM' | 'UNCLEAR' | 'OTHER';
@@ -16,6 +19,10 @@ export interface TranscriptMessage {
   seq: number; speaker: Speaker; side: string; sender_label: string | null; kind: string; text: string; time_raw: string | null;
   date_label: string | null; quoted: { sender_label: string | null; text: string } | null; flags: string[]; sources: Src[];
   confidence: string; speaker_not_sure?: boolean; added_by_business?: boolean;
+  /** Both readings when two screenshots disagree about this bubble (READING_CONFLICT). */
+  readings?: { position: number; text: string; kind: string }[];
+  /** Messages that may be the same message (DUPLICATE_CANDIDATE / READING_CONFLICT) share a group until resolved. */
+  review_group?: string; review_resolved?: boolean;
 }
 export interface Transcript {
   schema: 'rre-transcript/1'; screenshot_owner_role: OwnerRole; chat_type: string; verification_required: true;
@@ -77,27 +84,52 @@ export function assemble(images: ImageInput[]): Transcript {
   for (let i = 0; i < out.length; i++) for (let j = 0; j < i; j++) {
     if (same(out[i], out[j])) for (const x of [out[i], out[j]]) if (!x.flags.includes('POSSIBLE_DUPLICATE')) x.flags.push('POSSIBLE_DUPLICATE');
   }
+  return finish(images, out, { owner, chatType, mixed, notes });
+}
+
+function context(images: ImageInput[]) {
+  const owners = [...new Set(images.map((i) => i.owner_role))];
+  const mixed = owners.length !== 1;
+  const owner: OwnerRole = mixed ? 'UNKNOWN' : owners[0];
+  const chatTypes = [...new Set(images.map((i) => i.extraction?.chat_type ?? 'UNCLEAR'))];
+  const chatType = chatTypes.length === 1 ? chatTypes[0] : 'UNCLEAR';
+  const notes: string[] = [];
+  if (mixed) notes.push('Screenshots declare different owners; mixed ownership is not supported, so every speaker is UNCLEAR.');
+  if (owner === 'UNKNOWN' && !mixed) notes.push('Screenshot owner not declared: every speaker is UNCLEAR.');
+  return { owner, chatType, mixed, notes };
+}
+
+function finish(images: ImageInput[], out: (ExtractedMessage & { sources: Src[] })[], c: { owner: OwnerRole; chatType: string; mixed: boolean; notes: string[] },
+  propagateDates = true): Transcript {
   let date: string | null = null;
   const messages = out.map((m, i) => {
-    if (m.date_label) date = m.date_label;
+    if (m.date_label || !propagateDates) date = m.date_label ?? null;
     const { box: _box, ...rest } = m;
-    return { ...rest, seq: i + 1, date_label: m.date_label ?? date, speaker: mixed ? 'UNCLEAR' as Speaker : speakerFor(m.side, owner, chatType, m.sender_label ?? null) };
+    return { ...rest, seq: i + 1, date_label: m.date_label ?? date, speaker: c.mixed ? 'UNCLEAR' as Speaker : speakerFor(m.side, c.owner, c.chatType, m.sender_label ?? null) };
   });
   return {
-    schema: 'rre-transcript/1', screenshot_owner_role: owner, chat_type: chatType, verification_required: true,
+    schema: 'rre-transcript/1', screenshot_owner_role: c.owner, chat_type: c.chatType, verification_required: true,
     images: images.map((i) => ({ position: i.position, sha256: i.sha256, owner_role: i.owner_role, theme: i.extraction?.theme ?? 'UNCLEAR', readable: i.extraction?.readable ?? 'NO' })),
-    messages: messages as TranscriptMessage[], notes,
+    messages: messages as TranscriptMessage[], notes: c.notes,
   };
 }
 
+/** Conservative assembly used for new drafts (reconcile.ts): proven overlaps only, every possible duplicate visible. */
+export function assembleConservative(images: ImageInput[]): Transcript {
+  const c = context(images);
+  const r = reconstruct(images.map((i) => ({ position: i.position, extraction: i.extraction })));
+  c.notes.push(...r.notes);
+  return finish(images, r.messages, c, false); // dates were assigned per screenshot by reconstruct()
+}
+
 /**
- * The transcript RRE stores as draft v1: frozen assembly of the readable images, then POSSIBLE_GAP flags and
+ * The transcript RRE stores as draft v1: conservative assembly of the readable images, then POSSIBLE_GAP flags and
  * placeholders for unreadable images, in screenshot order. Empty TEXT messages are kept as "[unreadable]" with
  * ILLEGIBLE_PART (never dropped).
  */
 export function buildDraftTranscript(images: ImageInput[]): Transcript {
   const readable = images.filter((i) => i.extraction);
-  const t = assemble(readable.length ? readable : images.slice(0, 1).map((i) => ({ ...i, extraction: { chat_type: 'UNCLEAR', theme: 'UNCLEAR', readable: 'NO', messages: [], notes: [] } as Extraction })));
+  const t = assembleConservative(readable.length ? readable : images.slice(0, 1).map((i) => ({ ...i, extraction: { chat_type: 'UNCLEAR', theme: 'UNCLEAR', readable: 'NO', messages: [], notes: [] } as Extraction })));
   // POSSIBLE_GAP: first message of image n+1 that is not an overlap continuation
   for (let n = 1; n < readable.length; n++) {
     const pos = readable[n].position;

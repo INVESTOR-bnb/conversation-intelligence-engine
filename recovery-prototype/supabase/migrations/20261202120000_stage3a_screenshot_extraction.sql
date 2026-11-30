@@ -773,7 +773,7 @@ begin
       else
         for v_f in select * from jsonb_array_elements(v_m -> 'flags') loop
           if jsonb_typeof(v_f) is distinct from 'string' or (v_f #>> '{}') not in ('CROPPED_TOP', 'CROPPED_BOTTOM', 'ILLEGIBLE_PART', 'UNCERTAIN_TEXT',
-              'EDITED', 'FORWARDED', 'DUPLICATE_OVERLAP', 'POSSIBLE_DUPLICATE', 'POSSIBLE_GAP') then
+              'EDITED', 'FORWARDED', 'DUPLICATE_OVERLAP', 'POSSIBLE_DUPLICATE', 'POSSIBLE_GAP', 'DUPLICATE_CANDIDATE', 'READING_CONFLICT') then
             v_p := array_append(v_p, format('message %s: unknown flag', v_i));
           end if;
         end loop;
@@ -784,6 +784,18 @@ begin
       v_p := array_append(v_p, format('message %s: quoted', v_i)); end if;
     if v_m ? 'reactions' and (jsonb_typeof(v_m -> 'reactions') <> 'array' or jsonb_array_length(v_m -> 'reactions') > 20) then
       v_p := array_append(v_p, format('message %s: reactions', v_i)); end if;
+    -- conservative reconstruction (reconcile.ts): review groups, preserved conflicting readings, the business's decision
+    if v_m ? 'review_group' and (jsonb_typeof(v_m -> 'review_group') is distinct from 'string' or (v_m ->> 'review_group') !~ '^g[0-9]{1,4}$') then
+      v_p := array_append(v_p, format('message %s: review group', v_i)); end if;
+    if v_m ? 'review_resolved' and jsonb_typeof(v_m -> 'review_resolved') is distinct from 'boolean' then
+      v_p := array_append(v_p, format('message %s: review resolved', v_i)); end if;
+    if (v_m -> 'flags') ?| array['DUPLICATE_CANDIDATE', 'READING_CONFLICT'] and not v_m ? 'review_group' then
+      v_p := array_append(v_p, format('message %s: duplicate or conflict without a review group', v_i)); end if;
+    if v_m ? 'readings' and (jsonb_typeof(v_m -> 'readings') is distinct from 'array' or jsonb_array_length(v_m -> 'readings') > 20
+        or exists (select 1 from jsonb_array_elements(v_m -> 'readings') r
+                    where jsonb_typeof(r) is distinct from 'object' or jsonb_typeof(r -> 'text') is distinct from 'string'
+                       or char_length(r ->> 'text') > 5000)) then
+      v_p := array_append(v_p, format('message %s: readings', v_i)); end if;
   end loop;
   return v_p;
 end $$;
@@ -929,6 +941,7 @@ declare
   v_body text;
   v_now timestamptz := now();
   v_shots integer;
+  v_system jsonb;
 begin
   if not private.is_member(v_case.business_id) then
     perform private.fail('FORBIDDEN', 'only the business confirms its transcript');
@@ -951,6 +964,25 @@ begin
   if exists (select 1 from jsonb_array_elements(v_draft.transcript -> 'messages') m
              where m ->> 'speaker' = 'UNCLEAR' and coalesce((m ->> 'speaker_not_sure')::boolean, false) = false) then
     perform private.fail('VALIDATION', 'choose a speaker, or mark "Not sure", for every unclear message');
+  end if;
+  -- possible duplicates and conflicting readings across screenshots (reconcile.ts) block confirmation, and therefore the
+  -- analysis, until the business resolves each one. Every group found by the reading itself (the latest draft written
+  -- by an extraction job, up to this version) must still be present with an explicit decision: stripping the flags
+  -- or deleting every copy is refused.
+  if exists (select 1 from jsonb_array_elements(v_draft.transcript -> 'messages') m
+             where (m -> 'flags') ?| array['DUPLICATE_CANDIDATE', 'READING_CONFLICT']
+               and coalesce((m ->> 'review_resolved')::boolean, false) = false) then
+    perform private.fail('VALIDATION', 'resolve every possible duplicate and every conflicting reading first');
+  end if;
+  select t.transcript into v_system from public.case_transcripts t
+   where t.case_id = v_case.id and t.extraction_job_id is not null and t.version <= p_version
+   order by t.version desc limit 1;
+  if v_system is not null and exists (
+       select 1 from (select distinct m ->> 'review_group' as g from jsonb_array_elements(v_system -> 'messages') m
+                       where (m -> 'flags') ?| array['DUPLICATE_CANDIDATE', 'READING_CONFLICT']) found
+        where not exists (select 1 from jsonb_array_elements(v_draft.transcript -> 'messages') d
+                           where d ->> 'review_group' = found.g and coalesce((d ->> 'review_resolved')::boolean, false))) then
+    perform private.fail('VALIDATION', 'every possible duplicate or conflicting reading found in the screenshots needs a decision, keeping at least one copy');
   end if;
   select count(*) into v_shots from public.case_screenshots where case_id = v_case.id;
   v_body := private.render_transcript(v_draft.transcript, v_latest + 1, v_shots, v_now);

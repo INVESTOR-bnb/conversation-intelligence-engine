@@ -100,14 +100,15 @@ test('overlap: a block of ≥ 2 at the boundary is merged once with both sources
   expect(t.messages.map((m) => m.speaker)).toEqual(['PROSPECT', 'SELLER', 'PROSPECT', 'PROSPECT', 'SELLER']);
 });
 
-test('real-world gap (SYN-PROPERTY P3): a cut-off first message breaks the exact boundary match — nothing is deleted, repeats are flagged for review, POSSIBLE_GAP marks the boundary', () => {
+test('real-world gap (SYN-PROPERTY P3): a cut-off first message breaks the boundary match — nothing is deleted, each repeat is linked to its counterpart for a decision, POSSIBLE_GAP marks the boundary', () => {
   const a = ext([msg('LEFT', 'It was beautiful! She finished with a 2:1 😄 Thanks for remembering', '19:40'), msg('RIGHT', 'Congratulations to her! 👏🏾', '19:41'), msg('LEFT', 'Thank you Kemi. You\'re very kind.', '19:42')]);
   const b = ext([msg('LEFT', 'with a 2:1 😄 Thanks for remembering', '19:40', { flags: ['CROPPED_TOP'] }), msg('RIGHT', 'Congratulations to her! 👏🏾', '19:41'), msg('LEFT', 'Thank you Kemi. You\'re very kind.', '19:42')]);
   expect(boundaryOverlap(a.messages, b.messages)).toBe(0);
   const t = buildDraftTranscript([{ position: 1, sha256: 'a'.repeat(64), owner_role: 'SELLER', extraction: a }, { position: 2, sha256: 'b'.repeat(64), owner_role: 'SELLER', extraction: b }]);
   expect(t.messages).toHaveLength(6); // nothing removed
   expect(t.messages[3].flags).toEqual(expect.arrayContaining(['CROPPED_TOP', 'POSSIBLE_GAP']));
-  expect(t.messages.filter((m) => m.flags.includes('POSSIBLE_DUPLICATE')).map((m) => m.seq)).toEqual([2, 3, 5, 6]);
+  expect(t.messages.filter((m) => m.flags.includes('DUPLICATE_CANDIDATE')).map((m) => m.seq)).toEqual([1, 2, 3, 4, 5, 6]); // the fragment too
+  expect(t.messages.map((m) => m.review_group)).toEqual(['g1', 'g2', 'g3', 'g1', 'g2', 'g3']);
 });
 
 test('an unreadable image becomes a placeholder the business must resolve; empty text is never dropped', () => {

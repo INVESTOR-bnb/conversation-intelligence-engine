@@ -2,7 +2,7 @@
 
 ## Status and authorisation
 
-**Status:** **executed once** in run 71 (2026-11-30). Technical PASS, measured **FAIL**: see `VALIDATION-RUN71-REPORT.md`. The authorisation is consumed. These criteria are unchanged and remain the policy (`rre-fixture-validation/1`) that run 71 was scored against.
+**Status:** **executed once** in run 71 (2026-11-30). Technical PASS, measured **FAIL**: see `VALIDATION-RUN71-REPORT.md`. The authorisation is consumed. These criteria are unchanged and remain the policy (`rre-fixture-validation/1`) that run 71 was scored against. Future runs are to be scored with `rre-fixture-validation/2` (`score-validation-v2.mjs`, see `RECONSTRUCTION-CORRECTION.md`): same thresholds and per-image rules, explicit handling of visible date separators and document metadata, and reconstruction measured with the Stage 3A product.
 
 **Authorisation:** `val-fixtures-2026-11-30-1`, mode `validation`, one-time.
 - Recorded in `benchmarks/screenshot-extraction/spend-ledger.json`.
