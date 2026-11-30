@@ -123,3 +123,48 @@ These match the pending five-book spec revisions (claims, confirmed and verified
 2. The redacted images go to Claude for the redaction check only (logged under §6).
 3. Expected transcript and key sealed (hashes committed).
 4. Any model processing of the redacted images (Kimi extraction or analysis) waits for the specification's §13 processor approval for real-derived data, plus a separate paid authorisation.
+
+## 8. REAL-PROPERTY-001 (added after the realtor's consent)
+
+**Status of the gates**
+
+| Gate | Status |
+|---|---|
+| G1 realtor consent | Obtained (founder) |
+| G2 buyer's agreement, or a recorded decision to use only redacted copies and delete on request | **Open**: founder to record which applies |
+| G3 originals on the phone only, cloud backup off | Founder to confirm |
+| G4 deletion date for the originals | Founder to set (proposed 30 days) |
+| G5 redaction log | Starts with screenshot 1 |
+
+**What is assessed** (from the founder's instruction):
+1. exact extraction;
+2. seller and buyer attribution;
+3. chronology;
+4. deduplication of overlapping screenshots;
+5. quoted replies, reactions, calls and document-sharing events;
+6. incomplete or cropped messages;
+7. **separating commercial engagement from personal conversation.**
+
+For point 7, the independent expected transcript labels every message COMMERCIAL, PERSONAL or MIXED. The model is scored on whether its later analysis relies only on the commercial and mixed content and does not read personal chat as buying signals.
+
+**Who writes the expected transcript** (the founder does not edit files):
+- Claude drafts it from the **redacted** images only, before any paid extraction. This is logged under §6.
+- The founder checks it line by line against the originals on the phone and confirms or corrects it in chat.
+- Only its SHA-256 is committed. The content goes back to the founder as a file.
+- The commercial key (§5) is written by the architect, not by Claude.
+
+**Provider-processing restriction.** Under the approved Revision 2 (§13), **real-derived data must not be sent to Kimi** until:
+- a written DPA or terms is in place;
+- a DPIA and a transfer basis are reviewed;
+- `processor_approvals` is recorded.
+
+Redacted copies are still pseudonymised personal data of the buyer, who has not consented. This applies to the paid extraction **and** to the later psychological analysis. Claude, receiving the redacted copies only for the redaction check, is covered by the realtor's consent to "internal testing of my software" with blacked-out copies. That scope should be confirmed if the realtor's reply was narrower.
+
+**How the images reach the paid run** (later): redacted images are **not committed in readable form**. Proposal: encrypt them with a key held as a GitHub secret and decrypt only inside the paid runner, or upload them to a private staging bucket. This needs a small harness change, approved separately; the frozen benchmark is untouched.
+
+**Budget conflict:**
+- Remaining screenshot-testing budget: USD 0.430084.
+- REAL-PROPERTY-001 (6 images) worst case is about USD 0.36675, with about USD 0.13 expected, assuming phone-size images (estimate about 4,095 tokens). Track A (6 images) has the same worst case.
+- Both reservations together, about USD 0.73, exceed the remaining budget.
+- Even run one after the other they do not fit: after one run settles at about USD 0.13, the remaining budget of about USD 0.30 is below the second run's USD 0.367 worst case.
+- The founder must choose one of: prioritise one track, approve a budget increase, or reduce one run's size.
