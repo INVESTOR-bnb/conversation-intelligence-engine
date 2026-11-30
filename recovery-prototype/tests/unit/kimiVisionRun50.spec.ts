@@ -54,10 +54,10 @@ test('renderer fix: colour emoji font before the monochrome fallback, so 😔 an
 test('authorisation cap-2026-11-30-1 is consumed: the ledger refuses another capability run; the prompt correction is a new version', () => {
   const ledger = JSON.parse(readFileSync(`${DIR}spend-ledger.json`, 'utf8'));
   expect(ledger.consumed_authorizations.map((a: { id: string }) => a.id)).toContain('cap-2026-11-30-1');
-  expect(ledger.active_authorization.id).toBe('bench-s1-2026-11-30-1'); // the only active authorisation: Stage 1 (new id)
+  expect(ledger.active_authorization.id).toBe('bench-s2-2026-11-30-1'); // the only active authorisation: Stage 2 (new id)
   expect(ledgerPermission(ledger, 'capability')).toMatchObject({ ok: false });
-  expect(ledger.consumed_authorizations.map((a: { id: string }) => a.id)).toEqual(['cap-2026-11-30-1', 'bench-2026-11-30-1']);
-  expect(ledgerPermission(ledger, 'benchmark')).toMatchObject({ ok: true, authorization: 'bench-s1-2026-11-30-1' }); // a NEW id; run 53's stays consumed
+  expect(ledger.consumed_authorizations.map((a: { id: string }) => a.id)).toEqual(['cap-2026-11-30-1', 'bench-2026-11-30-1', 'bench-s1-2026-11-30-1']);
+  expect(ledgerPermission(ledger, 'benchmark')).toMatchObject({ ok: true, authorization: 'bench-s2-2026-11-30-1' }); // a NEW id; run 53's and Stage 1's stay consumed
   expect(EXTRACT_PROMPT_VERSION).toBe('rre-extract-v0.2');
   expect(EXTRACT_SYSTEM).toContain('never replace it with a similar emoji');
   expect(EXTRACT_SYSTEM).toContain('add the flag UNCERTAIN_TEXT');
