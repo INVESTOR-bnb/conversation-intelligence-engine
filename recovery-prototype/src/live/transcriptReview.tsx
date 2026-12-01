@@ -30,9 +30,11 @@ const errText = (m?: string | null) => ERR[/^([A-Z_]+):/.exec(m ?? '')?.[1] ?? '
 function useTranscriptState(caseId: string) {
   const { supabase } = useAuth();
   const [state, setState] = useState<TranscriptState | null | undefined>(undefined);
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<TranscriptState | null> => {
     const r = await supabase.rpc('client_transcript_state', { p_case_id: caseId });
-    setState(r.error ? null : (r.data as TranscriptState));
+    const next = r.error ? null : (r.data as TranscriptState);
+    setState(next);
+    return next;
   }, [supabase, caseId]);
   useEffect(() => { void load(); }, [load]);
   return { state, load };
@@ -256,18 +258,28 @@ export function FounderScreenshotReading({ caseId, onChange }: { caseId: string;
   const stop = useRef(false);
   useEffect(() => () => { stop.current = true; }, []);
 
+  const PAUSED = 'Reading paused. Tap “Continue reading” — nothing is lost and nothing is sent twice.';
   const drive = async (jobId: string) => {
     setRunning(true);
-    for (let i = 0; i < 40 && !stop.current; i++) {
+    setMessage('Reading the screenshots… keep this page open (about one minute per screenshot).');
+    let ended = false;
+    const deadline = Date.now() + 20 * 60_000;
+    for (let i = 0; i < 120 && !stop.current && Date.now() < deadline; i++) {
       const { data, error } = await supabase.functions.invoke('extract-screenshots', { body: { job_id: jobId } });
-      await load();
-      if (error) { setMessage('Reading paused (connection or server problem). Tap “Continue reading” — nothing is lost and nothing is sent twice.'); break; }
+      const st = await load();
+      if (error) { setMessage(`Reading paused (connection or server problem). ${PAUSED}`); ended = true; break; }
       const s = data as { state: string; code?: string; retryAfterMs?: number };
-      if (s.state === 'COMPLETE') { setMessage('Screenshots read. Waiting for the business to check and confirm the transcript.'); onChange(); break; }
-      if (s.state === 'STOPPED') { setMessage('Reading was stopped (spending check). See the extraction ledger before continuing.'); break; }
-      if (s.state === 'REFUSED') { setMessage(`Reading refused: ${s.code}.`); break; }
-      if (s.state === 'BUSY') await new Promise((r) => setTimeout(r, Math.min(s.retryAfterMs ?? 15000, 30000)));
+      // the hosted function answers 202 STARTED and runs the step in the background: the job state decides
+      const jobStatus = st?.job?.id === jobId ? st.job.status : null;
+      if (s.state === 'COMPLETE' || (s.state === 'STARTED' && (jobStatus === 'COMPLETE' || st?.latest))) {
+        setMessage('Screenshots read. Waiting for the business to check and confirm the transcript.'); onChange(); ended = true; break;
+      }
+      if (s.state === 'STOPPED' || jobStatus === 'STOPPED') { setMessage('Reading was stopped (spending or budget check). Nothing more will be sent for this run.'); ended = true; break; }
+      if (s.state === 'REFUSED') { setMessage(`Reading refused: ${s.code}.`); ended = true; break; }
+      if (st?.job) setMessage(`Reading… ${st.job.done} of ${st.job.total} read. Keep this page open.`);
+      if (s.state === 'BUSY' || s.state === 'STARTED') await new Promise((r) => setTimeout(r, Math.min(s.retryAfterMs ?? 15000, 30000)));
     }
+    if (!ended && !stop.current) setMessage(PAUSED);
     setRunning(false);
   };
 

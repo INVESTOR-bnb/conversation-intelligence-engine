@@ -307,3 +307,55 @@ test('a correction confirmed after the first confirmation supersedes it: the ana
   expect(ids).not.toContain(first); // the superseded confirmation never reaches the model
   expect(sql(`select body from public.case_messages where id = :'h'`, { h: head! }).join('\n')).toContain('₦10m');
 });
+
+// ---------------------------------------------------------------- 6. the founder's "Read screenshots" against the HOSTED function shape
+// Supabase's runtime has EdgeRuntime.waitUntil: the function answers 202 {"state":"STARTED"} and runs the step in the
+// background (run on 2 Dec 2026: the page sent 40 calls and stopped silently). The page must follow the job state.
+test('founder "Read screenshots" with the hosted 202 STARTED answer: the page follows the job to completion and says so (never silently)', async ({ page }) => {
+  test.setTimeout(180_000);
+  const FOUNDER_EMAIL = 'founder-review@synthetic.test'; const FOUNDER_PASSWORD = 'review-founder-pass-123';
+  const oldEmail = one(`select email from auth.users where id = :'u'`, { u: FOUNDER })!;
+  sql(`update auth.users set email = :'e' where id = :'u'`, { e: FOUNDER_EMAIL, u: FOUNDER });
+  fake.passwords.set(FOUNDER_EMAIL, FOUNDER_PASSWORD);
+  const background: Promise<unknown>[] = [];
+  FUNCTIONS['extract-screenshots'] = (r) => createExtractScreenshotsHandler({ env, fetch, log: (l) => logs.push(l), kimiBaseUrl: KIMI_URL,
+    invocationId: () => `bg${++inv}-0000`, waitUntil: (p) => { background.push(p); } })(r);
+  try {
+    makeRoomForCase();
+    const c = one(`select public.client_create_case(gen_random_uuid(), :'ref', 'Synthetic terrace', 'Referral', 'SCREENSHOTS')`, { ref: `RV-HOSTED-${++inv}` }, { role: 'authenticated', sub: CLIENT_A })!;
+    sql(`select public.client_set_screenshot_owner_role(:'c', 'SELLER')`, { c }, { role: 'authenticated', sub: CLIENT_A });
+    ['P1', 'P2'].map(fixture).forEach((im, i) => {
+      const bytes = new Uint8Array(readFileSync(im.file));
+      const path = `${BIZ_A}/${c}/${i + 1}-${im.sha256}.png`;
+      fake.storage.set(path, bytes);
+      sql(`begin; set local session_replication_role = replica;
+           insert into storage.objects (bucket_id, name, owner_id, metadata) values ('case-screenshots', :'path', :'u', '{"mimetype": "image/png"}');
+           insert into public.case_screenshots (case_id, business_id, position, storage_path, mime_type, size_bytes, sha256, created_by, width, height)
+             values (:'c', :'b', :'p', :'path', 'image/png', :'size', :'sha', :'u', 1082, 2402); commit;`,
+        { c, b: BIZ_A, p: String(i + 1), path, size: String(bytes.length), sha: im.sha256, u: CLIENT_A });
+    });
+    sql(`update public.cases set workflow_state = 'SUBMITTED', evidence_version = 1 where id = :'c'`, { c });
+    await page.goto('/login');
+    await page.getByLabel('Email').fill(FOUNDER_EMAIL);
+    await page.getByLabel('Password').fill(FOUNDER_PASSWORD);
+    await page.getByRole('button', { name: 'Sign In' }).click();
+    await page.waitForURL(/\/app\/founder/);
+    await page.goto(`/app/founder/case/${c}`);
+    const panel = page.getByTestId('founder-reading');
+    await panel.getByRole('button', { name: 'Read screenshots' }).click();
+    await expect(panel.getByText(/Reading the screenshots|Reading… \d of \d read/)).toBeVisible();
+    // on completion the case page refreshes; the panel then states the result from the database
+    await expect(page.getByTestId('founder-reading').getByText('Run 1: 2 of 2 read — complete.')).toBeVisible({ timeout: 150_000 });
+    await expect(page.getByTestId('founder-reading').getByText('Transcript version 1 is waiting for the business to confirm it.', { exact: false })).toBeVisible();
+    await Promise.allSettled(background);
+    const st = JSON.parse(one(`select public.client_transcript_state(:'c')`, { c }, { role: 'authenticated', sub: CLIENT_A })!);
+    expect(st.job.status).toBe('COMPLETE');
+    expect(st.latest.version).toBe(1);
+    // each image was sent exactly once, however many background calls overlapped
+    expect(one(`select count(*) filter (where dispatched_at is not null) || '/' || count(*) from public.screenshot_extraction_images where case_id = :'c'`, { c })).toBe('2/2');
+  } finally {
+    delete FUNCTIONS['extract-screenshots'];
+    sql(`update auth.users set email = :'e' where id = :'u'`, { e: oldEmail, u: FOUNDER });
+  }
+});
+

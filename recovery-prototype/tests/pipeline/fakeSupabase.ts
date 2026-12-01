@@ -19,7 +19,7 @@ export const SECRET = 'sb_secret_TESTONLY_local_fake_key_5678';
 export const LEGACY_SERVICE = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.TESTONLYsignature000';
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
-const TABLES = ['contact_restrictions', 'analyses', 'case_messages', 'case_screenshots', 'cases', 'audit_log', 'client_recommendations', 'outcomes'];
+const TABLES = ['contact_restrictions', 'analyses', 'case_messages', 'case_screenshots', 'cases', 'audit_log', 'client_recommendations', 'outcomes', 'businesses'];
 const RPCS: Record<string, 'uuid' | 'jsonb' | 'void' | 'table'> = {
   founder_start_analysis: 'uuid', founder_abandon_analysis: 'void', internal_complete_analysis: 'void', whoami: 'jsonb',
   internal_reserve_ai_spend: 'jsonb', internal_ai_reservation_terms: 'jsonb', internal_ai_dispatch: 'jsonb', internal_ai_report_usage: 'void',
@@ -184,8 +184,12 @@ export class FakeSupabase {
 
     const table = /^\/rest\/v1\/([a-z_]+)$/.exec(u.pathname);
     if (req.method === 'GET' && table && TABLES.includes(table[1])) {
-      const cols = u.searchParams.get('select') ?? '*';
+      let cols = u.searchParams.get('select') ?? '*';
+      // one embedded parent the founder case page uses: businesses(name,currency) through business_id
+      const emb = /,businesses\(([a-z_]+(?:,[a-z_]+)*)\)$/.exec(cols);
+      if (emb) cols = cols.slice(0, emb.index);
       if (!/^[a-z_]+(,[a-z_]+)*$/.test(cols)) return this.send(res, 400, { message: 'bad select' });
+      if (emb) cols = `${cols.split(',').map((c) => `t0.${c}`).join(', ')}, (select to_jsonb(x) from (select ${emb[1]} from public.businesses b where b.id = t0.business_id) x) as businesses`;
       const where: string[] = [];
       const vars: Record<string, string> = {};
       let limit = '';
@@ -210,7 +214,7 @@ export class FakeSupabase {
         return this.send(res, 400, { message: 'bad filter' });
       }
       try {
-        const out = sql(`select coalesce(jsonb_agg(to_jsonb(t)), '[]') from (select ${cols} from public.${table[1]}${where.length ? ` where ${where.join(' and ')}` : ''}${order}${limit}) t`, vars, who.as);
+        const out = sql(`select coalesce(jsonb_agg(to_jsonb(t)), '[]') from (select ${cols} from public.${table[1]}${emb ? ' t0' : ''}${where.length ? ` where ${where.map((w) => (emb ? `t0.${w}` : w)).join(' and ')}` : ''}${order}${limit}) t`, vars, who.as);
         const rows = JSON.parse(out.join('\n') || '[]') as unknown[];
         if (String(req.headers.accept ?? '').includes('vnd.pgrst.object')) { // .single() / .maybeSingle()
           if (rows.length === 1) return this.send(res, 200, rows[0]);
