@@ -1,6 +1,6 @@
--- PROPOSED — NOT APPROVED, NOT RUN. First hosted screenshot extraction test (P1–P4 of the synthetic fixtures, Synthetic
--- Autos A only). Run ONLY after a separate written approval, in the Supabase SQL Editor (founder session), AFTER the
--- Stage 3A deployment and the zero-cost smoke tests have passed.
+-- PROPOSED — NOT APPROVED, NOT RUN. First hosted screenshot extraction test (P1–P4 of the synthetic fixtures, RRE
+-- Stage 3A Sandbox only: the only SYNTHETIC business; every other business is refused). Run ONLY after a separate written approval, in the Supabase SQL
+-- Editor (founder session), AFTER the Stage 3A deployment and the zero-cost smoke tests have passed (run #87: both done).
 --
 -- Budget: the remaining screenshot allowance is USD 0.248023. The allowance column keeps 4 decimals, so it is set to
 -- USD 0.2480 (conservative). The job budget gate (internal_check_job_budget) measures the token estimate of all four
