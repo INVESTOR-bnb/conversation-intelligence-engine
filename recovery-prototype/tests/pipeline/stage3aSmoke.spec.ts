@@ -65,7 +65,9 @@ test('smoke tests pass after the deployment: access, isolation, screenshots, ext
     "the founder cannot confirm on the business's behalf", 'the business cannot confirm a transcript that does not exist', 'business B cannot reorder or rebuild it',
     'an UNCLASSIFIED business is refused (PROCESSOR_NOT_APPROVED)', 'no analysis was created by these checks']) expect(r.out).toContain(`PASS  ${line}`);
   expect(r.out).toMatch(/RESULT: STAGE3A-SMOKE PASSED/);
-  expect(r.out).toContain('refused: no reading yet (review only)'); // right after the deployment no reading exists
+  // the business's own view is refused before a reading exists and allowed once one does; which one applies depends on
+  // what other tests left in the shared database, so only the rule is asserted (the PASS line above)
+  expect(r.out).toMatch(/its own business may view them only for transcript review — (refused: no reading yet \(review only\)|allowed: a reading exists)/);
   expect(counts()).toBe(before); // no analysis, no extraction job
   expect(kimiTried).toEqual([]); // no provider was even attempted
   for (const [e, pw] of Object.values(ACCOUNTS)) { expect(r.out).not.toContain(e); expect(r.out).not.toContain(pw); }
