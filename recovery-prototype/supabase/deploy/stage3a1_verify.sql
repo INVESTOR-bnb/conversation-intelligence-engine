@@ -13,4 +13,7 @@ select 'HOSTED-P1-P4-001 job and transcript kept',
   case when exists (select 1 from public.screenshot_extraction_jobs j join public.cases c on c.id = j.case_id where c.reference = 'HOSTED-P1-P4-001')
        then 'PASS' else 'INFO: case not on this database' end
 union all
+select 'business timeline hides transcript steps',
+  case when position('TRANSCRIPT_CONFIRMED' in pg_get_functiondef('public.client_get_case(uuid)'::regprocedure)) > 0 then 'PASS' else 'FAIL' end
+union all
 select 'spending off', case when (select not enabled from private.ai_spend_config where id) and (select not enabled from private.extraction_spend_config where id = 1) then 'PASS' else 'FAIL' end;

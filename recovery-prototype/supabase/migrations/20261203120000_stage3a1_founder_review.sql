@@ -8,6 +8,8 @@
 --     NOT_FOUND or FORBIDDEN). Names unchanged so the deployed Edge Functions keep working without redeployment.
 --   * internal_save_reordered_transcript: the requester must be the founder.
 --   * case_transcripts and case_transcript_heads rows: founder only (extraction jobs and images already were).
+--   * the business's case history (client_get_case) no longer lists internal transcript steps (drafted, edited,
+--     reordered, confirmed), including rows written before this change; those audit events carry no client label now.
 -- Unchanged: extraction, budget gates, analysis, prompts, spending, the business's submission and recommendation
 -- permissions, tenant isolation. Existing transcripts, jobs and checkpoints are kept as they are (no data change).
 
@@ -68,7 +70,7 @@ begin
   values (v_case.id, v_case.business_id, v_latest + 1, 'DRAFT', p_transcript, encode(sha256(convert_to(p_transcript::text, 'UTF8')), 'hex'),
           v_latest, left(p_edit_summary, 1000), (select auth.uid()))
   returning id into v_id;
-  perform private.audit('TRANSCRIPT_VERSION_SAVED', v_case.id, v_case.business_id, 'FOUNDER', 'Transcript edited by the founder',
+  perform private.audit('TRANSCRIPT_VERSION_SAVED', v_case.id, v_case.business_id, 'FOUNDER', null,
     jsonb_build_object('transcript_id', v_id, 'version', v_latest + 1));
   return jsonb_build_object('transcript_id', v_id, 'version', v_latest + 1,
                             'sha256', (select sha256 from public.case_transcripts where id = v_id));
@@ -152,7 +154,7 @@ begin
   on conflict (case_id) do update set transcript_id = excluded.transcript_id, message_id = excluded.message_id,
     confirmed_at = excluded.confirmed_at, confirmed_by = excluded.confirmed_by;
   update public.cases set evidence_version = evidence_version + 1 where id = v_case.id;
-  perform private.audit('TRANSCRIPT_CONFIRMED', v_case.id, v_case.business_id, 'FOUNDER', 'Transcript confirmed by the founder',
+  perform private.audit('TRANSCRIPT_CONFIRMED', v_case.id, v_case.business_id, 'FOUNDER', null,
     jsonb_build_object('transcript_id', v_id, 'version', v_latest + 1, 'sha256', v_draft.sha256, 'message_id', v_msg,
                        'superseded_transcript_id', v_old.transcript_id));
   return jsonb_build_object('transcript_id', v_id, 'version', v_latest + 1, 'message_id', v_msg);
@@ -234,7 +236,7 @@ begin
   values (p_case_id, v_case.business_id, v_latest + 1, 'DRAFT', p_transcript, encode(sha256(convert_to(p_transcript::text, 'UTF8')), 'hex'), p_based_on_version,
           p_job_id, format('Rebuilt from the stored readings in the order chosen by the founder: %s', array_to_string(p_order, ', ')), p_requested_by)
   returning id into v_id;
-  perform private.audit('TRANSCRIPT_REORDERED', p_case_id, v_case.business_id, 'FOUNDER', 'Screenshot order changed; transcript rebuilt without a new reading',
+  perform private.audit('TRANSCRIPT_REORDERED', p_case_id, v_case.business_id, 'FOUNDER', null,
     jsonb_build_object('transcript_id', v_id, 'version', v_latest + 1, 'job_id', p_job_id, 'requested_by', p_requested_by,
                        'upload_order', to_jsonb(v_positions), 'from_order', coalesce(v_previous, to_jsonb(v_positions)), 'to_order', to_jsonb(p_order)));
   return jsonb_build_object('transcript_id', v_id, 'version', v_latest + 1);
@@ -273,3 +275,22 @@ create policy case_transcripts_select on public.case_transcripts for select to a
 drop policy if exists case_transcript_heads_select on public.case_transcript_heads;
 create policy case_transcript_heads_select on public.case_transcript_heads for select to authenticated
   using ((select private.is_founder()));
+
+-- the business's case timeline: internal transcript steps are founder-side work and never shown to the business
+create or replace function public.client_get_case(p_case_id uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_result jsonb;
+begin
+  select to_jsonb(v) || jsonb_build_object('history', coalesce((
+      select jsonb_agg(jsonb_build_object('at', a.at, 'label', a.client_label) order by a.at, a.id)
+      from public.audit_log a where a.case_id = v.id and a.client_label is not null
+        and a.action not in ('TRANSCRIPT_DRAFTED', 'TRANSCRIPT_VERSION_SAVED', 'TRANSCRIPT_REORDERED', 'TRANSCRIPT_CONFIRMED')), '[]'::jsonb))
+    into v_result
+  from public.client_list_cases() v
+  where v.id = p_case_id;
+  if v_result is null then
+    perform private.fail('NOT_FOUND', 'case not found');
+  end if;
+  return v_result;
+end $$;

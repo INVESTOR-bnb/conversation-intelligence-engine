@@ -289,6 +289,16 @@ select tests.ok(:'rendered' like '%[4] UNCLEAR SPEAKER · 09:08 · "Ok"%', 'a "n
 select tests.ok((select actor_role = 'FOUNDER' from public.audit_log where action = 'TRANSCRIPT_CONFIRMED' and case_id = :'c' order by at desc limit 1), 'the confirmation is audited as the founder''s');
 select tests.login(tests.founder());
 select tests.throws(format('select public.client_confirm_transcript(%L, 3, %L)', :'c', :'v3'::jsonb ->> 'sha256'), '^STALE_VERSION', 'a double tap cannot confirm twice');
+-- the business never receives the confirmed transcript or the internal steps (Stage 3A-1): only its own case status
+select tests.login(tests.client_a());
+select tests.is((select count(*)::int from public.case_messages where case_id = :'c'), 0, 'the confirmed transcript message is not readable by the business (RLS, founder only)');
+select public.client_get_case(:'c') as cg \gset
+select tests.ok(position('still available' in :'cg') = 0 and position('Site Plan' in :'cg') = 0 and position('CONFIRMED_TRANSCRIPT' in :'cg') = 0,
+  'the business case view contains none of the transcript text');
+select tests.ok(not exists (select 1 from jsonb_array_elements(:'cg'::jsonb -> 'history') h where h ->> 'label' ilike '%transcript%'),
+  'the business timeline shows no transcript step (drafted, edited, confirmed)');
+select tests.ok(not exists (select 1 from public.client_list_cases() l where l.id = :'c' and (l.approved_message is not null or l.classification is not null)),
+  'nothing of the analysis reaches the business before the founder approves a suggestion');
 select tests.as_owner();
 select tests.throws(format($q$insert into public.case_messages (case_id, business_id, kind, body, origin) values (%L, %L, 'PASTED_CONVERSATION', 'x', 'CONFIRMED_TRANSCRIPT')$q$, :'c', tests.biz_a()),
   'case_messages_transcript_origin', 'a transcript message without its confirmed version is impossible');
