@@ -21,7 +21,7 @@ P=("$PGBIN/psql" -h "$WORK" -p "$PORT" -U postgres -X -q -v ON_ERROR_STOP=1)
 "${P[@]}" -d postgres -c "create database base" >/dev/null
 load() { "${P[@]}" -d base < "$1" >/dev/null || { echo "failed: $1"; exit 1; }; }
 load "$HERE/tests/local/00_supabase_emulation.sql"
-for f in "$HERE"/migrations/*.sql; do case "$f" in *20261202120000_stage3a*) continue;; esac; load "$f"; done
+for f in "$HERE"/migrations/*.sql; do case "$f" in *_stage3a_*|*_stage3a1_*) continue;; esac; load "$f"; done
 load "$HERE/tests/local/01_test_helpers.sql"
 "${P[@]}" -d base >/dev/null <<'SQL'
 select tests.seed();
