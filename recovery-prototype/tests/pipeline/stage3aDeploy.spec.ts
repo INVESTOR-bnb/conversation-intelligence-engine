@@ -41,8 +41,13 @@ test.beforeAll(async () => {
   mgmt = createServer((req, res) => {
     let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => {
       const send = (s: number, j: unknown) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
-      if (req.url !== `/v1/projects/${REF}/database/query` || req.method !== 'POST') return send(404, { message: 'not found' });
       const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
+      if (req.method === 'GET' && (req.url === `/v1/projects/${REF}/functions` || req.url === `/v1/projects/${REF}`)) { // read-only token diagnostic
+        if (token !== DEPLOY) return send(401, { message: 'Unauthorized' });
+        if (process.env.FAKE_MGMT_DENY_FUNCTIONS === '1' && req.url.endsWith('/functions')) return send(403, { message: 'Your account does not have the necessary privileges to access this endpoint.' });
+        return send(200, req.url.endsWith('/functions') ? [] : { ref: REF, status: 'ACTIVE_HEALTHY' });
+      }
+      if (req.url !== `/v1/projects/${REF}/database/query` || req.method !== 'POST') return send(404, { message: 'not found' });
       if (token !== READ && token !== DEPLOY) return send(401, { message: 'Unauthorized' });
       const { query } = JSON.parse(body) as { query: string };
       const injected = hook?.(query, token);
@@ -175,11 +180,36 @@ test('gates: wrong file hash, a missing approved business, equal tokens, a wrong
   }
 });
 
-test('gates: a deployment token without the functions permission is refused before any change', async () => {
+test('gates: a deployment token without the functions permission is refused before any change, with the CLI\'s actual error (redacted)', async () => {
   const r = await deploy({ fail: 'list' });
   stoppedAt(r, 'gates');
-  expect(r.out).toContain("cannot list the project's functions");
+  expect(r.out).toContain("cannot list the project's functions (supabase functions list: unexpected list functions status 403:");
+  expect(r.out).toContain('does not have the necessary privileges');
+  expect(r.out).not.toContain('Try rerunning the command with --debug'); // the generic hint no longer hides the error
+  expect(r.out).toContain('[REDACTED]');
   expect(writes).toEqual([]);
+});
+
+test('read-only token diagnostic: database probe, Management API functions and project requests, CLI list — nothing written, no token printed', async () => {
+  const fp = FINGERPRINT();
+  let r = await deploy({ cmd: 'diagnose-token' });
+  expect(r.code, r.out).toBe(0);
+  expect(r.out).toContain('database query (select 1): ok');
+  expect(r.out).toContain(`GET /v1/projects/${REF}/functions (what "functions list" needs): HTTP 200`);
+  expect(r.out).toContain(`GET /v1/projects/${REF} (project metadata`);
+  expect(r.out).toContain('supabase functions list: ok (0 function(s))');
+  expect(r.out).toContain(`CLI requests made: GET: https://api.supabase.com/v1/projects/${REF}/functions`);
+  expect(r.out).toContain('RESULT: TOKEN-DIAGNOSTIC DONE (nothing was changed)');
+  expect(writes).toEqual([]); expect(r.cli.deployed).toEqual({});
+  // the CLI and the API agree when the token lacks the functions permission
+  process.env.FAKE_MGMT_DENY_FUNCTIONS = '1';
+  r = await deploy({ cmd: 'diagnose-token', fail: 'list' });
+  delete process.env.FAKE_MGMT_DENY_FUNCTIONS;
+  expect(r.out).toContain('(what "functions list" needs): HTTP 403 — Your account does not have the necessary privileges');
+  expect(r.out).toContain('supabase functions list: unexpected list functions status 403');
+  for (const x of [r.out]) { expect(x).not.toContain(READ); expect(x).not.toContain(DEPLOY); }
+  expect(writes).toEqual([]);
+  expect(FINGERPRINT()).toBe(fp); expect(analysisOn()).toBe(true); expect(installed()).toBe(false);
 });
 
 test('quiet-start: a running analysis or an unsettled reservation stops the deployment before any change', async () => {

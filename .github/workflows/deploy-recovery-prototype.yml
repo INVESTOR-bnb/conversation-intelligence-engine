@@ -68,7 +68,7 @@ on:
         type: choice
         required: true
         default: frontend
-        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark, paid-vision-validation, paid-stage3a-preflight, paid-stage3a-deploy, paid-stage3a-deploy-resume, paid-stage3a-smoke]
+        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark, paid-vision-validation, paid-stage3a-preflight, paid-stage3a-deploy, paid-stage3a-deploy-resume, paid-stage3a-smoke, paid-stage3a-token-diagnose]
       expected_sha:
         description: Paid targets only — the full 40-character commit hash this run must execute
         type: string
@@ -394,10 +394,12 @@ jobs:
             [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ] || { echo "::error::Missing the temporary secret SUPABASE_DEPLOY_TOKEN in environment staging-paid (deployment window only)"; fail=1; }
             # one deployment window: the smoke tests run in the same job right after a verified deployment
             [ "$HAS_SMOKE_ACCOUNTS" = "true" ] || { echo "::error::Missing the temporary SMOKE_* account secrets in environment staging-paid (the smoke tests run right after the deployment)"; fail=1; }
+          elif [ "$TARGET" = paid-stage3a-token-diagnose ]; then
+            [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ] || { echo "::error::Missing the temporary secret SUPABASE_DEPLOY_TOKEN in environment staging-paid (the diagnostic checks that token)"; fail=1; }
           elif [ "$TARGET" = paid-stage3a-smoke ]; then
             [ "$HAS_SMOKE_ACCOUNTS" = "true" ] || { echo "::error::Missing the temporary SMOKE_* account secrets in environment staging-paid"; fail=1; }
           fi
-          if [ "$TARGET" != paid-stage3a-deploy ] && [ "$TARGET" != paid-stage3a-deploy-resume ] && [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ]; then
+          if [ "$TARGET" != paid-stage3a-deploy ] && [ "$TARGET" != paid-stage3a-deploy-resume ] && [ "$TARGET" != paid-stage3a-token-diagnose ] && [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ]; then
             echo "::warning::SUPABASE_DEPLOY_TOKEN still exists: delete it from staging-paid and revoke it in Supabase (it is only for the Stage 3A deployment window)"
           fi
           case "$TARGET" in paid-activate|paid-vision-*) [ "$HAS_KIMI_API_KEY" = "true" ] || { echo "::error::Missing secret KIMI_API_KEY in environment staging-paid"; fail=1; } ;; esac
@@ -478,6 +480,15 @@ jobs:
         run: |
           if [ "$TARGET" = paid-stage3a-deploy-resume ]; then node supabase/scripts/stage3a-deploy.mjs resume; else node supabase/scripts/stage3a-deploy.mjs run; fi
 
+      # READ-ONLY: GET requests and select 1 with the deployment token, CLI "functions list" vs the Management API
+      - name: Stage 3A deployment token diagnostic (read-only)
+        if: inputs.target == 'paid-stage3a-token-diagnose'
+        timeout-minutes: 10
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}
+        run: node supabase/scripts/stage3a-deploy.mjs diagnose-token
+
       - name: Stage 3A deployment stopped — keep spending off and show the recovery procedure
         # best effort only: a terminated runner runs no step at all (spending is already off by construction; the
         # independent stop is the "RRE emergency stop" snippet in the Supabase SQL Editor)
@@ -505,7 +516,7 @@ jobs:
         run: node supabase/scripts/stage3a-smoke.mjs
 
       - name: Run the chosen paid-staging action
-        if: ${{ !startsWith(inputs.target, 'paid-vision-') && !startsWith(inputs.target, 'paid-stage3a-deploy') && inputs.target != 'paid-stage3a-smoke' }}
+        if: ${{ !startsWith(inputs.target, 'paid-vision-') && !startsWith(inputs.target, 'paid-stage3a-deploy') && inputs.target != 'paid-stage3a-smoke' && inputs.target != 'paid-stage3a-token-diagnose' }}
         env:
           TARGET: ${{ inputs.target }}
           RRE_SNAPSHOT_FILE: ${{ runner.temp }}/rre-before-function-deploy.json

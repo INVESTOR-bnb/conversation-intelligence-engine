@@ -35,7 +35,7 @@ test('manual only: no push, pull request, fork, schedule or other trigger; read-
   expect(FILE).toMatch(/^permissions:\n {2}contents: read$/m);
   expect(FILE).not.toMatch(/:\s*write\b/);
   for (const job of [GATE, JOB]) expect(job).toMatch(/\n {4}permissions:\n {6}contents: read\n/);
-  expect(FILE).toContain('options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark, paid-vision-validation, paid-stage3a-preflight, paid-stage3a-deploy, paid-stage3a-deploy-resume, paid-stage3a-smoke]');
+  expect(FILE).toContain('options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark, paid-vision-validation, paid-stage3a-preflight, paid-stage3a-deploy, paid-stage3a-deploy-resume, paid-stage3a-smoke, paid-stage3a-token-diagnose]');
   expect(FILE).toMatch(/expected_sha:\n {8}description: [^\n]+\n {8}type: string\n/);
 });
 
@@ -70,6 +70,8 @@ test('the gate job has no environment and no secret; secrets exist only in the p
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // analyses started during the vision harness (read-only)
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // Stage 3A deployment: every check (read-only)
     'SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}', //  … the writes and function deployments (temporary token)
+    'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // Stage 3A token diagnostic (read-only: GET and select 1)
+    'SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}',
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // Stage 3A failure step: re-confirm spending off (read-only)
     'SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}', //  … and switch it off again if needed
     'RRE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}', // Stage 3A smoke: the PUBLIC key, three synthetic accounts
@@ -189,6 +191,6 @@ test('paid-vision-* targets run only the isolated harness: Kimi key only, synthe
   expect(v).toMatch(/paid-vision-capability\) mode=capability ;;\n\s+paid-vision-benchmark\) mode=benchmark ;;\n\s+paid-vision-validation\) node validation\/real-android-v1\/run-validation\.mjs; exit \$\? ;;\n\s+\*\) echo "::error::unknown target"; exit 1 ;;/);
   expect(v).toContain('node benchmarks/screenshot-extraction/kimi-harness.mjs "$mode"');
   const main = steps.find((x) => x.startsWith('Run the chosen paid-staging action'))!;
-  expect(main).toContain("if: ${{ !startsWith(inputs.target, 'paid-vision-') && !startsWith(inputs.target, 'paid-stage3a-deploy') && inputs.target != 'paid-stage3a-smoke' }}");
+  expect(main).toContain("if: ${{ !startsWith(inputs.target, 'paid-vision-') && !startsWith(inputs.target, 'paid-stage3a-deploy') && inputs.target != 'paid-stage3a-smoke' && inputs.target != 'paid-stage3a-token-diagnose' }}");
   expect(GATE).toContain('tests/unit/kimiVisionHarness.spec.ts tests/unit/screenshotBenchmark.spec.ts tests/unit/syntheticFixtures.spec.ts tests/unit/fixtureValidation.spec.ts tests/unit/stage3aDeployAutomation.spec.ts tests/unit/emergencyStop.spec.ts');
 });

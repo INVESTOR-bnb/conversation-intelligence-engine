@@ -234,6 +234,22 @@ The absolute ceiling, at the largest estimate the database accepts (6200; larger
 
 Expected actual cost, from run 71: about USD 0.03 per image.
 
+## Deployment token diagnostic (`paid-stage3a-token-diagnose`, read-only)
+
+Added after run #83 stopped at the gates with only the CLI's generic hint ("Try rerunning the command with --debug").
+The gates now print the CLI's **actual** error (last meaningful lines, every token, key, JWT and authorization value
+redacted). The diagnostic makes, with the deployment token, only: `select 1`; Management API `GET
+/v1/projects/<ref>/functions` (what `functions list` needs); `GET /v1/projects/<ref>` (project metadata); and the CLI's
+`functions list --debug`, listing the requests the CLI made. Nothing is changed, deployed or paid.
+
+Offline trace of the pinned CLI 2.117.0 (against a local stand-in): `functions list` sends `GET …/functions`, then
+`GET …/projects/<ref>`; a refusal of the project metadata does **not** fail the list; a refusal of `…/functions` fails
+it with `unexpected list functions status <code>: <body>`. `functions deploy --use-api` sends `POST …/functions/deploy`
+(plus the same metadata request). So no extra project permission is needed by the CLI for these two commands.
+
+**Reading the result:** API `…/functions` refused too → the token itself lacks access (a Supabase-side scope issue);
+API allowed but the CLI refused → a CLI incompatibility. Either way the next decision is evidence-based.
+
 ## Remaining risks
 
 1. **Token scope cannot be checked by the workflow.** You confirm the project scope and permissions on the Supabase screen. The run proves only that the token reaches this project's database and functions.

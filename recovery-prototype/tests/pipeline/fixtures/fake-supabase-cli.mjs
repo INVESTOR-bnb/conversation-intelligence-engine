@@ -20,7 +20,13 @@ if (args[0] === 'init') {
   mkdirSync(join(wd, 'supabase'), { recursive: true }); writeFileSync(join(wd, 'supabase', 'config.toml'), 'project_id = "x"\n'); process.exit(0);
 }
 if (args[0] === 'functions' && args[1] === 'list') {
-  if (fail === 'list') { console.error('Forbidden: functions'); process.exit(1); }
+  // the real CLI 2.117.0 (traced offline): GET …/functions, then GET …/projects/<ref>; on a refusal it prints the API
+  // status and body, then a generic hint line
+  if (args.includes('--debug')) console.error('2026/12/01 00:00:00 HTTP GET: https://api.supabase.com/v1/projects/aqwdwswpmbnzmkvyuqil/functions');
+  if (fail === 'list') {
+    console.error(`unexpected list functions status 403: {"message":"Your account does not have the necessary privileges to access this endpoint."} (token ${process.env.SUPABASE_ACCESS_TOKEN}, Authorization: Bearer ${process.env.SUPABASE_ACCESS_TOKEN})`);
+    console.error('Try rerunning the command with --debug to troubleshoot the error.'); process.exit(1);
+  }
   console.log(JSON.stringify(Object.entries(s.deployed).map(([slug, version]) => ({ slug, name: slug, version,
     status: fail === `inactive:${slug}` ? 'INACTIVE' : 'ACTIVE', verify_jwt: fail !== `nojwt:${slug}` }))));
   process.exit(0);

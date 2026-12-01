@@ -47,10 +47,13 @@ test('every step has an exact recovery procedure; nothing in it rolls back or de
   }
 });
 
-test('workflow: the temporary deployment token reaches only the two deployment steps; no provider key is given to them', () => {
+test('workflow: the temporary deployment token reaches only the two deployment steps and the read-only diagnostic; no provider key is given to them', () => {
   const withDeployToken = steps.filter((x) => x.includes('secrets.SUPABASE_DEPLOY_TOKEN }}'));
   expect(withDeployToken.map((x) => x.split('\n')[0])).toEqual(['Stage 3A controlled deployment (stops at the first failed gate)',
-    'Stage 3A deployment stopped — keep spending off and show the recovery procedure']);
+    'Stage 3A deployment token diagnostic (read-only)', 'Stage 3A deployment stopped — keep spending off and show the recovery procedure']);
+  const diag = withDeployToken[1];
+  expect(diag).toContain("if: inputs.target == 'paid-stage3a-token-diagnose'");
+  expect(diag).toContain('run: node supabase/scripts/stage3a-deploy.mjs diagnose-token');
   for (const x of withDeployToken) expect(x).not.toContain('KIMI_API_KEY');
   const run = withDeployToken[0];
   expect(run).toContain("if: inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume'");
@@ -58,7 +61,7 @@ test('workflow: the temporary deployment token reaches only the two deployment s
   expect(run).toContain('CONFIRM_SYNTHETIC_BUSINESS: ${{ inputs.confirm_synthetic_business }}');
   expect(run).toContain('SANDBOX_MEMBER_USER_ID: ${{ inputs.sandbox_member_user_id }}');
   expect(run).toContain('node supabase/scripts/stage3a-deploy.mjs resume; else node supabase/scripts/stage3a-deploy.mjs run; fi');
-  expect(withDeployToken[1]).toContain("if: (failure() || cancelled()) && (inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume')");
+  expect(withDeployToken[2]).toContain("if: (failure() || cancelled()) && (inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume')");
   const chosen = steps.find((x) => x.startsWith('Run the chosen paid-staging action'))!;
   expect(chosen).toContain("!startsWith(inputs.target, 'paid-stage3a-deploy')");
   const smoke = steps.find((x) => x.startsWith('Stage 3A smoke tests'))!;

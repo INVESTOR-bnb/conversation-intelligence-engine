@@ -80,7 +80,16 @@ async function extractionState(token) {
 
 class Stop extends Error {}
 const secrets = [];
-const redact = (s) => { let t = String(s); for (const v of secrets) if (v) t = t.split(v).join('[REDACTED]'); return t; };
+const redact = (s) => {
+  let t = String(s); for (const v of secrets) if (v) t = t.split(v).join('[REDACTED]');
+  // defence in depth: any token-, key- or header-shaped value, even one not in the list above
+  return t.replace(/\bsbp_[A-Za-z0-9_]{8,}/g, 'sbp_[REDACTED]').replace(/\bsb_(secret|publishable)_[A-Za-z0-9_-]{8,}/g, 'sb_$1_[REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, 'sk-[REDACTED]').replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_.-]+/g, '[JWT REDACTED]')
+    .replace(/(authorization|apikey)(["']?\s*[:=]\s*["']?)(bearer\s+)?[^\s"',}]+/gi, '$1$2[REDACTED]');
+};
+/** The CLI's actual error (redacted): its last meaningful lines, without the generic "rerun with --debug" hint. */
+export const cliError = (stderr) => redact(stderr).split('\n').map((l) => l.trim())
+  .filter((l) => l && !/^Try rerunning the command with --debug/.test(l) && !/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d HTTP [A-Z]+:/.test(l)).slice(-3).join(' | ').slice(0, 600) || 'no error output';
 const out = (s) => console.log(redact(s));
 const sha = (p) => createHash('sha256').update(readFileSync(join(APP, p))).digest('hex');
 const progress = (p) => { try { writeFileSync(PROGRESS, JSON.stringify(p)); } catch { /* best effort */ } };
@@ -111,7 +120,7 @@ async function read(token, tag, q) {
 function cli(token, args, workdir) {
   const r = spawnSync(CLI[0], [...CLI.slice(1), ...args, '--project-ref', REF, '--workdir', workdir],
     { env: { ...process.env, SUPABASE_ACCESS_TOKEN: token, SUPABASE_DEPLOY_TOKEN: '' }, encoding: 'utf8', timeout: 600_000 });
-  return { ok: r.status === 0, stdout: r.stdout ?? '', stderr: redact(r.stderr ?? '').slice(-400) };
+  return { ok: r.status === 0, stdout: r.stdout ?? '', stderr: redact(r.stderr ?? '').slice(-2000) };
 }
 const pass = (s) => { out(`PASS  ${s}`); summary(`PASS  ${s}`); };
 
@@ -190,7 +199,7 @@ export async function run(env = process.env, mode = 'deploy') {
       work = mkdtempSync(join(tmpdir(), 'rre-3a-fn-'));
       const init = cli(deployToken, ['init'], work);
       const list = init.ok ? cli(deployToken, ['functions', 'list', '-o', 'json'], work) : init;
-      if (!list.ok) throw new Stop(`the deployment token cannot list the project's functions (${list.stderr.trim().split('\n').pop() ?? ''})`);
+      if (!list.ok) throw new Stop(`the deployment token cannot list the project's functions (${init.ok ? 'supabase functions list' : 'supabase init'}: ${cliError(list.stderr)})`);
       pass('the deployment token reaches this project for database queries and functions (read-only probes, nothing changed)');
     });
     await step('quiet-start', () => quiet(readToken, 'start'));
@@ -227,7 +236,7 @@ export async function run(env = process.env, mode = 'deploy') {
       await step(`fn:${f}`, async () => {
         await quiet(readToken, `before ${f}`);
         const d = cli(deployToken, ['functions', 'deploy', f, '--use-api'], work);
-        if (!d.ok) throw new Stop(`deploying ${f} failed (${d.stderr.trim().split('\n').pop() ?? ''})`);
+        if (!d.ok) throw new Stop(`deploying ${f} failed (${cliError(d.stderr)})`);
         const l = cli(deployToken, ['functions', 'list', '-o', 'json'], work);
         let entry = null; try { entry = (JSON.parse(l.stdout) ?? []).find((x) => x?.slug === f || x?.name === f); } catch { /* below */ }
         if (!l.ok || !entry || String(entry.status).toUpperCase() !== 'ACTIVE' || entry.verify_jwt !== true) throw new Stop(`${f} is not listed ACTIVE with the JWT check on`);
@@ -297,8 +306,46 @@ export async function afterFailure(at, env = process.env) {
   summary(`RECOVERY (${at}): ${RECOVERY[at] ?? RECOVERY.gates}`);
 }
 
+/**
+ * READ-ONLY token diagnostic (workflow target paid-stage3a-token-diagnose): the same deployment-token calls the gates
+ * make, side by side with the equivalent Management API requests, so a CLI failure can be told apart from a token
+ * permission. GET requests and `select 1` only; nothing is changed, nothing is deployed, no provider is called.
+ */
+export async function diagnoseToken(env = process.env) {
+  const readToken = env.SUPABASE_ACCESS_TOKEN ?? ''; const deployToken = env.SUPABASE_DEPLOY_TOKEN ?? '';
+  secrets.push(readToken, deployToken);
+  out(`== Deployment token diagnostic for ${REF} (read-only: GET requests and select 1 only)`);
+  out(`INFO  token shapes: read-only ${TOKEN_RE.test(readToken) ? 'ok' : 'NOT a Supabase access token'}, deployment ${TOKEN_RE.test(deployToken) ? 'ok' : 'NOT a Supabase access token'}, ${readToken && readToken === deployToken ? 'SAME token (wrong)' : 'different'}`);
+  const api = async (path) => {
+    try {
+      const r = await fetch(`${MGMT}${path}`, { redirect: 'error', signal: AbortSignal.timeout(60_000), headers: { authorization: `Bearer ${deployToken}` } });
+      const text = await r.text(); let msg = ''; try { const j = JSON.parse(text); msg = Array.isArray(j) ? `${j.length} item(s)` : String(j?.message ?? j?.error ?? 'ok'); } catch { msg = text.slice(0, 200); }
+      return `HTTP ${r.status} — ${redact(msg).slice(0, 300)}`;
+    } catch (e) { return `unreachable (${e?.name ?? 'error'})`; }
+  };
+  let probe = 'failed';
+  try { const rows = await mgmt(deployToken, '/* rre:deploy-token-probe */ select 1 as ok', 'deploy-token-probe'); probe = rows?.[0]?.ok === 1 ? 'ok' : 'unexpected answer'; } catch (e) { probe = e instanceof Stop ? e.message : 'error'; }
+  out(`INFO  [deploy token] database query (select 1): ${probe}`);
+  out(`INFO  [deploy token] Management API GET /v1/projects/${REF}/functions (what "functions list" needs): ${await api(`/v1/projects/${REF}/functions`)}`);
+  out(`INFO  [deploy token] Management API GET /v1/projects/${REF} (project metadata; the CLI also requests it, a refusal there does not fail the list): ${await api(`/v1/projects/${REF}`)}`);
+  const work = mkdtempSync(join(tmpdir(), 'rre-3a-diag-'));
+  try {
+    const init = cli(deployToken, ['init'], work);
+    out(`INFO  [deploy token] supabase init (local files only): ${init.ok ? 'ok' : cliError(init.stderr)}`);
+    const list = init.ok ? cli(deployToken, ['functions', 'list', '-o', 'json', '--debug'], work) : null;
+    if (list) {
+      const calls = redact(list.stderr).split('\n').filter((l) => /HTTP (GET|POST|PATCH|PUT|DELETE):/.test(l)).map((l) => l.replace(/^.*HTTP /, '')).join(', ');
+      out(`INFO  [deploy token] supabase functions list: ${list.ok ? `ok (${(() => { try { return JSON.parse(list.stdout).length; } catch { return '?'; } })()} function(s))` : cliError(list.stderr)}`);
+      out(`INFO  [deploy token] CLI requests made: ${calls || 'none logged'}`);
+    }
+  } finally { try { rmSync(work, { recursive: true, force: true }); } catch { /* temp dir */ } }
+  out('RESULT: TOKEN-DIAGNOSTIC DONE (nothing was changed)');
+  return 0;
+}
+
 async function main() {
   const cmd = process.argv[2];
+  if (cmd === 'diagnose-token') return diagnoseToken();
   if (cmd === 'run') return run();
   if (cmd === 'resume') return run(process.env, 'resume');
   if (cmd === 'on-failure') {
@@ -307,7 +354,7 @@ async function main() {
     await afterFailure(p?.step ?? 'gates');
     return 1;
   }
-  console.error('usage: stage3a-deploy.mjs run | resume | on-failure');
+  console.error('usage: stage3a-deploy.mjs run | resume | on-failure | diagnose-token');
   return 2;
 }
 if (import.meta.url === `file://${process.argv[1]}`) process.exitCode = await main();
