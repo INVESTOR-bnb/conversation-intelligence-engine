@@ -85,19 +85,19 @@ select pg_temp.shot_case('HARD-2') as c2 \gset
 insert into public.case_transcripts (case_id, business_id, version, status_at_creation, transcript, sha256)
 select :'c2', tests.biz_a(), 1, 'DRAFT', t, encode(sha256(convert_to(t::text, 'UTF8')), 'hex')
 from (select '{"schema":"rre-transcript/1","messages":[{"seq":1,"speaker":"PROSPECT","kind":"TEXT","text":"Is it available?","flags":[]}]}'::jsonb t) x;
-select tests.login(tests.client_a());
+select tests.login(tests.founder());
 select public.client_confirm_transcript(:'c2', 1, (select sha256 from public.case_transcripts where case_id = :'c2' and version = 1));
 select tests.login(tests.founder());
 select public.founder_start_analysis(:'c2') as an \gset
 select tests.as_owner();
 select tests.is(pg_temp.svc(format('select public.internal_analysis_evidence_current(%L)', :'an')) ->> 'current', 'true', 'fresh: current');
 select tests.throws(format('select public.internal_analysis_evidence_current(%L)', :'an'), 'service role required', 'the freshness check is service-only');
--- the business re-confirms while the analysis runs (state check bypassed as a privileged actor could)
+-- the founder re-confirms while the analysis runs (state check bypassed as a privileged actor could)
 update public.cases set workflow_state = 'SUBMITTED' where id = :'c2';
 insert into public.case_transcripts (case_id, business_id, version, status_at_creation, transcript, sha256)
 select :'c2', tests.biz_a(), 3, 'DRAFT', t, encode(sha256(convert_to(t::text, 'UTF8')), 'hex')
 from (select '{"schema":"rre-transcript/1","messages":[{"seq":1,"speaker":"PROSPECT","kind":"TEXT","text":"Is it still available?","flags":[]}]}'::jsonb t) x;
-select tests.login(tests.client_a());
+select tests.login(tests.founder());
 select public.client_confirm_transcript(:'c2', 3, (select sha256 from public.case_transcripts where case_id = :'c2' and version = 3));
 select tests.as_owner();
 update public.cases set workflow_state = 'ANALYZING' where id = :'c2';
@@ -117,7 +117,7 @@ select tests.is(private.purge_expired_raw_answers(true) ->> 'eligible', '0', 'ca
 insert into public.case_transcripts (case_id, business_id, version, status_at_creation, transcript, sha256)
 select :'c', tests.biz_a(), 1, 'DRAFT', t, encode(sha256(convert_to(t::text, 'UTF8')), 'hex')
 from (select '{"schema":"rre-transcript/1","messages":[{"seq":1,"speaker":"PROSPECT","kind":"TEXT","text":"Hello","flags":[]}]}'::jsonb t) x;
-select tests.login(tests.client_a());
+select tests.login(tests.founder());
 select public.client_confirm_transcript(:'c', 1, (select sha256 from public.case_transcripts where case_id = :'c' and version = 1));
 select tests.as_owner();
 select tests.is(private.purge_expired_raw_answers(true) ->> 'eligible', '0', 'confirmed today: kept for 30 days');

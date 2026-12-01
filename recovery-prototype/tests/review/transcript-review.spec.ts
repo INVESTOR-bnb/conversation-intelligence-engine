@@ -19,8 +19,10 @@ const B = fileURLToPath(new URL('../../benchmarks/screenshot-extraction/', impor
 const manifest = JSON.parse(readFileSync(`${V}fixtures-manifest.json`, 'utf8'));
 const RUN71 = readFileSync(`${V}results/val-fixtures-2026-11-30-1-run46492818332.jsonl`, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 const KIMI_KEY = `sk-TESTONLY${'r'.repeat(24)}`;
-const PASSWORD = 'review-synthetic-pass-123';
-const EMAIL = 'client-a@synthetic.test';
+// Stage 3A-1: the transcript review is the FOUNDER's (the business never sees the transcript)
+const PASSWORD = 'review-founder-pass-123';
+const EMAIL = 'founder-review@synthetic.test';
+let FOUNDER_OLD_EMAIL = '';
 
 // ---------------------------------------------------------------- provider mock: archived / synthetic answers by image hash
 const answers = new Map<string, string>();
@@ -39,6 +41,8 @@ const kimiCalls: string[] = [];
 test.beforeAll(async () => {
   sql('select tests.seed() where not exists (select 1 from public.founders)');
   await fake.start();
+  FOUNDER_OLD_EMAIL = one(`select email from auth.users where id = :'u'`, { u: FOUNDER })!;
+  sql(`update auth.users set email = :'e' where id = :'u'`, { e: EMAIL, u: FOUNDER });
   fake.passwords.set(EMAIL, PASSWORD);
   kimi = createServer((req, res) => {
     let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => {
@@ -58,7 +62,10 @@ test.beforeAll(async () => {
   await new Promise<void>((r) => kimi.listen(0, '127.0.0.1', () => r()));
   KIMI_URL = `http://127.0.0.1:${(kimi.address() as { port: number }).port}`;
 });
-test.afterAll(async () => { await fake.stop(); await new Promise((r) => kimi.close(r)); });
+test.afterAll(async () => {
+  sql(`update auth.users set email = :'e' where id = :'u'`, { e: FOUNDER_OLD_EMAIL, u: FOUNDER });
+  await fake.stop(); await new Promise((r) => kimi.close(r));
+});
 test.beforeEach(() => {
   enableTestSpending();
   sql(`update private.extraction_spend_config set enabled = true, monthly_allowance_usd = 5, per_business_daily_usd = 5 where id = 1`);
@@ -130,13 +137,13 @@ async function signIn(page: Page, caseId: string) {
   await page.getByLabel('Email').fill(EMAIL);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign In' }).click();
-  await page.waitForURL(/\/app\/client/);
-  await page.goto(`/app/client/case/${caseId}`);
-  await expect(page.getByText('Check the conversation from your screenshots')).toBeVisible();
+  await page.waitForURL(/\/app\/founder/);
+  await page.goto(`/app/founder/case/${caseId}`);
+  await expect(page.getByText('Check the transcript against the screenshots')).toBeVisible();
 }
 const card = (page: Page, text: string) => page.getByTestId(/^tr-msg-\d+$/).filter({ hasText: text });
 const blockers = (page: Page) => page.getByTestId('tr-blockers');
-const state = (c: string) => JSON.parse(one(`select public.client_transcript_state(:'c')`, { c }, { role: 'authenticated', sub: CLIENT_A })!);
+const state = (c: string) => JSON.parse(one(`select public.client_transcript_state(:'c')`, { c }, { role: 'authenticated', sub: FOUNDER })!);
 /** The browser session calls the confirmation RPC itself (what a modified or stale page could do): the database decides. */
 const confirmFromPage = (page: Page, c: string, version: number, sha: string) => page.evaluate(async ({ url, key, c, version, sha }) => {
   const token = JSON.parse(localStorage.getItem('rre-auth') ?? '{}').access_token;
@@ -155,7 +162,7 @@ test('choose the correct reading of a conflicting amount, genuine "Ok" kept, ref
   await expect(dep.getByTestId(/^tr-readings-/)).toContainText('Screenshot 1: “Then pay a deposit of ₦10m this week”');
   await expect(dep.getByTestId(/^tr-readings-/)).toContainText('Screenshot 2: “Then pay a deposit of ₦1m this week”');
   await expect(blockers(page)).toContainText('1 possible duplicate or conflicting reading: decide each one.');
-  await page.getByLabel('I confirm this matches my screenshots.').check();
+  await page.getByLabel('I confirm this matches the screenshots.').check();
   await expect(page.getByRole('button', { name: 'Confirm transcript' })).toBeDisabled();
   // genuine repeats on one screenshot: both shown, no decision asked
   const oks = page.getByTestId(/^tr-msg-\d+$/).filter({ has: page.locator('.tr-text', { hasText: /^Ok$/ }) });
@@ -170,7 +177,7 @@ test('choose the correct reading of a conflicting amount, genuine "Ok" kept, ref
   await dep.getByRole('button', { name: 'Use this reading' }).first().click();
   await expect(blockers(page)).toHaveCount(0);
   await page.getByRole('button', { name: 'Confirm transcript' }).click();
-  await expect(page.getByText('Thank you — the transcript is confirmed.').or(page.getByText(/You confirmed this transcript/))).toBeVisible();
+  await expect(page.getByText('The transcript is confirmed.').or(page.getByText(/Transcript version \d+ is confirmed/)).first()).toBeVisible();
   const head = JSON.parse(one(`select jsonb_build_object('t', h.transcript_id, 'm', h.message_id, 'body', cm.body)::text from public.case_transcript_heads h join public.case_messages cm on cm.id = h.message_id where h.case_id = :'c'`, { c })!);
   expect(head.body).toContain('₦10m');
   expect(head.body).not.toContain('₦1m');
@@ -203,7 +210,7 @@ test('run-71 readings on a phone: keep one copy of each repeat, decisions surviv
   await expect(page.getByText('Changes saved.')).toBeVisible();
   // reopen: the saved decisions are still there
   await page.reload();
-  await expect(page.getByText('Check the conversation from your screenshots')).toBeVisible();
+  await expect(page.getByText('Check the transcript against the screenshots')).toBeVisible();
   await expect(card(page, 'Thank you Kemi')).toHaveCount(1);
   await expect(card(page, 'Thank you Kemi')).toContainText('Checked by you');
   await expect(blockers(page)).toContainText('2 possible duplicates or conflicting readings');
@@ -217,9 +224,9 @@ test('run-71 readings on a phone: keep one copy of each repeat, decisions surviv
   }
   await expect(card(page, 'Thanks for remembering')).toHaveCount(1); // the cut-off copy is gone, the full one kept
   await expect(blockers(page)).toHaveCount(0);
-  await page.getByLabel('I confirm this matches my screenshots.').check();
+  await page.getByLabel('I confirm this matches the screenshots.').check();
   await page.getByRole('button', { name: 'Confirm transcript' }).click();
-  await expect(page.getByText('Thank you — the transcript is confirmed.').or(page.getByText(/You confirmed this transcript/))).toBeVisible();
+  await expect(page.getByText('The transcript is confirmed.').or(page.getByText(/Transcript version \d+ is confirmed/)).first()).toBeVisible();
   const body = sql(`select cm.body from public.case_transcript_heads h join public.case_messages cm on cm.id = h.message_id where h.case_id = :'c'`, { c }).join('\n');
   expect(body).toContain('2:1 😄 Thanks for remembering');
   expect(body).not.toContain('😊 Thanks');
@@ -244,7 +251,7 @@ test('screenshots uploaded out of order: the evidence is shown, confirmation is 
   await signIn(page, c);
   await expect(page.getByTestId('tr-order-warning')).toContainText('Screenshot 2 seems to come before screenshot 1');
   await expect(blockers(page)).toContainText('The screenshots may be out of order');
-  await page.getByLabel('I confirm this matches my screenshots.').check();
+  await page.getByLabel('I confirm this matches the screenshots.').check();
   await expect(page.getByRole('button', { name: 'Confirm transcript' })).toBeDisabled();
   const refused = await confirmFromPage(page, c, before.version, before.sha256);
   expect(refused.body).toMatch(/VALIDATION: (resolve every possible duplicate|the screenshots may be out of order)/);
@@ -261,11 +268,11 @@ test('screenshots uploaded out of order: the evidence is shown, confirmation is 
   expect(kimiCalls.length).toBe(readingCalls); // rebuilt from the stored readings: no provider request
   expect(one(`select array_agg(position order by position)::text from public.case_screenshots where case_id = :'c'`, { c })).toBe('{1,2}');
   const audit = JSON.parse(one(`select details::text from public.audit_log where case_id = :'c' and action = 'TRANSCRIPT_REORDERED'`, { c })!);
-  expect(audit).toMatchObject({ upload_order: [1, 2], from_order: [1, 2], to_order: [2, 1], requested_by: CLIENT_A });
+  expect(audit).toMatchObject({ upload_order: [1, 2], from_order: [1, 2], to_order: [2, 1], requested_by: FOUNDER });
   expect(one(`select count(*) from public.case_transcripts where case_id = :'c'`, { c })).toBe('2'); // the first draft is kept
-  await page.getByLabel('I confirm this matches my screenshots.').check();
+  await page.getByLabel('I confirm this matches the screenshots.').check();
   await page.getByRole('button', { name: 'Confirm transcript' }).click();
-  await expect(page.getByText('Thank you — the transcript is confirmed.').or(page.getByText(/You confirmed this transcript/))).toBeVisible();
+  await expect(page.getByText('The transcript is confirmed.').or(page.getByText(/Transcript version \d+ is confirmed/)).first()).toBeVisible();
 });
 
 test('the business may also state that the order is right (an explicit, saved decision the database checks)', async ({ page }) => {
@@ -286,17 +293,17 @@ test('a correction confirmed after the first confirmation supersedes it: the ana
   const c = await readCase([s05img(0), s05img(1)]);
   await signIn(page, c);
   await card(page, 'Then pay a deposit').getByRole('button', { name: 'Use this reading' }).nth(1).click(); // first chose ₦1m …
-  await page.getByLabel('I confirm this matches my screenshots.').check();
+  await page.getByLabel('I confirm this matches the screenshots.').check();
   await page.getByRole('button', { name: 'Confirm transcript' }).click();
-  await expect(page.getByText('Thank you — the transcript is confirmed.').or(page.getByText(/You confirmed this transcript/))).toBeVisible();
+  await expect(page.getByText('The transcript is confirmed.').or(page.getByText(/Transcript version \d+ is confirmed/)).first()).toBeVisible();
   const first = one(`select message_id::text from public.case_transcript_heads where case_id = :'c'`, { c });
   // … then corrected it to ₦10m and confirmed again (the business's own server calls)
   const st = state(c).latest;
   const t = structuredClone(st.transcript);
   const dep = t.messages.find((x: { text: string }) => x.text.includes('deposit'));
   dep.original_text ??= dep.text; dep.text = 'Then pay a deposit of ₦10m this week';
-  const saved = JSON.parse(one(`select public.client_save_transcript_version(:'c', :'v', :'t', 'corrected the amount')`, { c, v: String(st.version), t: JSON.stringify(t) }, { role: 'authenticated', sub: CLIENT_A })!);
-  sql(`select public.client_confirm_transcript(:'c', :'v', :'s')`, { c, v: String(saved.version), s: saved.sha256 }, { role: 'authenticated', sub: CLIENT_A });
+  const saved = JSON.parse(one(`select public.client_save_transcript_version(:'c', :'v', :'t', 'corrected the amount')`, { c, v: String(st.version), t: JSON.stringify(t) }, { role: 'authenticated', sub: FOUNDER })!);
+  sql(`select public.client_confirm_transcript(:'c', :'v', :'s')`, { c, v: String(saved.version), s: saved.sha256 }, { role: 'authenticated', sub: FOUNDER });
   const head = one(`select message_id::text from public.case_transcript_heads where case_id = :'c'`, { c });
   expect(head).not.toBe(first);
   const a = await (await createAnalyzeCaseHandler({ env, fetch, log: (l) => logs.push(l) })(post('analyze-case', { case_id: c }, fake.tokenFor(FOUNDER)))).json() as { analysis_id: string };
@@ -313,10 +320,7 @@ test('a correction confirmed after the first confirmation supersedes it: the ana
 // background (run on 2 Dec 2026: the page sent 40 calls and stopped silently). The page must follow the job state.
 test('founder "Read screenshots" with the hosted 202 STARTED answer: the page follows the job to completion and says so (never silently)', async ({ page }) => {
   test.setTimeout(180_000);
-  const FOUNDER_EMAIL = 'founder-review@synthetic.test'; const FOUNDER_PASSWORD = 'review-founder-pass-123';
-  const oldEmail = one(`select email from auth.users where id = :'u'`, { u: FOUNDER })!;
-  sql(`update auth.users set email = :'e' where id = :'u'`, { e: FOUNDER_EMAIL, u: FOUNDER });
-  fake.passwords.set(FOUNDER_EMAIL, FOUNDER_PASSWORD);
+  const FOUNDER_EMAIL = EMAIL; const FOUNDER_PASSWORD = PASSWORD;
   const background: Promise<unknown>[] = [];
   FUNCTIONS['extract-screenshots'] = (r) => createExtractScreenshotsHandler({ env, fetch, log: (l) => logs.push(l), kimiBaseUrl: KIMI_URL,
     invocationId: () => `bg${++inv}-0000`, waitUntil: (p) => { background.push(p); } })(r);
@@ -346,16 +350,38 @@ test('founder "Read screenshots" with the hosted 202 STARTED answer: the page fo
     await expect(panel.getByText(/Reading the screenshots|Reading… \d of \d read/)).toBeVisible();
     // on completion the case page refreshes; the panel then states the result from the database
     await expect(page.getByTestId('founder-reading').getByText('Run 1: 2 of 2 read — complete.')).toBeVisible({ timeout: 150_000 });
-    await expect(page.getByTestId('founder-reading').getByText('Transcript version 1 is waiting for the business to confirm it.', { exact: false })).toBeVisible();
+    await expect(page.getByTestId('founder-reading').getByText('Transcript version 1 is waiting for your review and confirmation below.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Check the transcript against the screenshots')).toBeVisible(); // the review follows on the same founder page
     await Promise.allSettled(background);
-    const st = JSON.parse(one(`select public.client_transcript_state(:'c')`, { c }, { role: 'authenticated', sub: CLIENT_A })!);
+    const st = JSON.parse(one(`select public.client_transcript_state(:'c')`, { c }, { role: 'authenticated', sub: FOUNDER })!);
     expect(st.job.status).toBe('COMPLETE');
     expect(st.latest.version).toBe(1);
     // each image was sent exactly once, however many background calls overlapped
     expect(one(`select count(*) filter (where dispatched_at is not null) || '/' || count(*) from public.screenshot_extraction_images where case_id = :'c'`, { c })).toBe('2/2');
   } finally {
     delete FUNCTIONS['extract-screenshots'];
-    sql(`update auth.users set email = :'e' where id = :'u'`, { e: oldEmail, u: FOUNDER });
   }
+});
+
+// ---------------------------------------------------------------- 7. Stage 3A-1: the business never sees or confirms the transcript
+test('the business side shows no transcript, no review and no confirmation for a read screenshot case; the database refuses every review call', async ({ page }) => {
+  const c = await readCase(['P1', 'P2'].map(fixture));
+  const CLIENT_EMAIL = 'client-a@synthetic.test'; const CLIENT_PASSWORD = 'review-client-pass-123';
+  fake.passwords.set(CLIENT_EMAIL, CLIENT_PASSWORD);
+  await page.goto('/login');
+  await page.getByLabel('Email').fill(CLIENT_EMAIL);
+  await page.getByLabel('Password').fill(CLIENT_PASSWORD);
+  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.waitForURL(/\/app\/client/);
+  await page.goto(`/app/client/case/${c}`);
+  await expect(page.getByTestId('client-case')).toBeVisible();
+  for (const t of ['Check the transcript', 'Confirm transcript', 'Transcript from the screenshots', 'I confirm this matches']) await expect(page.getByText(t)).toHaveCount(0);
+  const asClient = { role: 'authenticated', sub: CLIENT_A } as const;
+  const refused = (q: string, vars: Record<string, string>) => { try { one(q, vars, asClient); return 'allowed'; } catch (e) { const m = String((e as { stderr?: unknown; message?: unknown }).stderr ?? '') + String((e as { message?: unknown }).message ?? e); return /\b(NOT_FOUND|FORBIDDEN|STALE_VERSION|INVALID_STATE)\b/.exec(m)?.[1] ?? 'error'; } };
+  expect(refused(`select public.client_transcript_state(:'c')`, { c })).toBe('NOT_FOUND');
+  expect(refused(`select public.client_confirm_transcript(:'c', 1, :'s')`, { c, s: state(c).latest.sha256 })).toBe('FORBIDDEN');
+  expect(refused(`select public.client_authorize_screenshot_view(:'c')`, { c })).toBe('NOT_FOUND');
+  expect(one(`select count(*) from public.case_transcripts where case_id = :'c'`, { c }, asClient)).toBe('0');
+  expect(await (await FUNCTIONS['screenshot-view'](new Request('http://fn/screenshot-view', { method: 'POST', headers: { authorization: `Bearer ${fake.tokenFor(CLIENT_A)}`, 'content-type': 'application/json' }, body: JSON.stringify({ case_id: c }) }))).status).toBe(404);
 });
 

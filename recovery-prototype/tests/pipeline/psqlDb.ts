@@ -151,7 +151,7 @@ export function confirmTranscript(caseId: string, messages: Record<string, unkno
        select c.id, c.business_id, :'v'::int, 'DRAFT', :'t'::jsonb, encode(sha256(convert_to((:'t'::jsonb)::text, 'UTF8')), 'hex'), 'fixture draft'
        from public.cases c where c.id = :'c'`, { c: caseId, t, v: String(v) });
   const sha = one(`select sha256 from public.case_transcripts where case_id = :'c' and version = :'v'::int`, { c: caseId, v: String(v) })!;
-  const r = JSON.parse(one(`select public.client_confirm_transcript(:'c', :'v'::int, :'s')`, { c: caseId, v: String(v), s: sha }, { role: 'authenticated', sub: CLIENT_A })!);
+  const r = JSON.parse(one(`select public.client_confirm_transcript(:'c', :'v'::int, :'s')`, { c: caseId, v: String(v), s: sha }, { role: 'authenticated', sub: FOUNDER })!);
   return { transcriptId: r.transcript_id, messageId: r.message_id, version: r.version,
     body: one(`select body from public.case_messages where id = :'m'`, { m: r.message_id })! };
 }

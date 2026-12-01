@@ -250,6 +250,21 @@ it with `unexpected list functions status <code>: <body>`. `functions deploy --u
 **Reading the result:** API `…/functions` refused too → the token itself lacks access (a Supabase-side scope issue);
 API allowed but the CLI refused → a CLI incompatibility. Either way the next decision is evidence-based.
 
+## Stage 3A-1 — founder-only transcript review (architectural correction, 2 Dec 2026)
+
+Screenshots are only another way to submit a conversation. The business submits, waits, and receives only the
+founder-approved suggestion. The extracted transcript, duplicate and conflict decisions, corrections, screenshot
+order, confirmation and screenshot viewing are the **founder's**, enforced in the database
+(`supabase/migrations/20261203120000_stage3a1_founder_review.sql`): the five review functions refuse business members
+(NOT_FOUND / FORBIDDEN), the rebuild requires the founder, and transcript rows are readable by the founder only. The
+deployed Edge Functions call these by the same names, so they need no redeployment. The review screen moved to the
+founder case page; the business case page shows only its usual status and the approved recommendation.
+
+**Deployment (needs approval):** Supabase → SQL Editor → paste `supabase/deploy/stage3a1_deploy.sql` → Run (one
+transaction; refuses unless Stage 3A is installed; self-check; no data, spending or prompt change). Then run
+`supabase/deploy/stage3a1_verify.sql`: every row PASS. Then the frontend-only workflow (target `frontend`).
+Existing jobs, checkpoints and transcript versions (HOSTED-P1-P4-001) are untouched.
+
 ## Remaining risks
 
 1. **Token scope cannot be checked by the workflow.** You confirm the project scope and permissions on the Supabase screen. The run proves only that the token reaches this project's database and functions.

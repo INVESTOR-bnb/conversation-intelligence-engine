@@ -90,3 +90,16 @@ test('no deployment SQL can switch spending on: a partial deployment is safe eve
   expect(mig).toContain('enabled boolean not null default false');
   expect(mig).toContain('monthly_allowance_usd numeric(10, 4) not null default 0');
 });
+
+test('Stage 3A-1 deployment file: contains the founder-only review migration verbatim, its sha256, a preflight and a self-check; changes no spending', () => {
+  const mig = readFileSync(app('supabase/migrations/20261203120000_stage3a1_founder_review.sql'), 'utf8');
+  const dep = readFileSync(app('supabase/deploy/stage3a1_deploy.sql'), 'utf8');
+  expect(dep).toContain(mig);
+  expect(dep).toContain(createHash('sha256').update(mig).digest('hex'));
+  expect(dep).toContain('DEPLOYMENT REFUSED (nothing changed): Stage 3A is not installed');
+  expect(dep).toContain('DEPLOYMENT ROLLED BACK (nothing changed)');
+  expect(dep.trimEnd().endsWith('-- END OF DEPLOYMENT FILE — if this line is missing, the copy is incomplete: do not run.')).toBe(true);
+  const code = dep.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
+  expect(code).not.toMatch(/spend_config|enabled\s*=|\b(delete|truncate|drop table)\b/i);
+  expect(mig).not.toMatch(/is_member\(/); // nothing in the review path is open to business members any more
+});

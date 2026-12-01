@@ -112,13 +112,15 @@ export async function smoke(env = process.env) {
     // ---- 5. transcript review and confirmation restrictions
     if (foreign) {
       check('the approved business cannot read another business\'s transcript state', (await rpc(A, 'client_transcript_state', { p_case_id: foreign.id })).code === 'NOT_FOUND');
-      check('the founder cannot confirm on the business\'s behalf', (await rpc(F, 'client_confirm_transcript', { p_case_id: foreign.id, p_version: 1, p_sha256: '0'.repeat(64) })).code === 'FORBIDDEN');
+      // Stage 3A-1: confirmation is the founder's; a version that was never reviewed is still refused
+      const fc = await rpc(F, 'client_confirm_transcript', { p_case_id: foreign.id, p_version: 1, p_sha256: '0'.repeat(64) });
+      check('the founder cannot confirm a transcript version that was not reviewed', !fc.ok && ['STALE_VERSION', 'INVALID_STATE', 'FORBIDDEN'].includes(fc.code), fc.code);
       check('the approved business cannot confirm another business\'s transcript', !(await rpc(A, 'client_confirm_transcript', { p_case_id: foreign.id, p_version: 1, p_sha256: '0'.repeat(64) })).ok);
       check('the approved business cannot reorder or rebuild it', [403, 404].includes(await fn(A, 'rebuild-transcript', { case_id: foreign.id, order: [1], based_on_version: 1 })));
     }
     if (own) {
       const conf = await rpc(A, 'client_confirm_transcript', { p_case_id: own.id, p_version: 1, p_sha256: '0'.repeat(64) });
-      check('the business cannot confirm a transcript that does not exist (or another version)', !conf.ok && ['STALE_VERSION', 'INVALID_STATE', 'NOT_FOUND'].includes(conf.code), conf.code);
+      check('the business cannot confirm a transcript (founder only)', !conf.ok && ['FORBIDDEN', 'STALE_VERSION', 'INVALID_STATE', 'NOT_FOUND'].includes(conf.code), conf.code);
       if (Bc) check('business B cannot reorder or rebuild it', [403, 404].includes(await fn(Bc, 'rebuild-transcript', { case_id: own.id, order: [1], based_on_version: 1 })));
     }
 

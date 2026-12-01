@@ -55,7 +55,7 @@ select pg_temp.svc(format('select public.internal_save_extraction_transcript(%L,
 select tests.is((:'d1'::jsonb ->> 'version')::int, 1, 'the reading''s draft with two review groups is stored as v1');
 select sha256 as d1sha from public.case_transcripts where case_id = :'c' and version = 1 \gset
 
-select tests.login(tests.client_a());
+select tests.login(tests.founder());
 select tests.throws(format('select public.client_confirm_transcript(%L, 1, %L)', :'c', :'d1sha'), '^VALIDATION.*resolve every possible duplicate',
   'unresolved possible duplicates and conflicting readings block confirmation (and so the analysis)');
 
@@ -126,7 +126,7 @@ update public.screenshot_extraction_jobs set status = 'COMPLETE' where id = :'jo
 select pg_temp.svc(format('select public.internal_save_extraction_transcript(%L, %L)', :'job3',
   pg_temp.t(jsonb_build_array(pg_temp.m(1, 'PROSPECT', 'Is it available?', '09:00'))) || '{"screenshot_order":[1,2],"order_conflicts":[{"position":2,"before":1}]}')) as o1 \gset
 select sha256 as o1sha from public.case_transcripts where case_id = :'c3' and version = 1 \gset
-select tests.login(tests.client_a());
+select tests.login(tests.founder());
 select tests.throws(format('select public.client_confirm_transcript(%L, 1, %L)', :'c3', :'o1sha'), '^VALIDATION.*out of order',
   'evidence that the screenshots are out of order blocks confirmation');
 select tests.throws(format('select public.client_request_transcript_reorder(%L, %L, 1)', :'c3', '{2}'), '^VALIDATION.*every screenshot',
@@ -135,12 +135,12 @@ select tests.throws(format('select public.client_request_transcript_reorder(%L, 
 select tests.throws(format('select public.client_request_transcript_reorder(%L, %L, 1)', :'c3', '{2,3}'), '^VALIDATION.*every screenshot', '... and only its own');
 select tests.throws(format('select public.client_request_transcript_reorder(%L, %L, 7)', :'c3', '{2,1}'), '^STALE_VERSION', 'a reorder based on an old version is refused');
 select public.client_request_transcript_reorder(:'c3', '{2,1}', 1) as grant3 \gset
-select tests.ok(:'grant3'::jsonb ->> 'job_id' = :'job3' and :'grant3'::jsonb ->> 'user_id' = tests.client_a()::text and :'grant3'::jsonb -> 'upload_order' = '[1,2]',
-  'the business may rebuild: the stored readings of the completed job, the requesting user and the upload order are returned');
+select tests.ok(:'grant3'::jsonb ->> 'job_id' = :'job3' and :'grant3'::jsonb ->> 'user_id' = tests.founder()::text and :'grant3'::jsonb -> 'upload_order' = '[1,2]',
+  'the founder may rebuild: the stored readings of the completed job, the requesting user and the upload order are returned');
 select tests.login(tests.client_b());
 select tests.throws(format('select public.client_request_transcript_reorder(%L, %L, 1)', :'c3', '{2,1}'), '^NOT_FOUND', 'another business cannot reorder');
-select tests.login(tests.founder());
-select tests.throws(format('select public.client_request_transcript_reorder(%L, %L, 1)', :'c3', '{2,1}'), '^FORBIDDEN', 'the founder cannot reorder on the business''s behalf');
+select tests.login(tests.client_a());
+select tests.throws(format('select public.client_request_transcript_reorder(%L, %L, 1)', :'c3', '{2,1}'), '^FORBIDDEN', 'the case''s own business cannot reorder (founder only)');
 select tests.login(tests.client_a());
 select tests.throws(format('select public.internal_save_reordered_transcript(%L, %L, %L, 1, %L, %L)', :'c3', :'job3', '{2,1}', pg_temp.t('[]'), tests.client_a()),
   'permission denied', 'only the service saves a rebuilt transcript (the business cannot call it)');
@@ -149,23 +149,23 @@ select tests.throws(format('select public.internal_save_reordered_transcript(%L,
   '^FORBIDDEN: service role required', '... and it checks the service role itself');
 -- the service refuses a rebuilt transcript that does not follow the order, a requester outside the business, a stale base
 select tests.throws($$select pg_temp.svc(format('select public.internal_save_reordered_transcript(%L, %L, %L, 1, %L, %L)', $$ || quote_literal(:'c3') || $$, $$ || quote_literal(:'job3') || $$, '{2,1}',
-  pg_temp.t(jsonb_build_array(pg_temp.m(1, 'PROSPECT', 'Is it available?', '09:00'))) || '{"screenshot_order":[1,2]}', tests.client_a()))$$, '^VALIDATION.*requested order',
+  pg_temp.t(jsonb_build_array(pg_temp.m(1, 'PROSPECT', 'Is it available?', '09:00'))) || '{"screenshot_order":[1,2]}', tests.founder()))$$, '^VALIDATION.*requested order',
   'the rebuilt transcript must follow the requested order');
 select tests.throws($$select pg_temp.svc(format('select public.internal_save_reordered_transcript(%L, %L, %L, 1, %L, %L)', $$ || quote_literal(:'c3') || $$, $$ || quote_literal(:'job3') || $$, '{2,1}',
-  pg_temp.t(jsonb_build_array(pg_temp.m(1, 'PROSPECT', 'Is it available?', '09:00'))) || '{"screenshot_order":[2,1]}', tests.client_b()))$$, '^FORBIDDEN', 'the requester must belong to the business');
+  pg_temp.t(jsonb_build_array(pg_temp.m(1, 'PROSPECT', 'Is it available?', '09:00'))) || '{"screenshot_order":[2,1]}', tests.client_a()))$$, '^FORBIDDEN', 'the requester must be the founder (not even the case''s own business)');
 select pg_temp.svc(format('select public.internal_save_reordered_transcript(%L, %L, %L, 1, %L, %L)', :'c3', :'job3', '{2,1}',
-  pg_temp.t(jsonb_build_array(pg_temp.m(1, 'PROSPECT', 'Is it available?', '09:00'))) || '{"screenshot_order":[2,1],"order_conflicts":[]}', tests.client_a())) as r2 \gset
+  pg_temp.t(jsonb_build_array(pg_temp.m(1, 'PROSPECT', 'Is it available?', '09:00'))) || '{"screenshot_order":[2,1],"order_conflicts":[]}', tests.founder())) as r2 \gset
 select tests.is((:'r2'::jsonb ->> 'version')::int, 2, 'the rebuilt transcript is a new version');
-select tests.ok((select status_at_creation = 'DRAFT' and extraction_job_id = :'job3'::uuid and based_on_version = 1 and created_by = tests.client_a()
-                   and edit_summary like '%order chosen by the business: 2, 1' from public.case_transcripts where case_id = :'c3' and version = 2),
-  'it is a reading-derived draft (same job, no new reading), based on v1, created on behalf of the business');
-select tests.ok((select details -> 'upload_order' = '[1,2]' and details -> 'from_order' = '[1,2]' and details -> 'to_order' = '[2,1]' and details ->> 'requested_by' = tests.client_a()::text
+select tests.ok((select status_at_creation = 'DRAFT' and extraction_job_id = :'job3'::uuid and based_on_version = 1 and created_by = tests.founder()
+                   and edit_summary like '%order chosen by the founder: 2, 1' from public.case_transcripts where case_id = :'c3' and version = 2),
+  'it is a reading-derived draft (same job, no new reading), based on v1, created by the founder');
+select tests.ok((select details -> 'upload_order' = '[1,2]' and details -> 'from_order' = '[1,2]' and details -> 'to_order' = '[2,1]' and details ->> 'requested_by' = tests.founder()::text
                    from public.audit_log where case_id = :'c3' and action = 'TRANSCRIPT_REORDERED'),
   'the audit trail records upload order, previous order, new order and who');
 select tests.ok((select array_agg(position order by position) = '{1,2}' from public.case_screenshots where case_id = :'c3'), 'upload order (the evidence) is unchanged');
 select tests.ok((select transcript -> 'order_conflicts' = '[{"position":2,"before":1}]' from public.case_transcripts where case_id = :'c3' and version = 1), 'the earlier draft is kept unchanged');
 select sha256 as r2sha from public.case_transcripts where case_id = :'c3' and version = 2 \gset
-select tests.login(tests.client_a());
+select tests.login(tests.founder());
 select tests.is((public.client_confirm_transcript(:'c3', 2, :'r2sha') ->> 'version')::int, 3, 'in the corrected order (no remaining ordering evidence) the transcript can be confirmed');
 select tests.throws(format('select public.client_request_transcript_reorder(%L, %L, 3)', :'c3', '{1,2}'), '^INVALID_STATE.*already confirmed', 'a confirmed transcript is not reordered');
 select tests.as_owner();
@@ -178,7 +178,7 @@ select tests.as_owner();
 update public.screenshot_extraction_jobs set status = 'COMPLETE' where id = :'job4';
 select pg_temp.svc(format('select public.internal_save_extraction_transcript(%L, %L)', :'job4',
   pg_temp.t(jsonb_build_array(pg_temp.m(1, 'PROSPECT', 'Is it available?', '09:00'))) || '{"screenshot_order":[1,2],"order_conflicts":[{"position":2,"before":1}]}'));
-select tests.login(tests.client_a());
+select tests.login(tests.founder());
 select tests.throws(format('select public.client_save_transcript_version(%L, 1, %L, %L)', :'c4',
   pg_temp.t(jsonb_build_array(pg_temp.m(1, 'PROSPECT', 'Is it available?', '09:00'))) || '{"order_confirmed":"yes"}', 'x'), '^VALIDATION.*order confirmed', 'order_confirmed must be a boolean');
 select public.client_save_transcript_version(:'c4', 1,
@@ -195,7 +195,7 @@ update public.screenshot_extraction_jobs set status = 'COMPLETE' where id = :'jo
 select pg_temp.svc(format('select public.internal_save_extraction_transcript(%L, %L)', :'job2',
   pg_temp.t(jsonb_build_array(pg_temp.m(1, 'PROSPECT', 'Ok', '08:53', '["POSSIBLE_DUPLICATE"]'), pg_temp.m(2, 'PROSPECT', 'Ok', '08:53', '["POSSIBLE_DUPLICATE"]'))))) as e1 \gset
 select sha256 as e1sha from public.case_transcripts where case_id = :'c2' and version = 1 \gset
-select tests.login(tests.client_a());
+select tests.login(tests.founder());
 select tests.is((public.client_confirm_transcript(:'c2', 1, :'e1sha') ->> 'version')::int, 2,
   'genuine repeats on one screenshot (informational POSSIBLE_DUPLICATE) never block confirmation');
 select tests.as_owner();

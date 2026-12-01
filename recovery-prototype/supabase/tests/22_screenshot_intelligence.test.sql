@@ -243,11 +243,19 @@ select tests.throws(format('select public.client_confirm_transcript(%L, 1, %L)',
 select tests.throws(format('select public.client_authorize_screenshot_view(%L)', :'c'), '^NOT_FOUND', '... or view its screenshots');
 select tests.is((select count(*)::int from public.screenshot_extraction_jobs), 0, 'businesses see no extraction jobs');
 select tests.throws('select count(*) from private.screenshot_extraction_raw', 'permission denied', 'raw model answers are not reachable through the API');
+-- Stage 3A-1: the transcript is founder-only; the case's own business sees, edits, reorders and confirms nothing
 select tests.login(tests.client_a2());
-select tests.is((select count(*)::int from public.case_transcripts where case_id = :'c'), 1, 'a colleague in the same business can read it');
+select tests.is((select count(*)::int from public.case_transcripts where case_id = :'c'), 0, 'the business itself cannot read the extracted transcript (founder only)');
+select tests.is((select count(*)::int from public.case_transcript_heads where case_id = :'c'), 0, '... nor which version is confirmed');
 select tests.is((select count(*)::int from public.screenshot_extraction_jobs), 0, 'members of the business do not see job internals either');
-
 select tests.login(tests.client_a());
+select tests.throws(format('select public.client_transcript_state(%L)', :'c'), '^NOT_FOUND', 'the business cannot read the transcript state');
+select tests.throws(format('select public.client_save_transcript_version(%L, 1, %L, %L)', :'c', pg_temp.transcript(), 'x'), '^FORBIDDEN', 'the business cannot edit the transcript');
+select tests.throws(format('select public.client_confirm_transcript(%L, 1, %L)', :'c', :'d1'::jsonb ->> 'sha256'), '^FORBIDDEN', 'the business cannot confirm the transcript');
+select tests.throws(format('select public.client_request_transcript_reorder(%L, array[1,2], 1)', :'c'), '^FORBIDDEN', 'the business cannot reorder the screenshots');
+select tests.throws(format('select public.client_authorize_screenshot_view(%L)', :'c'), '^NOT_FOUND', 'the business cannot open the screenshot review');
+
+select tests.login(tests.founder());
 select public.client_save_transcript_version(:'c', 1,
   pg_temp.transcript(jsonb_build_array(jsonb_build_object('seq', 4, 'speaker', 'UNCLEAR', 'kind', 'TEXT', 'text', 'Ok', 'time_raw', '09:08', 'flags', '[]'::jsonb))),
   'added a missing message') as v2 \gset
@@ -260,11 +268,11 @@ select tests.throws(format('select public.client_confirm_transcript(%L, 2, %L)',
 select public.client_save_transcript_version(:'c', 2,
   pg_temp.transcript(jsonb_build_array(jsonb_build_object('seq', 4, 'speaker', 'UNCLEAR', 'speaker_not_sure', true, 'kind', 'TEXT', 'text', 'Ok', 'time_raw', '09:08', 'flags', '[]'::jsonb))),
   'marked not sure') as v3 \gset
-select tests.login(tests.founder());
-select tests.throws(format('select public.client_confirm_transcript(%L, 3, %L)', :'c', :'v3'::jsonb ->> 'sha256'), '^FORBIDDEN', 'the founder cannot confirm on the business''s behalf');
+select tests.login(tests.client_a());
+select tests.throws(format('select public.client_confirm_transcript(%L, 3, %L)', :'c', :'v3'::jsonb ->> 'sha256'), '^FORBIDDEN', 'the business cannot confirm even the reviewed version');
 select tests.as_owner();
 select evidence_version as ev0 from public.cases where id = :'c' \gset
-select tests.login(tests.client_a());
+select tests.login(tests.founder());
 select public.client_confirm_transcript(:'c', 3, :'v3'::jsonb ->> 'sha256') as cf \gset
 select tests.as_owner();
 select tests.is((:'cf'::jsonb ->> 'version')::int, 4, 'confirmation writes a NEW confirmed version (v4); v3 is untouched');
@@ -278,7 +286,8 @@ select tests.ok(:'rendered' like '%[2] BUSINESS · Yesterday 09:05 · FORWARDED 
   'a forwarded document is an EVENT, marked forwarded, never a statement');
 select tests.ok(:'rendered' like '%[3] CUSTOMER · Yesterday 09:07 · EVENT deleted message (screenshot shows: "This message was deleted")%', 'a deleted message is an EVENT');
 select tests.ok(:'rendered' like '%[4] UNCLEAR SPEAKER · 09:08 · "Ok"%', 'a "not sure" speaker stays UNCLEAR');
-select tests.login(tests.client_a());
+select tests.ok((select actor_role = 'FOUNDER' from public.audit_log where action = 'TRANSCRIPT_CONFIRMED' and case_id = :'c' order by at desc limit 1), 'the confirmation is audited as the founder''s');
+select tests.login(tests.founder());
 select tests.throws(format('select public.client_confirm_transcript(%L, 3, %L)', :'c', :'v3'::jsonb ->> 'sha256'), '^STALE_VERSION', 'a double tap cannot confirm twice');
 select tests.as_owner();
 select tests.throws(format($q$insert into public.case_messages (case_id, business_id, kind, body, origin) values (%L, %L, 'PASTED_CONVERSATION', 'x', 'CONFIRMED_TRANSCRIPT')$q$, :'c', tests.biz_a()),
@@ -300,10 +309,9 @@ select tests.is(jsonb_array_length(:'m1'::jsonb -> 'provenance' -> 'screenshots'
 -- re-confirmation after an edit: only the NEW transcript message reaches the next analysis
 update public.cases set workflow_state = 'SUBMITTED' where id = :'c';
 update public.analyses set status = 'ERROR', error = 'test' where id = :'an1';
-select tests.login(tests.client_a());
+select tests.login(tests.founder());
 select public.client_save_transcript_version(:'c', 4, pg_temp.transcript(), 'removed the unclear Ok') as v5 \gset
 select public.client_confirm_transcript(:'c', 5, :'v5'::jsonb ->> 'sha256') as cf2 \gset
-select tests.login(tests.founder());
 select public.founder_start_analysis(:'c') as an2 \gset
 select tests.as_owner();
 select tests.is((select count(*)::int from public.case_messages where case_id = :'c' and origin = 'CONFIRMED_TRANSCRIPT'), 2, 'both transcript messages are kept (evidence history)');
@@ -322,14 +330,15 @@ select tests.is((select evidence_manifest ->> 'manifest_version' from public.ana
 
 -- ================================================================ screenshot viewing
 select tests.login(tests.client_a());
+select tests.throws(format('select public.client_authorize_screenshot_view(%L)', :'c'), '^NOT_FOUND', 'the business does not view the screenshots (review is the founder''s)');
+select tests.login(tests.founder());
 select public.client_authorize_screenshot_view(:'c') as sv \gset
-select tests.is(jsonb_array_length(:'sv'::jsonb -> 'screenshots'), 2, 'the business can view its own case''s screenshots for review');
+select tests.is(jsonb_array_length(:'sv'::jsonb -> 'screenshots'), 2, 'the founder views the case''s screenshots for review');
 select tests.is((:'sv'::jsonb ->> 'expires_in_seconds')::int, 300, 'fixed short expiry: 300 s');
-select tests.throws(format('select public.client_authorize_screenshot_view(%L)', :'nown'), '^INVALID_STATE', 'no viewing before there is anything to review');
 select tests.as_owner();
-select tests.ok(exists (select 1 from public.audit_log where action = 'SCREENSHOTS_VIEWED' and actor = tests.client_a() and case_id = :'c'), 'every view is audited');
-insert into public.audit_log (actor, actor_role, action, case_id, business_id) select tests.client_a(), 'CLIENT', 'SCREENSHOTS_VIEWED', :'c', tests.biz_a() from generate_series(1, 30);
-select tests.login(tests.client_a());
+select tests.ok(exists (select 1 from public.audit_log where action = 'SCREENSHOTS_VIEWED' and actor = tests.founder() and actor_role = 'FOUNDER' and case_id = :'c'), 'every view is audited');
+insert into public.audit_log (actor, actor_role, action, case_id, business_id) select tests.founder(), 'FOUNDER', 'SCREENSHOTS_VIEWED', :'c', tests.biz_a() from generate_series(1, 30);
+select tests.login(tests.founder());
 select tests.throws(format('select public.client_authorize_screenshot_view(%L)', :'c'), '^RATE_LIMITED', 'viewing is rate-limited (30 per hour)');
 
 -- ================================================================ privileges

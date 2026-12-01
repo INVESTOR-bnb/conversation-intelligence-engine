@@ -15,7 +15,7 @@ import { completeScreenshotCase, fetchStatus, type ShotState } from './screensho
 import { SHOT_MESSAGES, summarizeStatus, type ProcessedShot } from './screenshots';
 import { businessScreenshotsAllowed, SCREENSHOT_TEXT, screenshotUploadEnabled } from './workflow';
 import { ClientCasePage, FounderCaseTimeline, FounderDecision, FounderRunAnalysis } from './workflowUi';
-import { FounderScreenshotReading } from './transcriptReview';
+import { FounderScreenshotReading, FounderTranscriptReview } from './transcriptReview';
 import { OWNER_QUESTION } from './transcript';
 
 export const MIN_PASSWORD_LENGTH = 10;
@@ -509,6 +509,7 @@ export function FounderCasePage({ caseId }: { caseId: string }) {
                 <FounderScreenshots caseId={row.id} />
               </Card>
               {screenshotsOn && <FounderScreenshotReading key={`reading-${reload}`} caseId={row.id} onChange={refresh} />}
+              {screenshotsOn && <FounderTranscriptReview key={`review-${reload}`} caseId={row.id} onConfirmed={refresh} />}
             </>
           ) : (
             <Card title="Pasted conversation">

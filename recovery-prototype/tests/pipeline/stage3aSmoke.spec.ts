@@ -74,7 +74,7 @@ test('smoke tests pass right after the deployment against the EMPTY sandbox: acc
       'the approved business cannot open a case of another business', 'the approved business reads no row of another business',
       'the founder may view the screenshots', "the approved business may not view another business's screenshots", 'an unauthenticated request is refused', 'extraction spending is OFF',
       'the founder cannot start an extraction while it is off', 'a business account cannot run the extraction function', "the approved business cannot read another business's transcript state",
-      "the founder cannot confirm on the business's behalf", "the approved business cannot confirm another business's transcript", 'the approved business cannot reorder or rebuild it',
+      'the founder cannot confirm a transcript version that was not reviewed', "the approved business cannot confirm another business's transcript", 'the approved business cannot reorder or rebuild it',
       'an UNCLASSIFIED business is refused (PROCESSOR_NOT_APPROVED)', 'no analysis was created by these checks']) expect(r.out).toContain(`PASS  ${line}`);
     expect(r.out).toContain('the approved business lists only its own cases — 0 case(s)'); // the sandbox is empty
     if (withB) expect(r.out).toContain('PASS  the second business account belongs to ANOTHER business');

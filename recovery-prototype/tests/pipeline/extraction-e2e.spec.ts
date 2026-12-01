@@ -114,14 +114,14 @@ test('end to end: one image per call → draft v1 (overlap merged) → business 
   expect(fake.requests.filter((x) => x.path.startsWith('/storage/v1/object/authenticated')).every((x) => x.cred === `user:${FOUNDER}`)).toBe(true);
 
   // the business reviews the draft and confirms it
-  const st = JSON.parse(one(`select public.client_transcript_state(:'c')`, { c }, { role: 'authenticated', sub: CLIENT_A })!);
+  const st = JSON.parse(one(`select public.client_transcript_state(:'c')`, { c }, { role: 'authenticated', sub: FOUNDER })!);
   expect(st.latest.version).toBe(1);
   const msgs = st.latest.transcript.messages;
   expect(msgs).toHaveLength(8); // S05: 8 messages, the 2-message overlap merged once
   expect(msgs.filter((m: { flags: string[] }) => m.flags.includes('DUPLICATE_OVERLAP'))).toHaveLength(2);
   expect(new Set(msgs.map((m: { speaker: string }) => m.speaker))).toEqual(new Set(['PROSPECT', 'SELLER']));
   expect(analyzeBlocked(await json(await analyze(c)))).toBe('TRANSCRIPT_NOT_CONFIRMED');
-  sql(`select public.client_confirm_transcript(:'c', 1, :'s')`, { c, s: st.latest.sha256 }, { role: 'authenticated', sub: CLIENT_A });
+  sql(`select public.client_confirm_transcript(:'c', 1, :'s')`, { c, s: st.latest.sha256 }, { role: 'authenticated', sub: FOUNDER });
 
   const a = await json(await analyze(c));
   expect(a.body.outcome, `${JSON.stringify(a.body)} ${logs.slice(-4).join(' | ')}`).toBe('COMPLETED');
@@ -151,7 +151,7 @@ test('resume after an interrupted invocation: the expired claim is HELD and neve
   const calls = kimiCalls.length;
   expect((await json(await extract({ job_id: job }, founder))).body).toMatchObject({ state: 'COMPLETE' });
   expect(kimiCalls.length).toBe(calls); // a replay after completion sends nothing
-  const st = JSON.parse(one(`select public.client_transcript_state(:'c')`, { c }, { role: 'authenticated', sub: CLIENT_A })!);
+  const st = JSON.parse(one(`select public.client_transcript_state(:'c')`, { c }, { role: 'authenticated', sub: FOUNDER })!);
   expect(st.latest.transcript.messages[0]).toMatchObject({ kind: 'UNREADABLE_SCREENSHOT' }); // the business must type or remove it
 });
 
@@ -181,10 +181,12 @@ test('duplicates and refusals: same idempotency key → same job; a business tok
   expect(one(`select held_usd::text from public.screenshot_extraction_images where job_id = :'j' and position = 1`, { j: j1.job_id })).toBe('0.060051');
 });
 
-test('screenshot viewing: own business gets 5-minute signed URLs; another business is refused; an expired URL no longer works; every view is audited', async () => {
+test('screenshot viewing (Stage 3A-1: founder only): the founder gets 5-minute signed URLs; the case\'s own business and another business are refused; an expired URL no longer works; every view is audited', async () => {
   const c = overlapCase();
   request(c);
-  const mine = await json(await view(c, fake.tokenFor(CLIENT_A)));
+  const own = await json(await view(c, fake.tokenFor(CLIENT_A)));
+  expect([own.status, own.body.code]).toEqual([404, 'NOT_FOUND']); // the business does not review the screenshots
+  const mine = await json(await view(c, fake.tokenFor(FOUNDER)));
   expect(mine.status).toBe(200);
   expect(mine.body.expires_in_seconds).toBe(300);
   const shots = mine.body.screenshots as { position: number; url: string }[];

@@ -40,8 +40,8 @@ function useTranscriptState(caseId: string) {
   return { state, load };
 }
 
-// ---------------------------------------------------------------- business review
-export function ClientTranscriptReview({ caseId }: { caseId: string }) {
+// ---------------------------------------------------------------- founder review (Stage 3A-1: founder only; the database enforces it)
+export function FounderTranscriptReview({ caseId, onConfirmed }: { caseId: string; onConfirmed?: () => void }) {
   const { supabase } = useAuth();
   const { state, load } = useTranscriptState(caseId);
   const [draft, setDraft] = useState<Transcript | null>(null);
@@ -66,11 +66,11 @@ export function ClientTranscriptReview({ caseId }: { caseId: string }) {
 
   if (state === undefined || state === null) return null;
   if (state.confirmed && state.latest?.status_at_creation === 'CONFIRMED') {
-    return <Card title="Conversation from your screenshots"><Notice>You confirmed this transcript (version {state.confirmed.version}). It is now being reviewed.</Notice></Card>;
+    return <Card title="Transcript from the screenshots"><Notice>Transcript version {state.confirmed.version} is confirmed. The analysis reads only this confirmed text.</Notice></Card>;
   }
   if (!state.latest) {
     if (!state.job) return null;
-    return <Card title="Conversation from your screenshots"><Notice>We are reading your screenshots ({state.job.done} of {state.job.total}). You will be asked to check the result.</Notice></Card>;
+    return null; // the reading panel above shows the progress
   }
   if (!draft || !base) return null;
 
@@ -126,8 +126,9 @@ export function ClientTranscriptReview({ caseId }: { caseId: string }) {
     const r = await supabase.rpc('client_confirm_transcript', { p_case_id: caseId, p_version: v.version, p_sha256: v.sha256 });
     setBusy(false);
     if (r.error) { setError(errText(r.error.message)); await load(); return; }
-    setNotice('Thank you — the transcript is confirmed.');
+    setNotice('The transcript is confirmed.');
     await load();
+    onConfirmed?.(); // the founder's analysis panel on this page can now start
   };
 
   const card = (m: TMessage) => {
@@ -188,11 +189,11 @@ export function ClientTranscriptReview({ caseId }: { caseId: string }) {
   };
 
   return (
-    <Card title="Check the conversation from your screenshots">
-      <Notice tone="warn">Please check every message against your screenshots. The AI only reads the conversation after you confirm it.</Notice>
+    <Card title="Check the transcript against the screenshots">
+      <Notice tone="warn">Check every message against the screenshots. The analysis reads only the transcript you confirm. The business never sees this transcript.</Notice>
       {queue.length > 0 && <p data-testid="tr-queue-count"><strong>{queue.length} item{queue.length === 1 ? ' needs' : 's need'} your check</strong> — shown first.</p>}
       {built.length > 1 && (
-        <section className="tr-order" data-testid="tr-order" aria-label="Order of your screenshots">
+        <section className="tr-order" data-testid="tr-order" aria-label="Order of the screenshots">
           <h3 className="small">Order of your screenshots</h3>
           {(draft.order_conflicts ?? []).length > 0 && !draft.order_confirmed && !orderChanged && (
             <div className="tr-order-warning" data-testid="tr-order-warning">
@@ -239,7 +240,7 @@ export function ClientTranscriptReview({ caseId }: { caseId: string }) {
       <ErrorBanner message={error} />
       {notice && <Notice>{notice}</Notice>}
       {blockers.length > 0 && <ul className="tr-blockers small" data-testid="tr-blockers">{blockers.map((b) => <li key={b}>{b}</li>)}</ul>}
-      <label className="tr-agree"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> I confirm this matches my screenshots.</label>
+      <label className="tr-agree"><input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} /> I confirm this matches the screenshots.</label>
       <div className="btn-row">
         <Button variant="secondary" disabled={busy || !dirty} onClick={() => void save()}>Save changes</Button>
         <Button disabled={busy || !agree || blockers.length > 0} onClick={() => void confirm()}>Confirm transcript</Button>
@@ -272,7 +273,7 @@ export function FounderScreenshotReading({ caseId, onChange }: { caseId: string;
       // the hosted function answers 202 STARTED and runs the step in the background: the job state decides
       const jobStatus = st?.job?.id === jobId ? st.job.status : null;
       if (s.state === 'COMPLETE' || (s.state === 'STARTED' && (jobStatus === 'COMPLETE' || st?.latest))) {
-        setMessage('Screenshots read. Waiting for the business to check and confirm the transcript.'); onChange(); ended = true; break;
+        setMessage('Screenshots read. Check and confirm the transcript below.'); onChange(); ended = true; break;
       }
       if (s.state === 'STOPPED' || jobStatus === 'STOPPED') { setMessage('Reading was stopped (spending or budget check). Nothing more will be sent for this run.'); ended = true; break; }
       if (s.state === 'REFUSED') { setMessage(`Reading refused: ${s.code}.`); ended = true; break; }
@@ -297,8 +298,8 @@ export function FounderScreenshotReading({ caseId, onChange }: { caseId: string;
       <div data-testid="founder-reading">
         {!state?.owner_role && <Notice tone="warn">The business has not said whose phone took the screenshots, so they cannot be read yet.</Notice>}
         {job && <p>Run {job.run_no}: {job.done} of {job.total} read{job.failed ? `, ${job.failed} could not be read` : ''} — {job.status.toLowerCase()}.</p>}
-        {state?.latest && !state.confirmed && <Notice>Transcript version {state.latest.version} is waiting for the business to confirm it. The analysis cannot start before that.</Notice>}
-        {state?.confirmed && <Notice>The business confirmed transcript version {state.confirmed.version}. The analysis reads only this confirmed text.</Notice>}
+        {state?.latest && !state.confirmed && <Notice>Transcript version {state.latest.version} is waiting for your review and confirmation below. The analysis cannot start before that.</Notice>}
+        {state?.confirmed && <Notice>Transcript version {state.confirmed.version} is confirmed. The analysis reads only this confirmed text.</Notice>}
         {message && <p className="small">{message}</p>}
         {!state?.latest && state?.owner_role && (
           job?.status === 'ACTIVE'

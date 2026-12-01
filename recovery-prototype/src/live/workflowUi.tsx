@@ -9,7 +9,6 @@ import type { Classification } from '../domain/types';
 import { analysisState, parseAnalysisOutput, type AnalysisRow, type AnalysisState, type RestrictionRow } from './analysis';
 import { useAuth } from './auth';
 import { clientStatusLabel } from './cases';
-import { ClientTranscriptReview } from './transcriptReview';
 import { navigate } from './router';
 import {
   actionErrorMessage, analysisRunMessage, SCREENSHOT_TEXT, approvalType, canRunAnalysis, CLIENT_TEXT_DEFAULTS, DECISION_LIMITS, decisionStart, OUTCOME_LABELS, OUTCOME_STATES,
@@ -384,7 +383,6 @@ export function ClientCasePage({ caseId }: { caseId: string }) {
       {row === null && <EmptyState title="Case not found." />}
       {row && (
         <div data-testid="client-case">
-          <ClientTranscriptReview caseId={caseId} />
           {row.status === 'UNDER_REVIEW' && <Card><p>We are reviewing this conversation. You will see a recommendation here when it is ready.</p></Card>}
 
           {row.status === 'ACTION_REQUIRED' && row.classification && (
