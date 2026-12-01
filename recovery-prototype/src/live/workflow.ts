@@ -3,6 +3,7 @@
 // (founder_approve, client_record_sent, client_add_response, client_record_outcome); these
 // checks only give a clear message before the request is sent.
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Classification } from '../domain/types';
 import { isPreDispatchRefusal, proposedMessage, SELLER_SLOT, type AnalysisOutput, type AnalysisRow, type AnalysisState, type RestrictionRow } from './analysis';
 import { caseErrorMessage } from './cases';
@@ -195,4 +196,20 @@ export const SCREENSHOT_TEXT = {
 } as const;
 export function screenshotUploadEnabled(storage: Pick<Storage, 'getItem'> | null): boolean {
   try { return storage?.getItem(SCREENSHOT_PREVIEW_KEY) === '1'; } catch { return false; }
+}
+/**
+ * Stage 3A release rule: screenshots are on for a business the founder classified SYNTHETIC (the only kind the server
+ * lets the AI read). Every other business keeps the pasted-text notice. Uploading itself is free and never depends on
+ * spending; reading (paid) stays gated by the server (classification, spending switch, budget gate). Before Stage 3A
+ * the column does not exist: the query fails and the answer is false.
+ */
+export async function businessScreenshotsAllowed(
+  supabase: SupabaseClient,
+  businessId: string | null | undefined,
+): Promise<boolean> {
+  if (!businessId) return false;
+  try {
+    const r = await supabase.from('businesses').select('data_class').eq('id', businessId).maybeSingle();
+    return !r.error && (r.data as { data_class?: unknown } | null)?.data_class === 'SYNTHETIC';
+  } catch { return false; }
 }

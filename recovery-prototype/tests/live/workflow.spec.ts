@@ -392,8 +392,19 @@ test('an unresolved [SELLER: …] placeholder cannot be approved from the form',
   expect(mock.recommendations.get(CASE)).toBeUndefined();
 });
 
-// ---------------------------------------------------------------- screenshot safeguard (until extraction exists)
-test('screenshot safeguard: a business cannot choose screenshots (notice shown); pasted text still works', async ({ page }) => {
+// ---------------------------------------------------------------- screenshot safeguard (only SYNTHETIC businesses since Stage 3A)
+test('Stage 3A release: a business classified SYNTHETIC can choose screenshots without any preview switch; no spending is involved', async ({ page }) => {
+  mock.businesses[0].data_class = 'SYNTHETIC';
+  await login(page, 'client');
+  const form = page.locator('form', { has: page.getByRole('heading', { name: 'New case' }) });
+  await expect(form.getByRole('button', { name: 'Upload screenshots' })).toBeEnabled();
+  await expect(form.getByTestId('screenshot-unavailable')).toHaveCount(0);
+  await form.getByRole('button', { name: 'Upload screenshots' }).click();
+  await expect(form.getByText('Whose phone took these screenshots?')).toBeVisible();
+});
+
+test('screenshot safeguard: a business that is not SYNTHETIC (unclassified, or REAL) cannot choose screenshots (notice shown); pasted text still works', async ({ page }) => {
+  mock.businesses[0].data_class = 'UNCLASSIFIED';
   await login(page, 'client');
   const form = page.locator('form', { has: page.getByRole('heading', { name: 'New case' }) });
   await expect(form.getByRole('button', { name: 'Upload screenshots' })).toBeDisabled();

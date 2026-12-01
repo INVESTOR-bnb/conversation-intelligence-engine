@@ -1,5 +1,6 @@
 // Live (authenticated) pages. Reuses the Stage-1 UI building blocks; no redesign.
 
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Card, EmptyState, ErrorBanner, Field, formatDate, Notice, ScreenHeader } from '../components/ui';
 import { FounderAnalysis } from './analysisUi';
@@ -12,7 +13,7 @@ import { navigate, safeNext } from './router';
 import { DRAFT_KEY, FounderScreenshots, releaseShots, resultMessage, ResumeDraft, ScreenshotPicker } from './screenshotUi';
 import { completeScreenshotCase, fetchStatus, type ShotState } from './screenshotUpload';
 import { SHOT_MESSAGES, summarizeStatus, type ProcessedShot } from './screenshots';
-import { SCREENSHOT_TEXT, screenshotUploadEnabled } from './workflow';
+import { businessScreenshotsAllowed, SCREENSHOT_TEXT, screenshotUploadEnabled } from './workflow';
 import { ClientCasePage, FounderCaseTimeline, FounderDecision, FounderRunAnalysis } from './workflowUi';
 import { FounderScreenshotReading } from './transcriptReview';
 import { OWNER_QUESTION } from './transcript';
@@ -427,10 +428,22 @@ function LinkClientForm({ businesses, onLinked }: { businesses: BusinessRow[]; o
   );
 }
 
+/** Screenshots on: the developer preview switch, or (Stage 3A release) the business is classified SYNTHETIC. */
+function useScreenshotsOn(supabase: SupabaseClient, businessId: string | null | undefined): boolean {
+  const [preview] = useState(() => screenshotUploadEnabled(typeof window === 'undefined' ? null : window.localStorage));
+  const [allowed, setAllowed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    if (!preview) void businessScreenshotsAllowed(supabase, businessId).then((ok) => { if (active) setAllowed(ok); });
+    return () => { active = false; };
+  }, [supabase, businessId, preview]);
+  return preview || allowed;
+}
+
 interface FounderCaseDetail {
   id: string; reference: string; product_service: string; lead_source: string; estimated_value: number | null;
   last_interaction_date: string | null; client_context: string | null; workflow_state: string; evidence_version: number;
-  created_at: string; queued_at: string | null; conversation_source: 'TEXT' | 'SCREENSHOTS'; businesses: { name: string; currency: string } | null;
+  created_at: string; queued_at: string | null; conversation_source: 'TEXT' | 'SCREENSHOTS'; business_id: string; businesses: { name: string; currency: string } | null;
 }
 
 /** Founder view of one case: the evidence, the analysis, the decision and what happened next. All text is rendered as plain text (React escapes it; never HTML). */
@@ -438,9 +451,9 @@ export function FounderCasePage({ caseId }: { caseId: string }) {
   const { supabase } = useAuth();
   const [reload, setReload] = useState(0);
   const refresh = useCallback(() => setReload((n) => n + 1), []);
-  // Stage 3A: the screenshot-reading panel stays behind the same preview switch as screenshot uploads until release
-  const [screenshotsOn] = useState(() => screenshotUploadEnabled(typeof window === 'undefined' ? null : window.localStorage));
   const [row, setRow] = useState<FounderCaseDetail | null | undefined>(undefined);
+  // Stage 3A: the screenshot-reading panel shows for a SYNTHETIC business (or the developer preview switch)
+  const screenshotsOn = useScreenshotsOn(supabase, row?.business_id);
   const [conversation, setConversation] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -448,7 +461,7 @@ export function FounderCasePage({ caseId }: { caseId: string }) {
     let active = true;
     (async () => {
       const [c, m] = await Promise.all([
-        supabase.from('cases').select('id, reference, product_service, lead_source, estimated_value, last_interaction_date, client_context, workflow_state, evidence_version, created_at, queued_at, conversation_source, businesses(name, currency)')
+        supabase.from('cases').select('id, reference, product_service, lead_source, estimated_value, last_interaction_date, client_context, workflow_state, evidence_version, created_at, queued_at, conversation_source, business_id, businesses(name, currency)')
           .eq('id', caseId).maybeSingle(),
         supabase.from('case_messages').select('body').eq('case_id', caseId).eq('kind', 'PASTED_CONVERSATION').order('created_at').limit(1),
       ]);
@@ -627,7 +640,7 @@ function NewCaseForm({ onSaved }: { onSaved: () => Promise<void> }) {
   const { profile } = useAuth();
   const [mode, setMode] = useState<'TEXT' | 'SCREENSHOTS'>('TEXT');
   const [owner, setOwner] = useState<'' | 'SELLER' | 'PROSPECT' | 'UNKNOWN'>('');
-  const [screenshotsOn] = useState(() => screenshotUploadEnabled(typeof window === 'undefined' ? null : window.localStorage));
+  const screenshotsOn = useScreenshotsOn(supabase, profile?.businessId);
   const [shots, setShots] = useState<ProcessedShot[]>([]);
   const [shotStates, setShotStates] = useState<Record<string, ShotState>>({});
   const [startOver, setStartOver] = useState(false);

@@ -40,7 +40,7 @@ export class MockSupabase {
   /** Makes founder_* calls fail: 'server' = HTTP 500, 'network' = connection dropped. */
   failRpc: false | 'server' | 'network' = false;
   dailyLimit = 20;
-  businesses: { id: string; name: string; industry: string; currency: string }[] = [
+  businesses: { id: string; name: string; industry: string; currency: string; data_class?: string }[] = [
     { id: B1, name: 'Synthetic Autos A', industry: 'Automotive', currency: 'NGN' },
     { id: B2, name: 'Synthetic Academy B', industry: 'Training', currency: 'NGN' },
   ];
@@ -199,7 +199,7 @@ export class MockSupabase {
     }
     if (p === '/rest/v1/businesses') {
       // RLS: founders see all businesses, a client only its own.
-      const rows = this.businesses.filter((b) => isFounder || b.id === myBusiness).sort((a, b) => a.name.localeCompare(b.name));
+      const rows = this.businesses.filter((b) => (isFounder || b.id === myBusiness) && filterMatches(url, 'id', b.id)).sort((a, b) => a.name.localeCompare(b.name));
       return json(200, rows, { 'content-range': `0-${Math.max(rows.length - 1, 0)}/${rows.length}` });
     }
     if (p === '/rest/v1/business_members') {
