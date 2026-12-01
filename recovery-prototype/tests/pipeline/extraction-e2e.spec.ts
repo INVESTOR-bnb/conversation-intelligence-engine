@@ -106,7 +106,9 @@ test('end to end: one image per call → draft v1 (overlap merged) → business 
   expect(s2.body).toMatchObject({ state: 'PROCESSED', position: 2, ok: true });
   const s3 = await json(await extract({ job_id: job }, founder));
   expect(s3.body).toMatchObject({ state: 'COMPLETE', draftVersion: 1 });
-  expect(kimiCalls).toEqual(['/v1/tokenizers/estimate-token-count', '/v1/chat/completions', '/v1/tokenizers/estimate-token-count', '/v1/chat/completions']);
+  // job budget gate: both estimates are measured and checked BEFORE the first paid request; the measured estimate is reused
+  expect(kimiCalls).toEqual(['/v1/tokenizers/estimate-token-count', '/v1/tokenizers/estimate-token-count', '/v1/chat/completions', '/v1/chat/completions']);
+  expect(one(`select budget_worst_case_usd::text from public.screenshot_extraction_jobs where id = :'j'`, { j: job })).toBe('0.120102');
   expect(one(`select count(*) from private.provider_request_log`)).toBe('4'); // every start logged, estimates included
   expect(one(`select sum(cost_usd)::text from public.screenshot_extraction_images where job_id = :'j'`, { j: job })).toBe('0.040332');
   expect(fake.requests.filter((x) => x.path.startsWith('/storage/v1/object/authenticated')).every((x) => x.cred === `user:${FOUNDER}`)).toBe(true);
@@ -135,6 +137,7 @@ test('resume after an interrupted invocation: the expired claim is HELD and neve
   const c = overlapCase();
   const job = request(c).job_id;
   // an invocation claimed image 1 and died before recording (browser closed, runtime killed)
+  sql(`select tests.budget_checked(:'j')`, { j: job }); // the job budget gate ran (measured estimates) before the crash
   sql(`select public.internal_claim_extraction_image(:'j', 'inv-dead-000000')`, { j: job }, { role: 'service_role' });
   // ... after it had dispatched the paid request (so its cost may be billed)
   sql(`update public.screenshot_extraction_images set claimed_at = now() - interval '10 minutes', reserved_usd = 0.060051, input_bound = 5017, dispatched_at = now() - interval '9 minutes'
@@ -155,6 +158,7 @@ test('resume after an interrupted invocation: the expired claim is HELD and neve
 test('C. resume after an invocation died BEFORE dispatching: the image is simply processed again (same attempt, nothing held, retry unused)', async () => {
   const c = overlapCase();
   const job = request(c).job_id;
+  sql(`select tests.budget_checked(:'j')`, { j: job }); // the job budget gate ran (measured estimates) before the crash
   sql(`select public.internal_claim_extraction_image(:'j', 'inv-dead-000001')`, { j: job }, { role: 'service_role' });
   sql(`update public.screenshot_extraction_images set claimed_at = now() - interval '10 minutes' where job_id = :'j' and position = 1`, { j: job });
   const founder = fake.tokenFor(FOUNDER);

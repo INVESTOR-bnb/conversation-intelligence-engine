@@ -1,4 +1,7 @@
-// Stage 3A — one extraction step: AT MOST ONE screenshot per call. Order (each step persisted before the next):
+// Stage 3A — one extraction step: AT MOST ONE screenshot per call. First, once per job: the token estimate of EVERY
+// screenshot is measured (free, scheduled requests) and the job budget gate checks their aggregate worst case against
+// what is left of the approved budget — no paid request is sent before it passes, and the job stops if it does not.
+// Then per screenshot (each step persisted before the next):
 //   provider lease → atomic claim → server-side file checks → scheduled token estimate → reservation from the estimate
 //   → scheduled paid request (once, never retried) → answer + usage + settlement in one transaction → release lease.
 // When every image is finished, the deterministic merge builds draft transcript v1 for the business to review.
@@ -23,6 +26,10 @@ export interface ExtractionDb {
   /** Gives the claim back (PENDING, same attempt, nothing held) when NO paid request was dispatched. */
   release(imageId: string, invocation: string, reason: string): Promise<Record<string, unknown>>;
   results(jobId: string): Promise<Record<string, unknown>>;
+  /** Job budget gate: images still to measure, one measured estimate, the aggregate check. */
+  estimateTargets(jobId: string): Promise<Record<string, unknown>>;
+  recordEstimate(imageId: string, estimate: number): Promise<Record<string, unknown>>;
+  checkBudget(jobId: string): Promise<Record<string, unknown>>;
   saveTranscript(jobId: string, transcript: unknown): Promise<Record<string, unknown>>;
 }
 export interface StepDeps {
@@ -43,7 +50,8 @@ export type StepResult =
   | { state: 'REFUSED'; code: string }
   | { state: 'PROCESSED'; position: number; ok: boolean; code: string | null }
   | { state: 'COMPLETE'; draftVersion: number | null; status: string }
-  | { state: 'STOPPED'; status: string };
+  | { state: 'STOPPED'; status: string; code?: string }
+  | { state: 'ESTIMATING'; measured: number; remaining: number };
 
 const MAX_BYTES = 5 * 1024 * 1024;
 /** Default bounded execution per step, below the hosted function wall clock (150 s on the smallest plan). */
@@ -63,6 +71,34 @@ export async function runExtractionStep(jobId: string, d: StepDeps): Promise<Ste
   const lease = await d.capacity.acquire('EXTRACTION', holder, 120);
   if (!lease.granted) return { state: 'BUSY', retryAfterMs: lease.retryAfterMs ?? 30_000, code: lease.code ?? 'PROVIDER_BUSY' };
   try {
+    // ---- job budget gate (once per job, before ANY paid request): measure every estimate, then the aggregate check
+    const t = await d.db.estimateTargets(jobId);
+    if (typeof t.refused === 'string') return { state: 'REFUSED', code: t.refused };
+    if (t.checked === false && t.status === 'ACTIVE') {
+      const targets = (Array.isArray(t.images) ? t.images : []) as (Claim & { image_id: string })[];
+      let measured = 0;
+      for (const img of targets) {
+        if (left() < ESTIMATE_BUDGET_MS + RECORD_MARGIN_MS) return { state: 'ESTIMATING', measured, remaining: targets.length - measured };
+        let estimate = 0; // 0 = this image will not be sent (its file check fails later and it costs nothing)
+        const bytes = img.file_deleted || !img.storage_path.startsWith(`${img.business_id}/${img.case_id}/`) ? null : await d.download(img.storage_path, MAX_BYTES);
+        const check = bytes ? await checkImage(bytes, img.sha256) : null;
+        if (bytes && check?.ok && !envelopeProblem(check.width, check.height)) {
+          try { await awaitProviderSlot(d.capacity, holder, 'ESTIMATE', left() - ESTIMATE_BUDGET_MS, d.sleep, d.now); } catch { return { state: 'BUSY', retryAfterMs: 15_000, code: 'PROVIDER_SLOT_UNAVAILABLE' }; }
+          const e = await d.vision.estimate(visionMessages(check.mime, toBase64(bytes), img.position));
+          if (e === null) return { state: 'BUSY', retryAfterMs: 30_000, code: 'ESTIMATE_UNAVAILABLE' };
+          estimate = e;
+        }
+        await d.db.recordEstimate(img.image_id, estimate);
+        measured++;
+        d.log('extraction.estimate_measured', { position: img.position, estimate });
+      }
+      const g = await d.db.checkBudget(jobId);
+      d.log('extraction.budget_gate', { ok: g.ok === true, code: typeof g.code === 'string' ? g.code : null,
+        worstCaseUsd: Number(g.worst_case_usd ?? 0), availableUsd: Number(g.available_usd ?? 0) });
+      if (g.ok !== true) return { state: 'STOPPED', status: 'STOPPED', code: String(g.code ?? 'JOB_BUDGET_INSUFFICIENT') };
+      if (left() < ESTIMATE_BUDGET_MS + GENERATE_BUDGET_MS + RECORD_MARGIN_MS) return { state: 'ESTIMATING', measured, remaining: 0 };
+    }
+
     const c = await d.db.claim(jobId, d.invocation);
     if (c.busy) return { state: 'BUSY', retryAfterMs: 15_000, code: 'IMAGE_IN_PROGRESS' };
     if (typeof c.refused === 'string') return { state: 'REFUSED', code: c.refused };
@@ -97,8 +133,13 @@ export async function runExtractionStep(jobId: string, d: StepDeps): Promise<Ste
     const messages = visionMessages(check.mime, toBase64(bytes), claim.position);
     const estimateWait = left() - (ESTIMATE_BUDGET_MS + GENERATE_BUDGET_MS + RECORD_MARGIN_MS);
     if (estimateWait < 0) return defer('DEADLINE_BEFORE_DISPATCH');
-    try { await awaitProviderSlot(d.capacity, holder, 'ESTIMATE', estimateWait, d.sleep, d.now); } catch { return defer('PROVIDER_SLOT_UNAVAILABLE'); }
-    const estimate = await d.vision.estimate(messages);
+    // the estimate measured for the job budget gate is reused (same image, same messages); otherwise measure it now
+    const pre = typeof (c as Record<string, unknown>).preflight_estimate === 'number' ? Number((c as Record<string, unknown>).preflight_estimate) : null;
+    let estimate: number | null = pre && pre > 0 ? pre : null;
+    if (estimate === null) {
+      try { await awaitProviderSlot(d.capacity, holder, 'ESTIMATE', estimateWait, d.sleep, d.now); } catch { return defer('PROVIDER_SLOT_UNAVAILABLE'); }
+      estimate = await d.vision.estimate(messages);
+    }
     if (estimate === null) return defer('ESTIMATE_UNAVAILABLE');
     const res = await d.db.reserve(claim.image_id, d.invocation, estimate);
     if (res.reserved !== true) { d.log('extraction.not_reserved', { position: claim.position, code: String(res.code ?? '') }); return { state: 'PROCESSED', position: claim.position, ok: false, code: String(res.code ?? 'NOT_RESERVED') }; }

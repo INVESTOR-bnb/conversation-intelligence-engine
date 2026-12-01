@@ -176,6 +176,19 @@ create function tests.latest_analysis(p_case uuid) returns public.analyses langu
   select * from public.analyses where case_id = p_case order by version desc limit 1
 $$;
 
+-- Stage 3A job budget gate: record a measured estimate (default 4095, the 1082x2402 fixtures) for every image still
+-- to read and run the real gate, as the service would. Returns the gate's answer.
+create function tests.budget_checked(p_job uuid, p_estimate integer default 4095) returns jsonb language plpgsql as $$
+declare v jsonb;
+begin
+  perform tests.as_service();
+  perform public.internal_record_preflight_estimate(i.id, p_estimate)
+    from public.screenshot_extraction_images i where i.job_id = p_job and i.state = 'PENDING' and i.preflight_estimate is null;
+  v := public.internal_check_job_budget(p_job);
+  perform tests.as_owner();
+  return v;
+end $$;
+
 grant execute on all functions in schema tests to public;
 
 -- Stage 3A: new analyses of screenshot cases require a confirmed transcript (TRANSCRIPT_NOT_CONFIRMED). Older

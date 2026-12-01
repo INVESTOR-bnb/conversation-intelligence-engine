@@ -99,6 +99,7 @@ select tests.is((:'r1'::jsonb ->> 'images')::int, 2, 'job created with one check
 select tests.is((public.founder_request_extraction(:'c', :'key1') ->> 'replayed')::boolean, true, 'same idempotency key → same job (double tap / replay)');
 select tests.throws(format('select public.founder_request_extraction(%L, gen_random_uuid())', :'c'), '^JOB_ALREADY_ACTIVE', 'a second job while one is active is refused');
 select (:'r1'::jsonb ->> 'job_id') as job \gset
+select tests.is(tests.budget_checked(:'job') ->> 'ok', 'true', 'job budget gate passed on measured estimates (2 x USD 0.060051 within USD 2.00)');
 select pg_temp.shot_case('SHOT-NOOWNER', null) as nown \gset
 select tests.login(tests.founder());
 select tests.throws(format('select public.founder_request_extraction(%L, gen_random_uuid())', :'nown'), '^OWNER_ROLE_REQUIRED', 'no extraction until the business says whose phone took the screenshots');
@@ -166,6 +167,7 @@ select tests.is((select held_usd from public.screenshot_extraction_images where 
 select pg_temp.shot_case('SHOT-BIG') as big \gset
 select tests.login(tests.founder());
 select (public.founder_request_extraction(:'big', gen_random_uuid()) ->> 'job_id') as bigjob \gset
+select tests.budget_checked(:'bigjob');
 select tests.as_owner();
 select pg_temp.svc(format('select public.internal_claim_extraction_image(%L, %L)', :'bigjob', 'inv-ffffffff')) as clb \gset
 select tests.is(pg_temp.svc(format('select public.internal_reserve_extraction_image(%L, %L, 9000)', :'clb'::jsonb ->> 'image_id', 'inv-ffffffff')) ->> 'code',

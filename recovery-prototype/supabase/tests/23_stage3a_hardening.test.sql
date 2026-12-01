@@ -36,6 +36,7 @@ update private.extraction_spend_config set enabled = true, monthly_allowance_usd
 select pg_temp.shot_case('HARD-1') as c \gset
 select tests.login(tests.founder());
 select (public.founder_request_extraction(:'c', gen_random_uuid()) ->> 'job_id') as job \gset
+select tests.budget_checked(:'job');
 select tests.as_owner();
 select (pg_temp.svc(format('select public.internal_claim_extraction_image(%L, %L)', :'job', 'inv-h-000001')) ->> 'image_id') as img \gset
 select pg_temp.svc(format('select public.internal_reserve_extraction_image(%L, %L, 4095)', :'img', 'inv-h-000001'));

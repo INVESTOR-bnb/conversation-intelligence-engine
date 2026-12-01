@@ -12,9 +12,13 @@
 //   node supabase/scripts/stage3a-deploy.mjs on-failure   (workflow, if a step failed or timed out) keep spending
 //                                                         off, print the recovery procedure for the step reached
 //
-// Safety model: every step is a gate. At the first failure it stops, switches spending off again (idempotent),
-// prints the exact recovery procedure for that step and exits non-zero — so the frontend job (which needs this job's
-// success) never runs. It never rolls back automatically and never deletes anything. No provider is called.
+// Safety model: every step is a gate. Spending is switched OFF before the migration and NOTHING in the sequence ever
+// switches it on again (no deployment SQL sets enabled = true; pinned by tests), so a partial deployment is safe even
+// if no failure handling runs at all — a terminated GitHub runner cannot be relied on to run its failure step. When
+// the runner is alive, at the first failure it stops, re-confirms spending off (idempotent), prints the exact recovery
+// procedure for that step and exits non-zero — so the frontend job (which needs this job's success) never runs. It
+// never rolls back automatically and never deletes anything. No provider is called. Independent of GitHub and of both
+// tokens: the "RRE emergency stop" snippet in the Supabase SQL Editor (supabase/admin/emergency_stop.sql).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -125,6 +129,7 @@ export function staticGates(cfg, env) {
   for (const f of FUNCTIONS) if (!existsSync(join(APP, 'supabase/functions', f, 'index.ts'))) p.push(`function ${f} is missing`);
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(String(cfg.synthetic_business_id ?? ''))) p.push('no approved synthetic test business in supabase/deploy/stage3a-deploy.json (synthetic_business_id)');
   if (!cfg.synthetic_business_name || /['\\]/.test(cfg.synthetic_business_name) || cfg.synthetic_business_name.length > 200) p.push('the approved business name is missing or contains a quote');
+  if ((env.CONFIRM_SYNTHETIC_BUSINESS ?? '') !== cfg.synthetic_business_name) p.push('the founder has not confirmed the approved synthetic business (workflow input confirm_synthetic_business must be its exact name)');
   const read = env.SUPABASE_ACCESS_TOKEN ?? ''; const dep = env.SUPABASE_DEPLOY_TOKEN ?? '';
   if (!TOKEN_RE.test(read)) p.push('the read-only token (SUPABASE_ACCESS_TOKEN) is missing or not a Supabase access token');
   if (!TOKEN_RE.test(dep)) p.push('the deployment token (SUPABASE_DEPLOY_TOKEN) is missing or not a Supabase access token');
@@ -263,6 +268,8 @@ export async function run(env = process.env, mode = 'deploy') {
 export async function afterFailure(at, env = process.env) {
   const readToken = env.SUPABASE_ACCESS_TOKEN ?? ''; const deployToken = env.SUPABASE_DEPLOY_TOKEN ?? '';
   secrets.push(readToken, deployToken);
+  // rehearsal only: a terminated runner runs NO failure handling at all — spending must already be off by construction
+  if (TEST && env.RRE_DEPLOY_SIMULATE_RUNNER_DEATH === '1') { out('SIMULATED RUNNER DEATH: no failure handling ran'); return; }
   const changed = STEPS.indexOf(at) >= STEPS.indexOf('spending-off');
   if (changed && TOKEN_RE.test(deployToken) && TOKEN_RE.test(readToken)) {
     try { const s = await spendingOff(deployToken, readToken); out(`SAFE  spending re-confirmed OFF (analysis ${s.analysis ? 'ON' : 'OFF'}, extraction ${s.extraction === null ? 'not installed' : s.extraction ? 'ON' : 'OFF'})`); }

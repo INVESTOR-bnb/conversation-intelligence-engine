@@ -124,6 +124,9 @@ create table public.screenshot_extraction_jobs (
   requested_by uuid,
   created_at timestamptz not null default now(),
   finished_at timestamptz,
+  -- job-level budget gate: the aggregate worst case of the MEASURED token estimates, checked before any paid request
+  budget_checked_at timestamptz,
+  budget_worst_case_usd numeric(12, 6) check (budget_worst_case_usd is null or budget_worst_case_usd >= 0),
   foreign key (case_id, business_id) references public.cases (id, business_id) on delete cascade,
   unique (case_id, idempotency_key),
   unique (case_id, run_no)
@@ -144,6 +147,8 @@ create table public.screenshot_extraction_images (
   claimed_by text check (claimed_by is null or char_length(claimed_by) <= 100),
   claimed_at timestamptz,
   estimate_tokens integer check (estimate_tokens is null or estimate_tokens > 0),
+  -- measured before ANY paid request of the job (0 = this image will not be sent: its file check failed)
+  preflight_estimate integer check (preflight_estimate is null or preflight_estimate >= 0),
   input_bound integer check (input_bound is null or input_bound > 0),
   reserved_usd numeric(12, 6) not null default 0 check (reserved_usd >= 0),
   input_tokens integer check (input_tokens is null or input_tokens >= 0),
@@ -368,15 +373,16 @@ begin
   if v_n = 0 then
     perform private.fail('INSUFFICIENT_EVIDENCE', 'no stored screenshots');
   end if;
-  -- headroom for the whole job at the largest allowed estimate (each image is still reserved individually)
+  -- coarse check here; the BINDING check is the job budget gate (internal_check_job_budget): the aggregate worst
+  -- case of the MEASURED token estimates must fit before any paid request of the job is allowed
   v_max_each := (private.extraction_image_reservation(v_cfg.max_estimate_tokens) ->> 'reserved_usd')::numeric;
   v_month := private.extraction_committed_usd(date_trunc('month', now()));
   v_day := private.extraction_committed_usd(now() - interval '24 hours', v_case.business_id);
-  if v_month + v_n * v_max_each > v_cfg.monthly_allowance_usd then
-    perform private.fail('BUDGET_EXCEEDED', format('monthly extraction allowance: committed %s, this job needs up to %s, allowance %s',
-      v_month, v_n * v_max_each, v_cfg.monthly_allowance_usd));
+  if v_cfg.monthly_allowance_usd - v_month < (private.extraction_image_reservation(1000) ->> 'reserved_usd')::numeric then
+    perform private.fail('BUDGET_EXCEEDED', format('monthly extraction allowance: committed %s of %s; not even one screenshot fits',
+      v_month, v_cfg.monthly_allowance_usd));
   end if;
-  if v_day + v_n * v_max_each > v_cfg.per_business_daily_usd then
+  if v_cfg.per_business_daily_usd - v_day < (private.extraction_image_reservation(1000) ->> 'reserved_usd')::numeric then
     perform private.fail('BUDGET_EXCEEDED', 'daily extraction limit for this business');
   end if;
   select coalesce(max(run_no), 0) + 1 into v_run from public.screenshot_extraction_jobs where case_id = v_case.id;
@@ -440,6 +446,10 @@ begin
   if exists (select 1 from public.screenshot_extraction_images where job_id = p_job_id and state = 'CLAIMED') then
     return jsonb_build_object('busy', true);
   end if;
+  -- no image may be claimed (so no paid request sent) before the job budget gate passed on measured estimates
+  if v_job.budget_checked_at is null then
+    return jsonb_build_object('refused', 'BUDGET_NOT_CHECKED');
+  end if;
   select * into v_img from public.screenshot_extraction_images
   where job_id = p_job_id and state = 'PENDING' order by position, attempt limit 1 for update;
   if not found then
@@ -453,7 +463,95 @@ begin
     'sha256', v_img.sha256, 'storage_path', v_shot.storage_path, 'mime_type', v_shot.mime_type,
     'file_deleted', v_shot.file_deleted_at is not null or v_shot.id is null,
     'case_id', v_job.case_id, 'business_id', v_job.business_id, 'owner_role', v_job.owner_role,
-    'model', v_job.model, 'prompt_version', v_job.prompt_version);
+    'model', v_job.model, 'prompt_version', v_job.prompt_version, 'preflight_estimate', v_img.preflight_estimate);
+end $$;
+
+-- ================================================================ job budget gate (measured estimates, before any paid request)
+-- 1. the images still to read, with what the step needs to measure their token estimates (free provider requests)
+create function public.internal_job_estimate_targets(p_job_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_job public.screenshot_extraction_jobs;
+  v_cfg private.extraction_spend_config;
+begin
+  perform private.require_service();
+  select * into v_job from public.screenshot_extraction_jobs where id = p_job_id;
+  if not found then perform private.fail('NOT_FOUND', 'job not found'); end if;
+  if v_job.budget_checked_at is not null or v_job.status <> 'ACTIVE' then
+    return jsonb_build_object('checked', v_job.budget_checked_at is not null, 'status', v_job.status, 'images', '[]'::jsonb);
+  end if;
+  select * into v_cfg from private.extraction_spend_config where id = 1;
+  if not v_cfg.enabled then return jsonb_build_object('refused', 'EXTRACTION_DISABLED'); end if;
+  if not private.processor_allowed(v_job.business_id, 'EXTRACTION') then return jsonb_build_object('refused', 'PROCESSOR_NOT_APPROVED'); end if;
+  return jsonb_build_object('checked', false, 'status', v_job.status, 'images', coalesce((
+    select jsonb_agg(jsonb_build_object('image_id', i.id, 'position', i.position, 'sha256', i.sha256, 'storage_path', s.storage_path,
+             'mime_type', s.mime_type, 'file_deleted', s.file_deleted_at is not null or s.id is null,
+             'case_id', v_job.case_id, 'business_id', v_job.business_id, 'owner_role', v_job.owner_role) order by i.position)
+    from public.screenshot_extraction_images i left join public.case_screenshots s on s.id = i.screenshot_id
+    where i.job_id = p_job_id and i.state = 'PENDING' and i.preflight_estimate is null), '[]'::jsonb));
+end $$;
+
+-- 2. one measured estimate (once per image; 0 = the image will not be sent because its file check failed)
+create function public.internal_record_preflight_estimate(p_image_id uuid, p_estimate integer) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_img public.screenshot_extraction_images;
+begin
+  perform private.require_service();
+  if p_estimate is null or p_estimate < 0 or p_estimate > 1000000 then perform private.fail('VALIDATION', 'estimate'); end if;
+  select * into v_img from public.screenshot_extraction_images where id = p_image_id for update;
+  if not found then perform private.fail('NOT_FOUND', 'image not found'); end if;
+  if v_img.state <> 'PENDING' or exists (select 1 from public.screenshot_extraction_jobs where id = v_img.job_id and budget_checked_at is not null) then
+    perform private.fail('INVALID_STATE', 'the job budget was already checked');
+  end if;
+  update public.screenshot_extraction_images set preflight_estimate = coalesce(preflight_estimate, p_estimate) where id = p_image_id;
+  return jsonb_build_object('recorded', true);
+end $$;
+
+-- 3. the gate: the aggregate worst case of every image still to read must fit what is left of BOTH the monthly
+--    allowance and the business's daily limit. Otherwise the job is STOPPED before any paid request.
+create function public.internal_check_job_budget(p_job_id uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_job public.screenshot_extraction_jobs;
+  v_cfg private.extraction_spend_config;
+  v_missing integer;
+  v_too_large integer;
+  v_worst numeric;
+  v_available numeric;
+  v_reason text;
+begin
+  perform private.require_service();
+  select * into v_job from public.screenshot_extraction_jobs where id = p_job_id for update;
+  if not found then perform private.fail('NOT_FOUND', 'job not found'); end if;
+  if v_job.budget_checked_at is not null then
+    return jsonb_build_object('ok', true, 'worst_case_usd', v_job.budget_worst_case_usd, 'replayed', true);
+  end if;
+  if v_job.status <> 'ACTIVE' then return jsonb_build_object('ok', false, 'code', 'JOB_NOT_ACTIVE'); end if;
+  select * into v_cfg from private.extraction_spend_config where id = 1 for update;
+  select count(*) filter (where preflight_estimate is null), count(*) filter (where preflight_estimate > v_cfg.max_estimate_tokens),
+         coalesce(sum(case when preflight_estimate > 0 then (private.extraction_image_reservation(least(preflight_estimate, v_cfg.max_estimate_tokens)) ->> 'reserved_usd')::numeric else 0 end), 0)
+    into v_missing, v_too_large, v_worst
+  from public.screenshot_extraction_images where job_id = p_job_id and state = 'PENDING';
+  if v_missing > 0 then return jsonb_build_object('ok', false, 'code', 'ESTIMATES_MISSING', 'missing', v_missing); end if;
+  v_available := least(v_cfg.monthly_allowance_usd - private.extraction_committed_usd(date_trunc('month', now())),
+                       v_cfg.per_business_daily_usd - private.extraction_committed_usd(now() - interval '24 hours', v_job.business_id));
+  if not v_cfg.enabled then v_reason := 'EXTRACTION_DISABLED';
+  elsif v_too_large > 0 then v_reason := 'ESTIMATE_TOO_LARGE';
+  elsif v_worst > v_available then v_reason := 'JOB_BUDGET_INSUFFICIENT';
+  end if;
+  if v_reason is not null then
+    update public.screenshot_extraction_jobs set status = 'STOPPED', finished_at = now(),
+      stop_reason = left(format('%s: worst case %s, available %s (nothing was sent)', v_reason, round(v_worst, 6), round(v_available, 6)), 200)
+    where id = p_job_id;
+    perform private.audit('EXTRACTION_BUDGET_REFUSED', v_job.case_id, v_job.business_id, 'SYSTEM', null,
+      jsonb_build_object('job_id', p_job_id, 'code', v_reason, 'worst_case_usd', round(v_worst, 6), 'available_usd', round(v_available, 6)));
+    return jsonb_build_object('ok', false, 'code', v_reason, 'worst_case_usd', round(v_worst, 6), 'available_usd', round(v_available, 6));
+  end if;
+  update public.screenshot_extraction_jobs set budget_checked_at = now(), budget_worst_case_usd = round(v_worst, 6) where id = p_job_id;
+  perform private.audit('EXTRACTION_BUDGET_CHECKED', v_job.case_id, v_job.business_id, 'SYSTEM', null,
+    jsonb_build_object('job_id', p_job_id, 'worst_case_usd', round(v_worst, 6), 'available_usd', round(v_available, 6)));
+  return jsonb_build_object('ok', true, 'worst_case_usd', round(v_worst, 6), 'available_usd', round(v_available, 6));
 end $$;
 
 create function private.extraction_claimed_image(p_image_id uuid, p_invocation text) returns public.screenshot_extraction_images
@@ -640,8 +738,8 @@ begin
     perform private.fail('JOB_ALREADY_ACTIVE', 'another extraction is running for this case');
   end if;
   update public.screenshot_extraction_images set state = 'SUPERSEDED' where id = v_img.id and state = 'FAILED';
-  insert into public.screenshot_extraction_images (job_id, case_id, business_id, screenshot_id, position, sha256, attempt)
-  values (v_img.job_id, v_img.case_id, v_img.business_id, v_img.screenshot_id, v_img.position, v_img.sha256, v_img.attempt + 1);
+  insert into public.screenshot_extraction_images (job_id, case_id, business_id, screenshot_id, position, sha256, attempt, preflight_estimate)
+  values (v_img.job_id, v_img.case_id, v_img.business_id, v_img.screenshot_id, v_img.position, v_img.sha256, v_img.attempt + 1, v_img.preflight_estimate);
   update public.screenshot_extraction_jobs set status = 'ACTIVE', finished_at = null where id = v_job.id;
   perform private.audit('EXTRACTION_IMAGE_RETRY', v_img.case_id, v_img.business_id, 'FOUNDER', null,
     jsonb_build_object('image_id', v_img.id, 'position', v_img.position, 'held_usd', v_img.held_usd));
@@ -1481,7 +1579,8 @@ revoke all on function
   public.internal_mark_extraction_dispatched(uuid, text), public.internal_release_extraction_image(uuid, text, text),
   public.internal_analysis_evidence_current(uuid), public.founder_purge_expired_raw_answers(boolean),
   public.client_request_transcript_reorder(uuid, integer[], integer),
-  public.internal_save_reordered_transcript(uuid, uuid, integer[], integer, jsonb, uuid)
+  public.internal_save_reordered_transcript(uuid, uuid, integer[], integer, jsonb, uuid),
+  public.internal_job_estimate_targets(uuid), public.internal_record_preflight_estimate(uuid, integer), public.internal_check_job_budget(uuid)
   from public, anon, authenticated, service_role;
 
 grant execute on function
@@ -1499,5 +1598,6 @@ grant execute on function
   public.internal_record_extraction_image(uuid, text, boolean, boolean, text, integer, integer, integer, text, text),
   public.internal_extraction_results(uuid), public.internal_save_extraction_transcript(uuid, jsonb),
   public.internal_mark_extraction_dispatched(uuid, text), public.internal_release_extraction_image(uuid, text, text),
-  public.internal_analysis_evidence_current(uuid), public.internal_save_reordered_transcript(uuid, uuid, integer[], integer, jsonb, uuid)
+  public.internal_analysis_evidence_current(uuid), public.internal_save_reordered_transcript(uuid, uuid, integer[], integer, jsonb, uuid),
+  public.internal_job_estimate_targets(uuid), public.internal_record_preflight_estimate(uuid, integer), public.internal_check_job_budget(uuid)
   to service_role;

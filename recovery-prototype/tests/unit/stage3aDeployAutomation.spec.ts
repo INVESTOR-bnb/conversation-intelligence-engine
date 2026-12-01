@@ -19,11 +19,14 @@ test('the committed configuration pins the reviewed files, the four functions an
   expect(cfg.verify_sql_sha256).toBe(sha(cfg.verify_sql));
   expect(cfg.functions).toEqual(['analyze-case', 'extract-screenshots', 'screenshot-view', 'rebuild-transcript']);
   expect(FUNCTIONS).toEqual(cfg.functions);
-  expect(cfg.synthetic_business_id).toBeNull(); // named by the founder and the architect in a separate reviewed commit
+  // approved by the architect (run 75 lists it): the sole synthetic test business
+  expect(cfg.synthetic_business_id).toBe('86220887-85e6-44cf-857e-e2fcd5cee525');
+  expect(cfg.synthetic_business_name).toBe('Synthetic Autos A');
   const env = { SUPABASE_ACCESS_TOKEN: `sbp_${'a'.repeat(30)}`, SUPABASE_DEPLOY_TOKEN: `sbp_${'b'.repeat(30)}`, GITHUB_SHA: 'x', EXPECTED_SHA: 'x' };
-  expect(staticGates(cfg, env).join('; ')).toContain('no approved synthetic test business');
-  expect(staticGates({ ...cfg, synthetic_business_id: '86220887-85e6-44cf-857e-e2fcd5cee525', synthetic_business_name: 'Synthetic Autos A' },
-    { ...env, SUPABASE_DEPLOY_TOKEN: env.SUPABASE_ACCESS_TOKEN }).join('; ')).toContain('SEPARATE token');
+  expect(staticGates(cfg, env).join('; ')).toContain('has not confirmed the approved synthetic business'); // the founder's typed confirmation is required
+  expect(staticGates(cfg, { ...env, CONFIRM_SYNTHETIC_BUSINESS: 'synthetic autos a' }).join('; ')).toContain('has not confirmed'); // exact name only
+  expect(staticGates({ ...cfg, synthetic_business_id: null }, { ...env, CONFIRM_SYNTHETIC_BUSINESS: 'Synthetic Autos A' }).join('; ')).toContain('no approved synthetic test business');
+  expect(staticGates(cfg, { ...env, CONFIRM_SYNTHETIC_BUSINESS: 'Synthetic Autos A', SUPABASE_DEPLOY_TOKEN: env.SUPABASE_ACCESS_TOKEN }).join('; ')).toContain('SEPARATE token');
 });
 
 test('every step has an exact recovery procedure; nothing in it rolls back or deletes automatically', () => {
@@ -48,10 +51,15 @@ test('workflow: the temporary deployment token reaches only the two deployment s
   const run = withDeployToken[0];
   expect(run).toContain("if: inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume'");
   expect(run).toContain('EXPECTED_SHA: ${{ inputs.expected_sha }}');
+  expect(run).toContain('CONFIRM_SYNTHETIC_BUSINESS: ${{ inputs.confirm_synthetic_business }}');
   expect(run).toContain('node supabase/scripts/stage3a-deploy.mjs resume; else node supabase/scripts/stage3a-deploy.mjs run; fi');
-  expect(withDeployToken[1]).toContain("if: failure() && (inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume')");
+  expect(withDeployToken[1]).toContain("if: (failure() || cancelled()) && (inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume')");
   const chosen = steps.find((x) => x.startsWith('Run the chosen paid-staging action'))!;
   expect(chosen).toContain("!startsWith(inputs.target, 'paid-stage3a-deploy')");
+  const smoke = steps.find((x) => x.startsWith('Stage 3A smoke tests'))!;
+  expect(smoke).toContain("if: inputs.target == 'paid-stage3a-smoke'");
+  expect(smoke).not.toMatch(/SUPABASE_ACCESS_TOKEN|SUPABASE_DEPLOY_TOKEN|KIMI_API_KEY|SERVICE_ROLE|SECRET_KEY/); // public key + synthetic accounts only
+  expect(steps.filter((x) => x.includes('secrets.SMOKE_FOUNDER_PASSWORD }}')).map((x) => x.split('\n')[0])).toEqual(['Stage 3A smoke tests (authenticated, zero provider cost)']);
 });
 
 test('workflow: the frontend is released for the Stage 3A target only after the backend job succeeded in the same run', () => {
@@ -60,4 +68,16 @@ test('workflow: the frontend is released for the Stage 3A target only after the 
   expect(deploy).toContain("(startsWith(inputs.target, 'paid-stage3a-deploy') && needs.paid-staging.result == 'success')");
   expect(deploy).toContain('!cancelled()');
   expect(deploy).toContain("inputs.target == 'frontend' || inputs.target == ''"); // ordinary frontend deploys are unchanged
+});
+
+test('no deployment SQL can switch spending on: a partial deployment is safe even if no failure handling runs', () => {
+  for (const f of ['supabase/deploy/stage3a_deploy.sql', 'supabase/deploy/stage3a_spending_off.sql', 'supabase/deploy/stage3a_classify.sql']) {
+    const code = readFileSync(app(f), 'utf8').split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
+    expect(code, f).not.toMatch(/enabled\s*=\s*true/i);
+    expect(code, f).not.toMatch(/set\s+enabled\s*=(?!\s*false)/i);
+  }
+  // the migration creates extraction OFF with a USD 0 allowance
+  const mig = readFileSync(app('supabase/deploy/stage3a_deploy.sql'), 'utf8');
+  expect(mig).toContain('enabled boolean not null default false');
+  expect(mig).toContain('monthly_allowance_usd numeric(10, 4) not null default 0');
 });

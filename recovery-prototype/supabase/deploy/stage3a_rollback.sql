@@ -42,7 +42,8 @@ revoke execute on function
   public.internal_claim_extraction_image(uuid, text), public.internal_reserve_extraction_image(uuid, text, integer),
   public.internal_record_extraction_image(uuid, text, boolean, boolean, text, integer, integer, integer, text, text),
   public.internal_extraction_results(uuid), public.internal_save_extraction_transcript(uuid, jsonb),
-  public.internal_save_reordered_transcript(uuid, uuid, integer[], integer, jsonb, uuid)
+  public.internal_save_reordered_transcript(uuid, uuid, integer[], integer, jsonb, uuid),
+  public.internal_job_estimate_targets(uuid), public.internal_record_preflight_estimate(uuid, integer), public.internal_check_job_budget(uuid)
   from service_role;
 
 do $postcheck$

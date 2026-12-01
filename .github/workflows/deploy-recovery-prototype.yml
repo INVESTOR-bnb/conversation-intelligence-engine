@@ -28,6 +28,8 @@
 #                                  succeeded in the same run.
 #   paid-stage3a-deploy-resume     after a stop PAST the migration only: requires Stage 3A installed and verified, never
 #                                  re-runs the migration; completes the functions, classification and final checks
+#   paid-stage3a-smoke             after the deployment: authenticated checks at ZERO provider cost (three synthetic
+#                                  accounts from TEMPORARY secrets SMOKE_*; supabase/scripts/stage3a-smoke.mjs)
 #   paid-stage3a-preflight         READ-ONLY facts before the Stage 3A deployment (table reads only; works with a
 #                                  read-only access token; no provider key used, nothing changed)
 #   paid-vision-validation         the six rendered synthetic fixtures (validation/real-android-v1; cap USD 0.40, one-time
@@ -66,9 +68,14 @@ on:
         type: choice
         required: true
         default: frontend
-        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark, paid-vision-validation, paid-stage3a-preflight, paid-stage3a-deploy, paid-stage3a-deploy-resume]
+        options: [frontend, frontend-check, auth-probe, paid-readiness, paid-activate, paid-deactivate, paid-deactivate-and-remove-key, paid-diagnose, paid-function-deploy, paid-vision-capability, paid-vision-benchmark, paid-vision-validation, paid-stage3a-preflight, paid-stage3a-deploy, paid-stage3a-deploy-resume, paid-stage3a-smoke]
       expected_sha:
         description: Paid targets only — the full 40-character commit hash this run must execute
+        type: string
+        required: false
+        default: ''
+      confirm_synthetic_business:
+        description: Stage 3A deployment only — type the approved synthetic test business name exactly, confirming all its cases are synthetic
         type: string
         required: false
         default: ''
@@ -374,12 +381,16 @@ jobs:
           HAS_SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
           HAS_KIMI_API_KEY: ${{ secrets.KIMI_API_KEY != '' }}
           HAS_SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN != '' }}
+          HAS_SMOKE_ACCOUNTS: ${{ secrets.SMOKE_CLIENT_A_EMAIL != '' && secrets.SMOKE_CLIENT_A_PASSWORD != '' && secrets.SMOKE_CLIENT_B_EMAIL != '' && secrets.SMOKE_CLIENT_B_PASSWORD != '' && secrets.SMOKE_FOUNDER_EMAIL != '' && secrets.SMOKE_FOUNDER_PASSWORD != '' }}
         run: |
           fail=0
           [ "$HAS_SUPABASE_ACCESS_TOKEN" = "true" ] || { echo "::error::Missing secret SUPABASE_ACCESS_TOKEN in environment staging-paid"; fail=1; }
           if [ "$TARGET" = paid-stage3a-deploy ] || [ "$TARGET" = paid-stage3a-deploy-resume ]; then
             [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ] || { echo "::error::Missing the temporary secret SUPABASE_DEPLOY_TOKEN in environment staging-paid (deployment window only)"; fail=1; }
-          elif [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ]; then
+          elif [ "$TARGET" = paid-stage3a-smoke ]; then
+            [ "$HAS_SMOKE_ACCOUNTS" = "true" ] || { echo "::error::Missing the temporary SMOKE_* account secrets in environment staging-paid"; fail=1; }
+          fi
+          if [ "$TARGET" != paid-stage3a-deploy ] && [ "$TARGET" != paid-stage3a-deploy-resume ] && [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ]; then
             echo "::warning::SUPABASE_DEPLOY_TOKEN still exists: delete it from staging-paid and revoke it in Supabase (it is only for the Stage 3A deployment window)"
           fi
           case "$TARGET" in paid-activate|paid-vision-*) [ "$HAS_KIMI_API_KEY" = "true" ] || { echo "::error::Missing secret KIMI_API_KEY in environment staging-paid"; fail=1; } ;; esac
@@ -452,6 +463,7 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          CONFIRM_SYNTHETIC_BUSINESS: ${{ inputs.confirm_synthetic_business }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}
           RRE_DEPLOY_PROGRESS: ${{ runner.temp }}/rre-stage3a-progress.json
@@ -459,15 +471,31 @@ jobs:
           if [ "$TARGET" = paid-stage3a-deploy-resume ]; then node supabase/scripts/stage3a-deploy.mjs resume; else node supabase/scripts/stage3a-deploy.mjs run; fi
 
       - name: Stage 3A deployment stopped — keep spending off and show the recovery procedure
-        if: failure() && (inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume')
+        # best effort only: a terminated runner runs no step at all (spending is already off by construction; the
+        # independent stop is the "RRE emergency stop" snippet in the Supabase SQL Editor)
+        if: (failure() || cancelled()) && (inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume')
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}
           RRE_DEPLOY_PROGRESS: ${{ runner.temp }}/rre-stage3a-progress.json
         run: node supabase/scripts/stage3a-deploy.mjs on-failure
 
+      - name: Stage 3A smoke tests (authenticated, zero provider cost)
+        if: inputs.target == 'paid-stage3a-smoke'
+        timeout-minutes: 10
+        env:
+          RRE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          RRE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          SMOKE_CLIENT_A_EMAIL: ${{ secrets.SMOKE_CLIENT_A_EMAIL }}
+          SMOKE_CLIENT_A_PASSWORD: ${{ secrets.SMOKE_CLIENT_A_PASSWORD }}
+          SMOKE_CLIENT_B_EMAIL: ${{ secrets.SMOKE_CLIENT_B_EMAIL }}
+          SMOKE_CLIENT_B_PASSWORD: ${{ secrets.SMOKE_CLIENT_B_PASSWORD }}
+          SMOKE_FOUNDER_EMAIL: ${{ secrets.SMOKE_FOUNDER_EMAIL }}
+          SMOKE_FOUNDER_PASSWORD: ${{ secrets.SMOKE_FOUNDER_PASSWORD }}
+        run: node supabase/scripts/stage3a-smoke.mjs
+
       - name: Run the chosen paid-staging action
-        if: ${{ !startsWith(inputs.target, 'paid-vision-') && !startsWith(inputs.target, 'paid-stage3a-deploy') }}
+        if: ${{ !startsWith(inputs.target, 'paid-vision-') && !startsWith(inputs.target, 'paid-stage3a-deploy') && inputs.target != 'paid-stage3a-smoke' }}
         env:
           TARGET: ${{ inputs.target }}
           RRE_SNAPSHOT_FILE: ${{ runner.temp }}/rre-before-function-deploy.json

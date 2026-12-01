@@ -91,13 +91,16 @@ function config(over: Record<string, unknown> = {}) {
   const c = { ...JSON.parse(readFileSync(join(APP, 'supabase/deploy/stage3a-deploy.json'), 'utf8')), synthetic_business_id: BIZ_A, synthetic_business_name: bizName(), ...over };
   const f = join(mkdtempSync(join(tmpdir(), 'rre-3a-cfg-')), 'cfg.json'); writeFileSync(f, JSON.stringify(c)); return f;
 }
-function deploy(opts: { cmd?: string; cfg?: string; fail?: string; read?: string; dep?: string; progress?: string } = {}): Promise<{ code: number | null; out: string; cli: { deployed: Record<string, number>; calls: { args: string[]; token: string }[] } }> {
+let lastCfg = '';
+const cfgDefault = () => (lastCfg = config());
+function deploy(opts: { cmd?: string; cfg?: string; fail?: string; read?: string; dep?: string; progress?: string; dead?: boolean; confirm?: string } = {}): Promise<{ code: number | null; out: string; cli: { deployed: Record<string, number>; calls: { args: string[]; token: string }[] } }> {
   const dir = mkdtempSync(join(tmpdir(), 'rre-3a-run-'));
   cliState = join(dir, 'cli.json'); writeFileSync(cliState, JSON.stringify({ deployed: {}, calls: [] }));
   const progress = opts.progress ?? join(dir, 'progress.json');
   const child = spawn(process.execPath, [SCRIPT, opts.cmd ?? 'run'], { env: { PATH: process.env.PATH ?? '', RRE_DEPLOY_TEST: '1', RRE_MGMT_BASE: MGMT, RRE_FUNCTIONS_BASE: GW,
-    RRE_SUPABASE_CLI: FAKE_CLI, RRE_DEPLOY_PROGRESS: progress, RRE_DEPLOY_CONFIG: opts.cfg ?? config(), FAKE_CLI_STATE: cliState, FAKE_CLI_TOKEN: DEPLOY,
-    FAKE_CLI_FAIL: opts.fail ?? '', SUPABASE_ACCESS_TOKEN: opts.read ?? READ, SUPABASE_DEPLOY_TOKEN: opts.dep ?? DEPLOY } });
+    RRE_SUPABASE_CLI: FAKE_CLI, RRE_DEPLOY_PROGRESS: progress, RRE_DEPLOY_CONFIG: opts.cfg ?? (opts.cfg = cfgDefault()), FAKE_CLI_STATE: cliState, FAKE_CLI_TOKEN: DEPLOY,
+    FAKE_CLI_FAIL: opts.fail ?? '', SUPABASE_ACCESS_TOKEN: opts.read ?? READ, SUPABASE_DEPLOY_TOKEN: opts.dep ?? DEPLOY,
+    RRE_DEPLOY_SIMULATE_RUNNER_DEATH: opts.dead ? '1' : '', CONFIRM_SYNTHETIC_BUSINESS: opts.confirm ?? JSON.parse(readFileSync(opts.cfg ?? cfgDefault(), 'utf8')).synthetic_business_name ?? '' } });
   let out = ''; child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
   return new Promise((r) => child.on('exit', (code) => r({ code, out, cli: JSON.parse(readFileSync(cliState, 'utf8')) })));
 }
@@ -148,6 +151,7 @@ test('gates: wrong file hash, a missing approved business, equal tokens, a wrong
     ['same token', { dep: READ }, 'SEPARATE token'],
     ['name', { cfg: config({ synthetic_business_name: 'Somebody else' }) }, 'not on staging'],
     ['function list', { cfg: config({ functions: ['analyze-case'] }) }, 'function list must be exactly'],
+    ['no founder confirmation', { confirm: '' }, 'has not confirmed the approved synthetic business'],
   ] as const) {
     writes.length = 0;
     const r = await deploy(opts as Parameters<typeof deploy>[0]);
@@ -293,4 +297,24 @@ test('resume refuses to deploy functions when the installed Stage 3A does not ve
   const r = await deploy({ cmd: 'resume' });
   stoppedAt(r, 'verify');
   expect(r.cli.deployed).toEqual({});
+});
+
+test('runner death: with NO failure handling at all, spending is already off at every boundary after the switch-off', async () => {
+  const cases: [string, Parameters<typeof deploy>[0], () => void][] = [
+    ['migrate', {}, () => psql(`create function public.client_transcript_state(p uuid) returns jsonb language sql as 'select null::jsonb'`)],
+    ['verify', {}, () => { hook = (q) => { if (q.includes('rre:verify')) psql('update private.provider_capacity set rpm = 5'); }; }],
+    ...FUNCTIONS.map((f) => [`fn:${f}`, { fail: `deploy:${f}` }, () => {}] as [string, Parameters<typeof deploy>[0], () => void]),
+    ['classify', {}, () => { hook = (q) => { if (q.includes('do $classify$')) psql(`update public.businesses set name = name || ' (x)' where id = '${BIZ_A}'`); }; }],
+  ];
+  for (const [step, opts, prepare] of cases) {
+    db = `s${RUN}_${++n}`; psql(`create database ${db} template base`, 'postgres'); hook = null;
+    expect(analysisOn(), step).toBe(true); // ON before the run, as on staging (run 75)
+    prepare();
+    const r = await deploy({ ...opts, dead: true });
+    expect(r.out, step).toContain(`STAGE3A_DEPLOY_STOPPED at ${step}`);
+    expect(r.out, step).toContain('SIMULATED RUNNER DEATH: no failure handling ran');
+    expect(r.out, step).not.toContain('SAFE  spending re-confirmed');
+    expect(analysisOn(), step).toBe(false); // off because the sequence switched it off and never on again
+    expect(extractionOn(), step).toBe(false);
+  }
 });

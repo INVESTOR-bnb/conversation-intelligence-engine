@@ -130,6 +130,9 @@ export function createExtractScreenshotsHandler(deps: FnDeps): (req: Request) =>
         release: async (img, inv, reason) => asObj(await svc.rpc('internal_release_extraction_image', { p_image_id: img, p_invocation: inv, p_reason: reason })),
         results: async (job) => asObj(await svc.rpc('internal_extraction_results', { p_job_id: job })),
         saveTranscript: async (job, t) => asObj(await svc.rpc('internal_save_extraction_transcript', { p_job_id: job, p_transcript: t })),
+        estimateTargets: async (job) => asObj(await svc.rpc('internal_job_estimate_targets', { p_job_id: job })),
+        recordEstimate: async (img, est) => asObj(await svc.rpc('internal_record_preflight_estimate', { p_image_id: img, p_estimate: est })),
+        checkBudget: async (job) => asObj(await svc.rpc('internal_check_job_budget', { p_job_id: job })),
       };
       const invocation = `inv-${deps.invocationId ? deps.invocationId() : crypto.randomUUID()}`;
       const step = runExtractionStep(g.id, {

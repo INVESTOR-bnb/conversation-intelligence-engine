@@ -2,11 +2,16 @@
   "purpose": "Reviewed inputs of the controlled Stage 3A deployment (supabase/scripts/stage3a-deploy.mjs). Every value is checked by the deployment before anything is changed; the hashes pin the exact files the architect reviewed.",
   "project_ref": "aqwdwswpmbnzmkvyuqil",
   "deploy_sql": "supabase/deploy/stage3a_deploy.sql",
-  "deploy_sql_sha256": "e7a7341370096353605c8dd59bd48f0e8fe69ad830fbeb7110cee05e7efcd59b",
+  "deploy_sql_sha256": "6bdfcd233a0e45ab56fab4b6854347ba0d397eea54d3bb43b32275d9e4295887",
   "verify_sql": "supabase/deploy/stage3a_verify.sql",
   "verify_sql_sha256": "7b9b9b0dd32d4ea089b32a204e2e29f12aae599b548d61fd9a0043d8f2e43cca",
-  "functions": ["analyze-case", "extract-screenshots", "screenshot-view", "rebuild-transcript"],
-  "synthetic_business_id": null,
-  "synthetic_business_name": null,
-  "synthetic_business_note": "Set in a separate reviewed commit once the founder and the architect name the ONE synthetic test business (run 75 lists: 86220887-85e6-44cf-857e-e2fcd5cee525 Synthetic Autos A, 72752014-013e-48b2-973c-5cfd26ed96e4 Synthetic Business B, c4a537d7-72ae-4534-af37-192faab14509 Tester). The deployment refuses while it is null."
+  "functions": [
+    "analyze-case",
+    "extract-screenshots",
+    "screenshot-view",
+    "rebuild-transcript"
+  ],
+  "synthetic_business_id": "86220887-85e6-44cf-857e-e2fcd5cee525",
+  "synthetic_business_name": "Synthetic Autos A",
+  "synthetic_business_note": "Approved by the architect as the sole synthetic test business for Stage 3A, subject to the founder confirming that all its existing cases are exclusively synthetic: the read-only preflight (paid-stage3a-preflight) lists every case of this business (no conversation text) and the deployment requires the workflow input confirm_synthetic_business to equal this exact name."
 }

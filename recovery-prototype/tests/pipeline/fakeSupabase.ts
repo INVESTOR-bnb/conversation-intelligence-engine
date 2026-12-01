@@ -20,7 +20,7 @@ export const LEGACY_SERVICE = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xl
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const TABLES = ['contact_restrictions', 'analyses', 'case_messages', 'case_screenshots', 'cases', 'audit_log', 'client_recommendations', 'outcomes'];
-const RPCS: Record<string, 'uuid' | 'jsonb' | 'void'> = {
+const RPCS: Record<string, 'uuid' | 'jsonb' | 'void' | 'table'> = {
   founder_start_analysis: 'uuid', founder_abandon_analysis: 'void', internal_complete_analysis: 'void', whoami: 'jsonb',
   internal_reserve_ai_spend: 'jsonb', internal_ai_reservation_terms: 'jsonb', internal_ai_dispatch: 'jsonb', internal_ai_report_usage: 'void',
   client_create_case: 'uuid', client_submit_case: 'void', client_get_case: 'jsonb', founder_ai_spend_summary: 'jsonb',
@@ -31,6 +31,8 @@ const RPCS: Record<string, 'uuid' | 'jsonb' | 'void'> = {
   client_transcript_state: 'jsonb', client_save_transcript_version: 'jsonb', client_confirm_transcript: 'jsonb', founder_request_extraction: 'jsonb',
   internal_analysis_evidence_current: 'jsonb', internal_mark_extraction_dispatched: 'jsonb', internal_release_extraction_image: 'jsonb',
   client_request_transcript_reorder: 'jsonb', internal_save_reordered_transcript: 'jsonb',
+  founder_extraction_spend_summary: 'jsonb', client_list_cases: 'table',
+  internal_job_estimate_targets: 'jsonb', internal_record_preflight_estimate: 'jsonb', internal_check_job_budget: 'jsonb',
 };
 
 export interface RequestRecord { method: string; path: string; cred: string; query?: string }
@@ -59,6 +61,8 @@ export class FakeSupabase {
   passwords = new Map<string, string>();
   /** A shared, ordered log of requests across the local test servers (optional). */
   sequence: string[] | null = null;
+  /** Edge Functions served by real handlers (POST /functions/v1/<name>), for end-to-end checks. */
+  functions: Record<string, (r: Request) => Promise<Response>> = {};
 
   async start() {
     this.server = createServer((req, res) => { this.handle(req, res).catch(() => this.send(res, 500, { message: 'fake server error' })); });
@@ -120,6 +124,15 @@ export class FakeSupabase {
     for await (const c of req) chunks.push(c as Buffer);
     const body = Buffer.concat(chunks).toString('utf8');
 
+    const fnName = /^\/functions\/v1\/([a-z-]+)$/.exec(u.pathname)?.[1];
+    if (fnName && req.method === 'POST') {
+      const h = this.functions[fnName];
+      if (!h) return this.send(res, 404, { message: 'function not found' });
+      const r = await h(new Request(`http://fn/${fnName}`, { method: 'POST', body, headers: { 'content-type': 'application/json',
+        ...(typeof req.headers.authorization === 'string' ? { authorization: req.headers.authorization } : {}) } }));
+      res.writeHead(r.status, { 'content-type': 'application/json' }); res.end(await r.text()); return;
+    }
+
     if (req.method === 'POST' && u.pathname === '/auth/v1/token' && u.searchParams.get('grant_type') === 'password') {
       const { email, password } = JSON.parse(body || '{}') as { email?: string; password?: string };
       const id = typeof email === 'string' ? sql(`select id from auth.users where email = :'e'`, { e: email })[0] : undefined;
@@ -155,6 +168,10 @@ export class FakeSupabase {
         return `${k} => :'v${i}'`;
       });
       try {
+        if (RPCS[fn] === 'table') {
+          const rows = sql(`select coalesce(jsonb_agg(to_jsonb(t)), '[]') from public.${fn}(${parts.join(', ')}) t`, vars, who.as);
+          return this.send(res, 200, JSON.parse(rows.join('\n')));
+        }
         const out = sql(`select public.${fn}(${parts.join(', ')})`, vars, who.as);
         if (RPCS[fn] === 'void') return this.send(res, 204, null);
         if (RPCS[fn] === 'uuid') return this.send(res, 200, out[0]);

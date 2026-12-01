@@ -593,6 +593,15 @@ export const STAGE3A_PREFLIGHT_SQL = `json_build_object(
   'pending_analyses', (select count(*) from public.analyses where status = 'PENDING'))`;
 export const STAGE3A_PREFLIGHT_READS = [IN_FLIGHT_SQL, STATE_SQL, STAGE3A_PREFLIGHT_SQL];
 
+// the approved synthetic test business (supabase/deploy/stage3a-deploy.json): every case, WITHOUT conversation text,
+// so the founder can confirm they are all synthetic before the deployment
+export const BUSINESS_INVENTORY_SQL = (id) => `(select coalesce(json_agg(json_build_object('reference', c.reference, 'source', c.conversation_source,
+    'state', c.workflow_state, 'created', to_char(c.created_at, 'YYYY-MM-DD'),
+    'messages', (select count(*) from public.case_messages m where m.case_id = c.id),
+    'screenshots', (select count(*) from public.case_screenshots s where s.case_id = c.id),
+    'analyses', (select count(*) from public.analyses a where a.case_id = c.id)) order by c.created_at), '[]'::json)
+  from public.cases c where c.business_id = '${id}'::uuid)`;
+
 async function stage3aPreflight() {
   out('== Stage 3A preflight (read-only: table reads only; nothing is changed; works with a read-only access token)');
   const p = await read('stage3a-preflight', STAGE3A_PREFLIGHT_SQL);
@@ -606,6 +615,15 @@ async function stage3aPreflight() {
   out(`      businesses (all become UNCLASSIFIED at deployment; classify the synthetic ones SYNTHETIC before any analysis):`);
   for (const b of p.businesses ?? []) out(`        ${b.id} | ${b.name} | ${b.cases} case(s)`);
   out(`      screenshot cases (VER-C-COMPLEX is expected and left untouched): ${(p.screenshot_cases ?? []).map((c) => `${c.reference}=${c.state}`).join(', ') || 'none'}`);
+  const fs = await import('node:fs');
+  const cfg = JSON.parse(fs.readFileSync(new URL('../deploy/stage3a-deploy.json', import.meta.url), 'utf8'));
+  if (/^[0-9a-f-]{36}$/.test(String(cfg.synthetic_business_id ?? ''))) {
+    const approved = (p.businesses ?? []).find((b) => b.id === cfg.synthetic_business_id);
+    must(`the approved synthetic test business "${cfg.synthetic_business_name}" exists with exactly that name`, approved?.name === cfg.synthetic_business_name);
+    const inv = await read('business-inventory', BUSINESS_INVENTORY_SQL(cfg.synthetic_business_id));
+    out(`      every case of "${cfg.synthetic_business_name}" (no conversation text) — the founder confirms ALL are synthetic before deploying:`);
+    for (const c of inv) out(`        ${c.created} | ${c.reference} | ${c.source} | ${c.state} | ${c.messages} message(s), ${c.screenshots} screenshot(s), ${c.analyses} analysis/analyses`);
+  }
 }
 
 async function readiness(kimiKey) {
