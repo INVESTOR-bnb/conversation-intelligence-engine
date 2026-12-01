@@ -14,7 +14,9 @@ const save = () => writeFileSync(STATE, JSON.stringify(s));
 s.calls.push({ args: args.filter((a, i) => a !== '--workdir' && args[i - 1] !== '--workdir'), token: process.env.SUPABASE_ACCESS_TOKEN === process.env.FAKE_CLI_TOKEN ? 'deploy' : 'OTHER' });
 save();
 if (process.env.SUPABASE_ACCESS_TOKEN !== process.env.FAKE_CLI_TOKEN) { console.error('Unauthorized: invalid access token'); process.exit(1); }
-if (args[args.indexOf('--project-ref') + 1] !== 'aqwdwswpmbnzmkvyuqil') { console.error('wrong project'); process.exit(1); }
+// like the real CLI 2.117.0 (run #85): init takes no --project-ref; every other command needs the staging project
+if (args[0] === 'init' && args.includes('--project-ref')) { console.error('{"_tag":"Error","error":{"code":"UnrecognizedOption","message":"Unrecognized flag: --project-ref in command supabase init"}}'); process.exit(1); }
+if (args[0] !== 'init' && args[args.indexOf('--project-ref') + 1] !== 'aqwdwswpmbnzmkvyuqil') { console.error('wrong project'); process.exit(1); }
 if (args[0] === 'init') {
   if (fail === 'init') { console.error('init failed'); process.exit(1); }
   mkdirSync(join(wd, 'supabase'), { recursive: true }); writeFileSync(join(wd, 'supabase', 'config.toml'), 'project_id = "x"\n'); process.exit(0);

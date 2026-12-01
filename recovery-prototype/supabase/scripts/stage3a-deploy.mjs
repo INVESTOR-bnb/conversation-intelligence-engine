@@ -118,7 +118,9 @@ async function read(token, tag, q) {
   return typeof rows[0].r === 'string' ? JSON.parse(rows[0].r) : rows[0].r;
 }
 function cli(token, args, workdir) {
-  const r = spawnSync(CLI[0], [...CLI.slice(1), ...args, '--project-ref', REF, '--workdir', workdir],
+  // `supabase init` rejects --project-ref (CLI 2.117.0: "Unrecognized flag: --project-ref in command supabase init", run #85)
+  const ref = args[0] === 'init' ? [] : ['--project-ref', REF];
+  const r = spawnSync(CLI[0], [...CLI.slice(1), ...args, ...ref, '--workdir', workdir],
     { env: { ...process.env, SUPABASE_ACCESS_TOKEN: token, SUPABASE_DEPLOY_TOKEN: '' }, encoding: 'utf8', timeout: 600_000 });
   return { ok: r.status === 0, stdout: r.stdout ?? '', stderr: redact(r.stderr ?? '').slice(-2000) };
 }
