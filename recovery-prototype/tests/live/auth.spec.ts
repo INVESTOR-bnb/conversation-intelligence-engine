@@ -6,7 +6,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { MOCK_URL, MockSupabase, USERS } from './mockSupabase';
+import { B1, MOCK_URL, MockSupabase, USERS } from './mockSupabase';
 
 let mock: MockSupabase;
 
@@ -113,7 +113,9 @@ test.describe('role separation in the UI (server-derived role)', () => {
       await expect(page.getByRole('heading', { name: 'Not authorised' })).toBeVisible();
       await expect(page.getByText('Founder workspace')).toHaveCount(0);
     }
-    expect(mock.requests.filter((r) => r.includes('/rest/v1/businesses') || r.includes('/rest/v1/cases'))).toEqual([]);
+    // the only business read a client makes is its OWN classification (Stage 3A screenshot release; RLS-limited)
+    const own = (r: string) => r === `GET /rest/v1/businesses?select=data_class&id=eq.${B1}`;
+    expect(mock.requests.filter((r) => (r.includes('/rest/v1/businesses') && !own(r)) || r.includes('/rest/v1/cases'))).toEqual([]);
   });
 
   test('client page shows only client-safe fields', async ({ page }) => {
