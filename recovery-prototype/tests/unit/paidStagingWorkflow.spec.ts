@@ -61,7 +61,7 @@ test('the gate job has no environment and no secret; secrets exist only in the p
     "HAS_SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}",
     "HAS_KIMI_API_KEY: ${{ secrets.KIMI_API_KEY != '' }}",
     "HAS_SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN != '' }}", // presence only (Stage 3A deployment window)
-    "HAS_SMOKE_ACCOUNTS: ${{ secrets.SMOKE_CLIENT_A_EMAIL != '' && secrets.SMOKE_CLIENT_A_PASSWORD != '' && secrets.SMOKE_CLIENT_B_EMAIL != '' && secrets.SMOKE_CLIENT_B_PASSWORD != '' && secrets.SMOKE_FOUNDER_EMAIL != '' && secrets.SMOKE_FOUNDER_PASSWORD != '' }}", // presence only
+    "HAS_SMOKE_ACCOUNTS: ${{ secrets.SMOKE_CLIENT_A_EMAIL != '' && secrets.SMOKE_CLIENT_A_PASSWORD != '' && secrets.SMOKE_FOUNDER_EMAIL != '' && secrets.SMOKE_FOUNDER_PASSWORD != '' }}", // presence only (business B optional)
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // snapshot before a code-only deploy (read-only)
     'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}', //                   compared by digest only
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // the code-only deploy

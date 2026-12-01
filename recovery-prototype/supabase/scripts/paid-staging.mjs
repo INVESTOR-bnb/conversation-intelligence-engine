@@ -617,13 +617,44 @@ async function stage3aPreflight() {
   out(`      screenshot cases (VER-C-COMPLEX is expected and left untouched): ${(p.screenshot_cases ?? []).map((c) => `${c.reference}=${c.state}`).join(', ') || 'none'}`);
   const fs = await import('node:fs');
   const cfg = JSON.parse(fs.readFileSync(new URL('../deploy/stage3a-deploy.json', import.meta.url), 'utf8'));
-  if (/^[0-9a-f-]{36}$/.test(String(cfg.synthetic_business_id ?? ''))) {
-    const approved = (p.businesses ?? []).find((b) => b.id === cfg.synthetic_business_id);
-    must(`the approved synthetic test business "${cfg.synthetic_business_name}" exists with exactly that name`, approved?.name === cfg.synthetic_business_name);
-    const inv = await read('business-inventory', BUSINESS_INVENTORY_SQL(cfg.synthetic_business_id));
-    out(`      every case of "${cfg.synthetic_business_name}" (no conversation text) — the founder confirms ALL are synthetic before deploying:`);
-    for (const c of inv) out(`        ${c.created} | ${c.reference} | ${c.source} | ${c.state} | ${c.messages} message(s), ${c.screenshots} screenshot(s), ${c.analyses} analysis/analyses`);
+  // the isolated synthetic test business (created by the deployment's "provision" step) and its one member account
+  const sb = await read('sandbox', SANDBOX_BUSINESS_SQL(cfg.synthetic_business_id, cfg.synthetic_business_name));
+  out(`      sandbox "${cfg.synthetic_business_name}" ${cfg.synthetic_business_id}: ${sb.exists ? `exists, ${sb.cases} case(s), ${sb.members} member(s), class ${sb.data_class ?? 'n/a'}` : 'absent (the deployment creates it)'}`);
+  must(`the sandbox "${cfg.synthetic_business_name}" is absent or exactly that business with ZERO cases, and no other business uses its name`,
+    sb.other_with_name === 0 && (!sb.exists || (sb.name_ok && Number(sb.cases) === 0)));
+  const member = String(process.env.SANDBOX_MEMBER_USER_ID ?? '');
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(member)) {
+    out('INFO  sandbox member account: not given (workflow input sandbox_member_user_id); the deployment requires it');
+    return;
   }
+  let m = null;
+  try { m = await read('sandbox-member', SANDBOX_MEMBER_SQL(member)); } catch (e) {
+    out(`INFO  sandbox member account: not readable with the read-only token (${e?.message ?? 'error'}); the deployment re-checks it before any change`);
+    return;
+  }
+  const problem = sandboxMemberProblem(m, cfg.synthetic_business_id);
+  must('the sandbox member account is invited, confirmed, has a password, has signed in, is not the founder and belongs to no other business', !problem, problem ?? '');
+}
+
+// shared with stage3a-deploy.mjs (gates and the provision check)
+export const SANDBOX_BUSINESS_SQL = (id, name) => `(select json_build_object(
+  'exists', exists (select 1 from public.businesses where id = '${id}'::uuid),
+  'name_ok', exists (select 1 from public.businesses where id = '${id}'::uuid and name = '${name}'),
+  'other_with_name', (select count(*) from public.businesses where name = '${name}' and id <> '${id}'::uuid),
+  'cases', (select count(*) from public.cases where business_id = '${id}'::uuid),
+  'members', (select count(*) from public.business_members where business_id = '${id}'::uuid),
+  'data_class', (select to_jsonb(b) ->> 'data_class' from public.businesses b where id = '${id}'::uuid)))`;
+export const SANDBOX_MEMBER_SQL = (uid) => `(select json_build_object(
+  'exists', exists (select 1 from auth.users where id = '${uid}'::uuid),
+  'ready', exists (select 1 from auth.users where id = '${uid}'::uuid and email_confirmed_at is not null and last_sign_in_at is not null and coalesce(encrypted_password, '') <> ''),
+  'founder', exists (select 1 from public.founders where user_id = '${uid}'::uuid),
+  'business', (select business_id from public.business_members where user_id = '${uid}'::uuid)))`;
+export function sandboxMemberProblem(m, sandboxId) {
+  if (!m?.exists) return 'the account does not exist (invite it first)';
+  if (!m.ready) return 'the invitation is not finished (confirm the email, set a password, sign in once)';
+  if (m.founder) return 'it is the founder account';
+  if (m.business && m.business !== sandboxId) return 'it already belongs to another business';
+  return null;
 }
 
 async function readiness(kimiKey) {

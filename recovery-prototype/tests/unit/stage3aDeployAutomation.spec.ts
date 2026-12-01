@@ -19,24 +19,28 @@ test('the committed configuration pins the reviewed files, the four functions an
   expect(cfg.verify_sql_sha256).toBe(sha(cfg.verify_sql));
   expect(cfg.functions).toEqual(['analyze-case', 'extract-screenshots', 'screenshot-view', 'rebuild-transcript']);
   expect(FUNCTIONS).toEqual(cfg.functions);
-  // approved by the architect (run 75 lists it): the sole synthetic test business
-  expect(cfg.synthetic_business_id).toBe('86220887-85e6-44cf-857e-e2fcd5cee525');
-  expect(cfg.synthetic_business_name).toBe('Synthetic Autos A');
-  const env = { SUPABASE_ACCESS_TOKEN: `sbp_${'a'.repeat(30)}`, SUPABASE_DEPLOY_TOKEN: `sbp_${'b'.repeat(30)}`, GITHUB_SHA: 'x', EXPECTED_SHA: 'x' };
+  // architect decision 2026-12-01: Synthetic Autos A rejected; a fresh, isolated, EMPTY sandbox with a fixed id
+  expect(cfg.synthetic_business_id).toBe('092aa6fe-bcf5-4947-91bd-ab0a4cc08557');
+  expect(cfg.synthetic_business_name).toBe('RRE Stage 3A Sandbox');
+  expect(cfg.synthetic_business_id).not.toBe('86220887-85e6-44cf-857e-e2fcd5cee525');
+  expect(cfg.provision_sql_sha256).toBe(sha(cfg.provision_sql));
+  const env = { SUPABASE_ACCESS_TOKEN: `sbp_${'a'.repeat(30)}`, SUPABASE_DEPLOY_TOKEN: `sbp_${'b'.repeat(30)}`, GITHUB_SHA: 'x', EXPECTED_SHA: 'x', SANDBOX_MEMBER_USER_ID: '00000000-0000-4000-8000-0000000005a5' };
+  const N = 'RRE Stage 3A Sandbox';
   expect(staticGates(cfg, env).join('; ')).toContain('has not confirmed the approved synthetic business'); // the founder's typed confirmation is required
-  expect(staticGates(cfg, { ...env, CONFIRM_SYNTHETIC_BUSINESS: 'synthetic autos a' }).join('; ')).toContain('has not confirmed'); // exact name only
-  expect(staticGates({ ...cfg, synthetic_business_id: null }, { ...env, CONFIRM_SYNTHETIC_BUSINESS: 'Synthetic Autos A' }).join('; ')).toContain('no approved synthetic test business');
-  expect(staticGates(cfg, { ...env, CONFIRM_SYNTHETIC_BUSINESS: 'Synthetic Autos A', SUPABASE_DEPLOY_TOKEN: env.SUPABASE_ACCESS_TOKEN }).join('; ')).toContain('SEPARATE token');
+  expect(staticGates(cfg, { ...env, CONFIRM_SYNTHETIC_BUSINESS: 'rre stage 3a sandbox' }).join('; ')).toContain('has not confirmed'); // exact name only
+  expect(staticGates(cfg, { ...env, CONFIRM_SYNTHETIC_BUSINESS: N, SANDBOX_MEMBER_USER_ID: '' }).join('; ')).toContain('sandbox member account is not given');
+  expect(staticGates({ ...cfg, synthetic_business_id: null }, { ...env, CONFIRM_SYNTHETIC_BUSINESS: N }).join('; ')).toContain('no approved synthetic test business');
+  expect(staticGates(cfg, { ...env, CONFIRM_SYNTHETIC_BUSINESS: N, SUPABASE_DEPLOY_TOKEN: env.SUPABASE_ACCESS_TOKEN }).join('; ')).toContain('SEPARATE token');
 });
 
 test('every step has an exact recovery procedure; nothing in it rolls back or deletes automatically', () => {
   expect(STEPS).toEqual(['gates', 'quiet-start', 'spending-off', 'quiet-before-migration', 'fingerprint-before', 'migrate', 'verify',
-    'fn:analyze-case', 'fn:extract-screenshots', 'fn:screenshot-view', 'fn:rebuild-transcript', 'classify', 'fingerprint-after', 'final-state']);
+    'fn:analyze-case', 'fn:extract-screenshots', 'fn:screenshot-view', 'fn:rebuild-transcript', 'provision', 'classify', 'fingerprint-after', 'final-state']);
   for (const s of STEPS) expect(RECOVERY[s], s).toBeTruthy();
   const src = readFileSync(app('supabase/scripts/stage3a-deploy.mjs'), 'utf8');
   expect(src).not.toMatch(/stage3a_rollback\.sql['"`]\s*\)/); // the rollback file is named in the recovery text only, never executed
   expect(src).not.toMatch(/\b(drop|truncate)\s+(table|schema|function)/i);
-  for (const f of ['stage3a_spending_off.sql', 'stage3a_classify.sql']) {
+  for (const f of ['stage3a_spending_off.sql', 'stage3a_classify.sql', 'stage3a_provision.sql']) {
     const sql = readFileSync(app(`supabase/deploy/${f}`), 'utf8').split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
     expect(sql, f).not.toMatch(/\b(delete|drop|truncate|grant|revoke)\b/i);
     expect(sql, f).not.toMatch(/enabled\s*=\s*true/i);
@@ -52,12 +56,14 @@ test('workflow: the temporary deployment token reaches only the two deployment s
   expect(run).toContain("if: inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume'");
   expect(run).toContain('EXPECTED_SHA: ${{ inputs.expected_sha }}');
   expect(run).toContain('CONFIRM_SYNTHETIC_BUSINESS: ${{ inputs.confirm_synthetic_business }}');
+  expect(run).toContain('SANDBOX_MEMBER_USER_ID: ${{ inputs.sandbox_member_user_id }}');
   expect(run).toContain('node supabase/scripts/stage3a-deploy.mjs resume; else node supabase/scripts/stage3a-deploy.mjs run; fi');
   expect(withDeployToken[1]).toContain("if: (failure() || cancelled()) && (inputs.target == 'paid-stage3a-deploy' || inputs.target == 'paid-stage3a-deploy-resume')");
   const chosen = steps.find((x) => x.startsWith('Run the chosen paid-staging action'))!;
   expect(chosen).toContain("!startsWith(inputs.target, 'paid-stage3a-deploy')");
   const smoke = steps.find((x) => x.startsWith('Stage 3A smoke tests'))!;
-  expect(smoke).toContain("if: inputs.target == 'paid-stage3a-smoke'");
+  // also right after a verified deployment in the same job (success() only); the frontend needs the whole job's success
+  expect(smoke).toContain("if: success() && (inputs.target == 'paid-stage3a-smoke' || startsWith(inputs.target, 'paid-stage3a-deploy'))");
   expect(smoke).not.toMatch(/SUPABASE_ACCESS_TOKEN|SUPABASE_DEPLOY_TOKEN|KIMI_API_KEY|SERVICE_ROLE|SECRET_KEY/); // public key + synthetic accounts only
   expect(steps.filter((x) => x.includes('secrets.SMOKE_FOUNDER_PASSWORD }}')).map((x) => x.split('\n')[0])).toEqual(['Stage 3A smoke tests (authenticated, zero provider cost)']);
 });
@@ -71,7 +77,7 @@ test('workflow: the frontend is released for the Stage 3A target only after the 
 });
 
 test('no deployment SQL can switch spending on: a partial deployment is safe even if no failure handling runs', () => {
-  for (const f of ['supabase/deploy/stage3a_deploy.sql', 'supabase/deploy/stage3a_spending_off.sql', 'supabase/deploy/stage3a_classify.sql']) {
+  for (const f of ['supabase/deploy/stage3a_deploy.sql', 'supabase/deploy/stage3a_spending_off.sql', 'supabase/deploy/stage3a_classify.sql', 'supabase/deploy/stage3a_provision.sql']) {
     const code = readFileSync(app(f), 'utf8').split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
     expect(code, f).not.toMatch(/enabled\s*=\s*true/i);
     expect(code, f).not.toMatch(/set\s+enabled\s*=(?!\s*false)/i);

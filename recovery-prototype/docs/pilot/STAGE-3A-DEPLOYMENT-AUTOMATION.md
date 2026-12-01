@@ -7,9 +7,10 @@
 | File | Role |
 |---|---|
 | `supabase/scripts/stage3a-deploy.mjs` | The orchestrator: `run`, `resume`, `on-failure` |
-| `supabase/deploy/stage3a-deploy.json` | Reviewed inputs: staging project, sha256 of the deploy and verify files, the 4 functions, the ONE approved synthetic business (still `null`: see the end) |
+| `supabase/deploy/stage3a-deploy.json` | Reviewed inputs: staging project, sha256 of the deploy, verify and provision files, the 4 functions, the ONE synthetic sandbox (fixed id `092aa6fe-bcf5-4947-91bd-ab0a4cc08557`, name `RRE Stage 3A Sandbox`) |
+| `supabase/deploy/stage3a_provision.sql` | Creates the EMPTY sandbox business (fixed id, so at most once) and links ONE invited synthetic account to it; idempotent; refuses any business with cases, a name clash, a member of another business, the founder, or an unfinished invitation; audited (`BUSINESS_CREATED`, `MEMBER_ADDED`) |
 | `supabase/deploy/stage3a_spending_off.sql` | Analysis spending (and extraction, once installed) OFF; nothing else; idempotent; audited |
-| `supabase/deploy/stage3a_classify.sql` | Exactly the approved business → SYNTHETIC (id **and** name must match; never a REAL business); audited |
+| `supabase/deploy/stage3a_classify.sql` | Exactly the sandbox → SYNTHETIC (id **and** name must match; never a REAL business; **never a business that has cases**); audited |
 
 **Workflow targets** (Deploy recovery prototype):
 - `paid-stage3a-deploy`
@@ -25,7 +26,7 @@
 | # | Step | Token | What must hold |
 |---|---|---|---|
 | 0 | `paid-gate` job | none | Manual dispatch, the development branch, `expected_sha` = the commit run, `staging-paid` protection, offline tests on that commit |
-| 1 | `gates` | read-only, plus read-only probes with the deploy token | Clean checkout = approved commit. Deploy and verify files equal the reviewed sha256. Exactly the 4 functions. Approved business id **and** name present on staging. Two different tokens. Stage 3A **not** installed. The deploy token can query this project and list its functions (nothing changed). |
+| 1 | `gates` | read-only, plus read-only probes with the deploy token | Clean checkout = approved commit. Deploy, verify and provision files equal the reviewed sha256. Exactly the 4 functions. Typed confirmation = `RRE Stage 3A Sandbox`. The sandbox is **absent**, or exactly that business with **zero cases**; no other business uses its name. The member account (`sandbox_member_user_id`) exists, finished its invitation, is not the founder and is in no other business (read with the deploy token: `auth.users`). Two different tokens. Stage 3A **not** installed. The deploy token can query this project and list its functions (nothing changed). |
 | 2 | `quiet-start` | read-only | No PENDING analysis, no ANALYZING case, no RESERVED or HELD reservation |
 | 3 | `spending-off` | deploy (write), confirmed read-only | Analysis spending OFF (run 75 showed it **ON**) |
 | 4 | `quiet-before-migration` | read-only | Still quiet |
@@ -33,10 +34,12 @@
 | 6 | `migrate` | deploy | `stage3a_deploy.sql`: one transaction with its own preflight and postcheck; all or nothing |
 | 7 | `verify` | read-only | `stage3a_verify.sql` OVERALL PASS (10 checks); analysis and extraction OFF |
 | 8–11 | `fn:analyze-case` → `fn:extract-screenshots` → `fn:screenshot-view` → `fn:rebuild-transcript` | deploy (CLI) | One at a time, each after a quiet check: deployed with the JWT check on, listed ACTIVE, and an unauthenticated request refused with 401 (no provider call) |
-| 12 | `classify` | deploy, confirmed read-only | Only the approved business SYNTHETIC; every other business UNCLASSIFIED |
-| 13 | `fingerprint-after` | read-only | Existing data identical to step 5 |
+| 12 | `provision` | deploy, confirmed read-only | `stage3a_provision.sql`: one business, one member, zero cases (idempotent; nothing else touched) |
+| 12b | `classify` | deploy, confirmed read-only | Only the sandbox SYNTHETIC; every existing business stays UNCLASSIFIED (refused for analysis and extraction) |
+| 13 | `fingerprint-after` | read-only | Existing data identical to step 5 (the new sandbox is excluded; every existing business is compared) |
 | 14 | `final-state` | read-only | Stage 3A installed; analysis spending OFF; extraction OFF (USD 0). Prints `STAGE3A_BACKEND_VERIFIED` |
-| 15 | `deploy` job (frontend, Cloudflare) | Cloudflare only | Runs **only** if the backend job succeeded in the same run (`needs: [paid-staging]`) |
+| 14b | smoke tests (same job) | public key + synthetic accounts | `stage3a-smoke.mjs` right after `STAGE3A_BACKEND_VERIFIED`; no token, no provider key |
+| 15 | `deploy` job (frontend, Cloudflare) | Cloudflare only | Runs **only** if the backend job, **including the smoke tests**, succeeded in the same run (`needs: [paid-staging]`) |
 
 **After the run:** delete `SUPABASE_DEPLOY_TOKEN` from GitHub and revoke the token in Supabase. Later runs warn while the secret still exists.
 
@@ -113,12 +116,31 @@ The frontend job therefore never runs. **Nothing is rolled back or deleted autom
 11. Supabase → Access Tokens → `RRE Stage 3A deploy (temporary)` → **Revoke**.
 12. Later runs warn while the secret exists.
 
-## Founder confirmation of the synthetic test business
+## The synthetic test business: RRE Stage 3A Sandbox (architect decision, 1 Dec 2026)
 
-**Approved business:** **Synthetic Autos A** `86220887-85e6-44cf-857e-e2fcd5cee525` (in `stage3a-deploy.json`), subject to the founder confirming that **all its cases are synthetic**:
-1. Run `paid-stage3a-preflight` at the final commit. It lists every case of Synthetic Autos A: date, reference, source, state and counts, **no conversation text**.
-2. If all are synthetic, start the deployment with input **`confirm_synthetic_business` = `Synthetic Autos A`**, typed exactly.
-3. Otherwise the deployment stops at the gates.
+Synthetic Autos A is **rejected** (5 of its 31 cases unverified: `docs/pilot/evidence/RUN79-STAGE3A-PREFLIGHT.md`) and
+stays UNCLASSIFIED, like every existing business. The only SYNTHETIC business is a fresh, **empty** sandbox created by
+the deployment itself, with the existing mechanisms (the `businesses` and `business_members` rows the founder screens
+write, the same audit actions). Accounts: **one** new synthetic account (the sandbox member) plus the existing founder.
+A second business account is optional for the smoke tests: isolation is checked from the sandbox against every other
+business.
+
+**Provisioning and fresh preflight procedure:**
+1. **Invite the sandbox account** (Supabase → Authentication → Users → Invite user) with a NEW email address you control
+   that is used nowhere else in the project. Open the invitation on the phone, set a password, sign in on the staging
+   site. It shows "Account not yet authorised" with its **User ID** (an account with no business sees nothing).
+2. **Fresh preflight** `paid-stage3a-preflight` at the deployment commit with input `sandbox_member_user_id` = that User
+   ID. Read-only. It must show the sandbox **absent** (or present with 0 cases) and pass the member account check (if
+   the read-only token cannot read accounts it says so; the deployment re-checks before any change).
+3. **One deployment window** (after the architect's approval): add the temporary secrets (deploy token + smoke
+   accounts), then run `paid-stage3a-deploy` with `expected_sha`, `confirm_synthetic_business` = `RRE Stage 3A Sandbox`
+   and `sandbox_member_user_id`. The run deploys, provisions, classifies, verifies, runs the smoke tests and only then
+   releases the frontend.
+4. Remove every temporary secret and revoke the token.
+
+**Repeat safety** (rehearsed, `tests/pipeline/stage3aDeploy.spec.ts`): three consecutive provisioning runs leave one
+business, one member, one audit row each; a resume after a stop re-runs it harmlessly; an existing business with data
+can be neither provisioned as the sandbox nor classified SYNTHETIC.
 
 ## Emergency stop — independent of GitHub and of both tokens (phone browser)
 
@@ -142,15 +164,15 @@ The frontend job therefore never runs. **Nothing is rolled back or deleted autom
 
 ## Zero-cost smoke tests after the deployment (`paid-stage3a-smoke`)
 
-**What it does:** `supabase/scripts/stage3a-smoke.mjs` signs in three **synthetic** accounts with the public key and checks:
+**What it does:** `supabase/scripts/stage3a-smoke.mjs` signs in the sandbox account and the founder (optionally a member of another business) with the public key, right after a verified deployment in the same job (or alone with target `paid-stage3a-smoke`), and checks:
 
 | Area | Checks |
 |---|---|
-| Existing access | The founder sees all cases and can read analyses; Synthetic Autos A lists its own cases; VER-C-COMPLEX present and SUBMITTED |
-| Tenant isolation | B cannot open or read A's case, and the reverse |
-| Screenshots | Founder may view; A only for transcript review (refused before a reading exists); B and unauthenticated refused |
+| Existing access | The founder sees all cases and can read analyses; the sandbox account belongs to the sandbox and lists only its own cases (0); VER-C-COMPLEX present and SUBMITTED |
+| Tenant isolation | The sandbox cannot open or read any case of another business (optional B: the reverse) |
+| Screenshots | Founder may view another business's screenshots; the sandbox and unauthenticated requests are refused |
 | Extraction | Spending confirmed OFF **first**; the founder's request refused `EXTRACTION_DISABLED`; a business account cannot run the extraction function |
-| Transcripts | B cannot read A's transcript state; the founder cannot confirm on A's behalf; A cannot confirm a nonexistent version; B cannot reorder or rebuild |
+| Transcripts | The sandbox cannot read, confirm, reorder or rebuild another business's transcript; the founder cannot confirm on a business's behalf |
 | Unclassified | A submitted case of an UNCLASSIFIED business is refused `PROCESSOR_NOT_APPROVED` before anything is created; no analysis is created by the run |
 
 **What it never does:** start an analysis or extraction of the approved business, or call a provider. It signs every session out.
@@ -158,8 +180,8 @@ The frontend job therefore never runs. **Nothing is rolled back or deleted autom
 Rehearsed offline against the real database (`tests/pipeline/stage3aSmoke.spec.ts`), including "spending ON → that check fails and no extraction request is attempted".
 
 **Temporary secrets** (staging-paid; remove after the run):
-- `SMOKE_CLIENT_A_EMAIL` / `_PASSWORD`: a member of Synthetic Autos A.
-- `SMOKE_CLIENT_B_EMAIL` / `_PASSWORD`: a member of another business.
+- `SMOKE_CLIENT_A_EMAIL` / `_PASSWORD`: the sandbox account.
+- `SMOKE_CLIENT_B_EMAIL` / `_PASSWORD`: optional, a member of another business (leave out unless its password is already known).
 - `SMOKE_FOUNDER_EMAIL` / `_PASSWORD`. The most sensitive: add it only for the run, remove it immediately, optionally change the password afterwards.
 
 ## First hosted extraction test — P1–P4 only (prepared, NOT approved)
@@ -180,7 +202,7 @@ On top of that, every image's reservation is still admitted only if committed + 
 Pinned by `supabase/tests/27_job_budget_gate.test.sql` and the step tests.
 
 **Steps** (each a separate approval, after deployment and smoke tests):
-1. As Synthetic Autos A, upload P1–P4 in order.
+1. Signed in as the sandbox account (RRE Stage 3A Sandbox), create a screenshot case and upload P1–P4 in order.
 2. Run `supabase/proposed/first_hosted_extraction_p1_p4.sql` (not run yet).
 3. Founder → **Read screenshots**.
 4. Review and confirm on the phone.
@@ -223,4 +245,4 @@ Expected actual cost, from run 71: about USD 0.03 per image.
 
 ## Before any live run
 
-**Synthetic Autos A** (`86220887-85e6-44cf-857e-e2fcd5cee525`) is recorded as the sole approved business. Live deployment still needs the architect's final approval and the founder's confirmation (above).
+**RRE Stage 3A Sandbox** (`092aa6fe-bcf5-4947-91bd-ab0a4cc08557`, created by the deployment) is the sole synthetic test business; Synthetic Autos A stays UNCLASSIFIED. Live deployment still needs the architect's final approval, the fresh preflight and the founder's typed confirmation (above).

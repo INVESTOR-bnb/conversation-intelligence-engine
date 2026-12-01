@@ -21,6 +21,9 @@ const DEPLOY = `sbp_TESTONLYdeploy${'d'.repeat(24)}`;
 const REF = 'aqwdwswpmbnzmkvyuqil';
 const FUNCTIONS = ['analyze-case', 'extract-screenshots', 'screenshot-view', 'rebuild-transcript'];
 const BIZ_A = '10000000-0000-4000-8000-00000000000a';
+const SANDBOX = '20000000-0000-4000-8000-0000000005a5'; const SANDBOX_NAME = 'RRE Stage 3A Sandbox';
+const MEMBER = '00000000-0000-4000-8000-0000000005a5'; // invited, unassigned (seeded by test-deploy-automation-3a.sh)
+const CLIENT_A = '00000000-0000-4000-8000-00000000000a'; // already a member of business A
 
 let db = 'base'; let n = 0;
 const RUN = `${process.pid}_${Date.now() % 1e6}`; // unique database names even after a worker restart
@@ -80,27 +83,26 @@ test.beforeEach(() => {
   hook = null; writes.length = 0; delete process.env.FAKE_PROBE_OPEN;
 });
 
-const FINGERPRINT = () => val(`select (${importFingerprint()})::text`);
+const FINGERPRINT = () => val(`select (${importFingerprint().split('__SANDBOX_ID__').join(SANDBOX)})::text`);
 let fpSql = '';
 function importFingerprint() {
   if (!fpSql) { const src = readFileSync(SCRIPT, 'utf8'); fpSql = /export const FINGERPRINT_SQL = `([\s\S]*?)`;/.exec(src)![1]; }
   return fpSql;
 }
-const bizName = () => val(`select name from public.businesses where id = '${BIZ_A}'`);
 function config(over: Record<string, unknown> = {}) {
-  const c = { ...JSON.parse(readFileSync(join(APP, 'supabase/deploy/stage3a-deploy.json'), 'utf8')), synthetic_business_id: BIZ_A, synthetic_business_name: bizName(), ...over };
+  const c = { ...JSON.parse(readFileSync(join(APP, 'supabase/deploy/stage3a-deploy.json'), 'utf8')), synthetic_business_id: SANDBOX, synthetic_business_name: SANDBOX_NAME, ...over };
   const f = join(mkdtempSync(join(tmpdir(), 'rre-3a-cfg-')), 'cfg.json'); writeFileSync(f, JSON.stringify(c)); return f;
 }
 let lastCfg = '';
 const cfgDefault = () => (lastCfg = config());
-function deploy(opts: { cmd?: string; cfg?: string; fail?: string; read?: string; dep?: string; progress?: string; dead?: boolean; confirm?: string } = {}): Promise<{ code: number | null; out: string; cli: { deployed: Record<string, number>; calls: { args: string[]; token: string }[] } }> {
+function deploy(opts: { cmd?: string; cfg?: string; fail?: string; read?: string; dep?: string; progress?: string; dead?: boolean; confirm?: string; member?: string } = {}): Promise<{ code: number | null; out: string; cli: { deployed: Record<string, number>; calls: { args: string[]; token: string }[] } }> {
   const dir = mkdtempSync(join(tmpdir(), 'rre-3a-run-'));
   cliState = join(dir, 'cli.json'); writeFileSync(cliState, JSON.stringify({ deployed: {}, calls: [] }));
   const progress = opts.progress ?? join(dir, 'progress.json');
   const child = spawn(process.execPath, [SCRIPT, opts.cmd ?? 'run'], { env: { PATH: process.env.PATH ?? '', RRE_DEPLOY_TEST: '1', RRE_MGMT_BASE: MGMT, RRE_FUNCTIONS_BASE: GW,
     RRE_SUPABASE_CLI: FAKE_CLI, RRE_DEPLOY_PROGRESS: progress, RRE_DEPLOY_CONFIG: opts.cfg ?? (opts.cfg = cfgDefault()), FAKE_CLI_STATE: cliState, FAKE_CLI_TOKEN: DEPLOY,
     FAKE_CLI_FAIL: opts.fail ?? '', SUPABASE_ACCESS_TOKEN: opts.read ?? READ, SUPABASE_DEPLOY_TOKEN: opts.dep ?? DEPLOY,
-    RRE_DEPLOY_SIMULATE_RUNNER_DEATH: opts.dead ? '1' : '', CONFIRM_SYNTHETIC_BUSINESS: opts.confirm ?? JSON.parse(readFileSync(opts.cfg ?? cfgDefault(), 'utf8')).synthetic_business_name ?? '' } });
+    RRE_DEPLOY_SIMULATE_RUNNER_DEATH: opts.dead ? '1' : '', SANDBOX_MEMBER_USER_ID: opts.member ?? MEMBER, CONFIRM_SYNTHETIC_BUSINESS: opts.confirm ?? JSON.parse(readFileSync(opts.cfg ?? cfgDefault(), 'utf8')).synthetic_business_name ?? '' } });
   let out = ''; child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
   return new Promise((r) => child.on('exit', (code) => r({ code, out, cli: JSON.parse(readFileSync(cliState, 'utf8')) })));
 }
@@ -116,7 +118,8 @@ function stoppedAt(r: { code: number | null; out: string }, step: string) {
 }
 
 // ---------------------------------------------------------------- the full sequence
-test('success: gates → spending off → migration → verification → four functions in order → only the approved business SYNTHETIC → data unchanged → backend verified', async () => {
+test('success: gates → spending off → migration → verification → four functions in order → empty sandbox provisioned → only the sandbox SYNTHETIC → existing data unchanged → backend verified', async () => {
+  expect(val(`select count(*) from public.businesses where id = '${SANDBOX}'`)).toBe('0'); // created by the run
   const before = FINGERPRINT();
   expect(analysisOn()).toBe(true); // like staging at run 75
   const r = await deploy();
@@ -128,10 +131,13 @@ test('success: gates → spending off → migration → verification → four fu
   expect(Object.keys(r.cli.deployed)).toEqual(FUNCTIONS); // sequential, in this order
   expect(r.cli.calls.every((c) => c.token === 'deploy')).toBe(true); // the CLI only ever saw the deployment token
   expect(val(`select string_agg(name || '=' || data_class, ', ' order by name) from public.businesses`)).toBe(
-    val(`select string_agg(name || '=' || case when id = '${BIZ_A}' then 'SYNTHETIC' else 'UNCLASSIFIED' end, ', ' order by name) from public.businesses`));
+    val(`select string_agg(name || '=' || case when id = '${SANDBOX}' then 'SYNTHETIC' else 'UNCLASSIFIED' end, ', ' order by name) from public.businesses`));
+  expect(val(`select name || '|' || (select count(*) from public.cases where business_id = b.id) || '|' || (select string_agg(user_id::text, ',') from public.business_members where business_id = b.id) from public.businesses b where id = '${SANDBOX}'`))
+    .toBe(`${SANDBOX_NAME}|0|${MEMBER}`); // one business, one member, zero cases
+  expect(val(`select count(*) from public.businesses where data_class = 'SYNTHETIC'`)).toBe('1');
   expect(FINGERPRINT()).toBe(before); // existing cases, messages, analyses, spending records, screenshots, VER-C-COMPLEX
   expect(JSON.parse(before).ver_c_complex).toHaveLength(1);
-  expect(writes.map((w) => w.slice(0, 20))).toEqual(['do $off$', 'begin;', 'do $off$', 'do $classify$']); // the only writes
+  expect(writes.map((w) => w.slice(0, 20))).toEqual(['do $off$', 'begin;', 'do $off$', 'do $provision$', 'do $classify$']); // the only writes
   // the emergency stop works on the deployed database
   psql(readFileSync(join(APP, 'supabase/admin/emergency_stop.sql'), 'utf8'));
   expect(val(`select count(*) from public.audit_log where action = 'EMERGENCY_STOP'`)).toBe('1');
@@ -144,12 +150,18 @@ test('success: gates → spending off → migration → verification → four fu
 });
 
 // ---------------------------------------------------------------- gates (nothing may change)
-test('gates: wrong file hash, a missing approved business, equal tokens, a wrong business name — stopped before any change', async () => {
+test('gates: wrong file hash, a missing approved business, equal tokens, a wrong sandbox or member account — stopped before any change', async () => {
+  const ready = `update auth.users set email_confirmed_at = now(), last_sign_in_at = now(), encrypted_password = 'x' where id = '${CLIENT_A}'`;
+  psql(ready); // a finished invitation, so the "another business" rule is what refuses it
   for (const [label, opts, msg] of [
     ['hash', { cfg: config({ deploy_sql_sha256: '0'.repeat(64) }) }, 'differs from the reviewed file'],
     ['no business', { cfg: config({ synthetic_business_id: null }) }, 'no approved synthetic test business'],
     ['same token', { dep: READ }, 'SEPARATE token'],
-    ['name', { cfg: config({ synthetic_business_name: 'Somebody else' }) }, 'not on staging'],
+    ['existing business with data as the sandbox', { cfg: config({ synthetic_business_id: BIZ_A }) }, 'must be absent or exactly that business with zero cases'],
+    ['provision file changed', { cfg: config({ provision_sql_sha256: '0'.repeat(64) }) }, 'stage3a_provision.sql differs'],
+    ['no member account given', { member: '' }, 'sandbox member account is not given'],
+    ['member account does not exist', { member: '00000000-0000-4000-8000-0000000000ee' }, 'the account does not exist'],
+    ['member already in another business', { member: CLIENT_A }, 'already belongs to another business'],
     ['function list', { cfg: config({ functions: ['analyze-case'] }) }, 'function list must be exactly'],
     ['no founder confirmation', { confirm: '' }, 'has not confirmed the approved synthetic business'],
   ] as const) {
@@ -240,12 +252,64 @@ test('a function that deploys but is not ACTIVE, has the JWT check off, or answe
 });
 
 test('classification fails (the approved business is not found as approved): every business stays UNCLASSIFIED (fail closed), spending off', async () => {
-  hook = (q) => { if (q.includes('do $classify$')) psql(`update public.businesses set name = name || ' (renamed)' where id = '${BIZ_A}'`); };
+  hook = (q) => { if (q.includes('do $classify$')) psql(`update public.businesses set name = name || ' (renamed)' where id = '${SANDBOX}'`); };
   const r = await deploy();
   stoppedAt(r, 'classify');
   expect(val(`select count(*) from public.businesses where data_class <> 'UNCLASSIFIED'`)).toBe('0');
   expect(Object.keys(r.cli.deployed)).toEqual(FUNCTIONS);
   expect(analysisOn()).toBe(false); expect(extractionOn()).toBe(false);
+});
+
+test('provision fails (the member account loses its business slot mid-run): one transaction, nothing created, no business SYNTHETIC, spending off; resume completes it', async () => {
+  hook = (q) => { if (q.includes('do $provision$')) psql(`insert into public.business_members (business_id, user_id) values ('${BIZ_A}', '${MEMBER}')`); };
+  const r = await deploy();
+  stoppedAt(r, 'provision');
+  expect(r.out).toContain('RRE_PROVISION: the sandbox member account already belongs to another business');
+  expect(val(`select count(*) from public.businesses where id = '${SANDBOX}'`)).toBe('0'); // atomic: the business was not kept
+  expect(val(`select count(*) from public.businesses where data_class <> 'UNCLASSIFIED'`)).toBe('0');
+  expect(analysisOn()).toBe(false); expect(extractionOn()).toBe(false);
+  // the founder fixes the account (removes the wrong link); resume provisions, classifies and verifies
+  psql(`delete from public.business_members where user_id = '${MEMBER}'`); hook = null;
+  const resumed = await deploy({ cmd: 'resume' });
+  expect(resumed.code, resumed.out).toBe(0);
+  expect(val(`select string_agg(id::text, ',') from public.businesses where data_class = 'SYNTHETIC'`)).toBe(SANDBOX);
+});
+
+test('provisioning is idempotent: repeated runs never create a second business, member or audit row, and it refuses unsafe states', async () => {
+  const run = (member = MEMBER, name = SANDBOX_NAME) => psql(readFileSync(join(APP, 'supabase/deploy/stage3a_provision.sql'), 'utf8')
+    .split('__BUSINESS_ID__').join(SANDBOX).split('__BUSINESS_NAME__').join(name).split('__MEMBER_USER_ID__').join(member));
+  const fp = FINGERPRINT();
+  const others = val(`select md5(string_agg(b.id || b.name || coalesce((select string_agg(user_id::text, ',' order by user_id) from public.business_members m where m.business_id = b.id), ''), ',' order by b.id)) from public.businesses b`);
+  run(); run(); run();
+  expect(val(`select count(*) from public.businesses where name = '${SANDBOX_NAME}'`)).toBe('1');
+  expect(val(`select count(*) from public.business_members where user_id = '${MEMBER}'`)).toBe('1');
+  expect(val(`select count(*) from public.audit_log where action = 'BUSINESS_CREATED' and business_id = '${SANDBOX}'`)).toBe('1');
+  expect(val(`select count(*) from public.audit_log where action = 'MEMBER_ADDED' and business_id = '${SANDBOX}'`)).toBe('1');
+  expect(val(`select count(*) from public.cases where business_id = '${SANDBOX}'`)).toBe('0');
+  expect(FINGERPRINT()).toBe(fp); // existing businesses, cases, messages, analyses, spending, screenshots unchanged
+  expect(val(`select md5(string_agg(b.id || b.name || coalesce((select string_agg(user_id::text, ',' order by user_id) from public.business_members m where m.business_id = b.id), ''), ',' order by b.id)) from public.businesses b where b.id <> '${SANDBOX}'`)).toBe(others);
+  const refuse = (f: () => unknown, msg: string) => { let err = ''; try { f(); } catch (e) { err = String((e as { stderr?: unknown }).stderr ?? e); } expect(err, msg).toContain(msg); };
+  psql(`update auth.users set email_confirmed_at = now(), last_sign_in_at = now(), encrypted_password = 'x' where id = '${CLIENT_A}'`);
+  refuse(() => run(CLIENT_A), 'already belongs to another business');
+  psql(`update auth.users set email_confirmed_at = now(), last_sign_in_at = now(), encrypted_password = 'x' where id = '00000000-0000-4000-8000-00000000000f'`);
+  refuse(() => run('00000000-0000-4000-8000-00000000000f'), 'the founder cannot be the sandbox member');
+  psql(`insert into auth.users (id, email) values ('00000000-0000-4000-8000-0000000000e1', 'pending@synthetic.test')`);
+  refuse(() => run('00000000-0000-4000-8000-0000000000e1'), 'has not finished its invitation');
+  refuse(() => run(MEMBER, 'Synthetic Autos A'), 'the sandbox id exists under another name');
+  psql(`insert into public.cases (business_id, reference, product_service, lead_source, conversation_source, idempotency_key, workflow_state, evidence_version)
+        values ('${SANDBOX}', 'X-1', 'Synthetic', 'Referral', 'TEXT', gen_random_uuid(), 'DRAFT', 1)`);
+  refuse(() => run(), 'the sandbox already has cases');
+  // classification also refuses any business that has cases (an existing business with data is never made SYNTHETIC)
+  refuse(() => psql(readFileSync(join(APP, 'supabase/deploy/stage3a_deploy.sql'), 'utf8') + readFileSync(join(APP, 'supabase/deploy/stage3a_classify.sql'), 'utf8')
+    .split('__BUSINESS_ID__').join(BIZ_A).split('__BUSINESS_NAME__').join(val(`select name from public.businesses where id = '${BIZ_A}'`))), 'only the empty sandbox may be classified');
+});
+
+test('a business that already uses the sandbox name under another id stops the deployment at the gates', async () => {
+  psql(`insert into public.businesses (id, name) values (gen_random_uuid(), '${SANDBOX_NAME}')`);
+  const r = await deploy();
+  stoppedAt(r, 'gates');
+  expect(r.out).toContain('must be absent or exactly that business with zero cases');
+  expect(writes).toEqual([]);
 });
 
 test('existing data changing during the run is detected after everything else: stopped, reported, frontend not released', async () => {
@@ -304,7 +368,8 @@ test('runner death: with NO failure handling at all, spending is already off at 
     ['migrate', {}, () => psql(`create function public.client_transcript_state(p uuid) returns jsonb language sql as 'select null::jsonb'`)],
     ['verify', {}, () => { hook = (q) => { if (q.includes('rre:verify')) psql('update private.provider_capacity set rpm = 5'); }; }],
     ...FUNCTIONS.map((f) => [`fn:${f}`, { fail: `deploy:${f}` }, () => {}] as [string, Parameters<typeof deploy>[0], () => void]),
-    ['classify', {}, () => { hook = (q) => { if (q.includes('do $classify$')) psql(`update public.businesses set name = name || ' (x)' where id = '${BIZ_A}'`); }; }],
+    ['provision', {}, () => { hook = (q) => (q.includes('do $provision$') ? { status: 500, message: 'internal' } : undefined); }],
+    ['classify', {}, () => { hook = (q) => { if (q.includes('do $classify$')) psql(`update public.businesses set name = name || ' (x)' where id = '${SANDBOX}'`); }; }],
   ];
   for (const [step, opts, prepare] of cases) {
     db = `s${RUN}_${++n}`; psql(`create database ${db} template base`, 'postgres'); hook = null;

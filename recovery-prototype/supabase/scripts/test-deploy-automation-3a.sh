@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline rehearsal of the controlled Stage 3A deployment (supabase/scripts/stage3a-deploy.mjs) against a throwaway
 # local PostgreSQL in the PRE-Stage-3A state of staging (every migration except Stage 3A, synthetic data shaped like
-# run 75: three businesses, a completed analysis, VER-C-COMPLEX, analysis spending ON). The Management API, the
+# run 75: three businesses, an invited sandbox account, a completed analysis, VER-C-COMPLEX, analysis spending ON). The Management API, the
 # Supabase CLI and the functions gateway are local fakes (tests/pipeline/stage3aDeploy.spec.ts); the read-only token
 # runs every check inside read-only transactions as a read-only role. Each scenario uses a fresh copy of the database.
 # No network, no credential, no provider.
@@ -37,6 +37,9 @@ select id, business_id, 'PASTED_CONVERSATION', 'Prospect: synthetic conversation
 insert into public.case_screenshots (case_id, business_id, position, storage_path, mime_type, size_bytes, sha256, created_by)
 select id, business_id, p, format('%s/%s/%s-%s.png', business_id, id, p, repeat(p::text, 64)), 'image/png', 1000, repeat(p::text, 64), tests.client_a()
 from public.cases, unnest(array[1, 2]) p where reference = 'VER-C-COMPLEX';
+-- the invited synthetic sandbox account: confirmed, password set, signed in once, in NO business yet
+insert into auth.users (id, email, email_confirmed_at, last_sign_in_at, encrypted_password)
+values ('00000000-0000-4000-8000-0000000005a5', 'sandbox@synthetic.test', now(), now(), 'x');
 do $$ begin
   if not exists (select 1 from pg_roles where rolname = 'rre_readonly_probe') then
     create role rre_readonly_probe nologin bypassrls; grant pg_read_all_data to rre_readonly_probe;

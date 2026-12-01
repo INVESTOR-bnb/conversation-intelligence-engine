@@ -14,7 +14,7 @@ begin
      set enabled = true, monthly_allowance_usd = 0.2480, per_business_daily_usd = 0.2480, updated_at = now()
    where id = 1;
   insert into public.audit_log (actor, actor_role, action, details)
-  values (null, 'SYSTEM', 'EXTRACTION_TEST_BUDGET_SET', jsonb_build_object('allowance_usd', 0.2480, 'scope', 'first hosted test: P1-P4, Synthetic Autos A'));
+  values (null, 'SYSTEM', 'EXTRACTION_TEST_BUDGET_SET', jsonb_build_object('allowance_usd', 0.2480, 'scope', 'first hosted test: P1-P4, RRE Stage 3A Sandbox'));
 end
 $first$;
 select enabled, monthly_allowance_usd, per_business_daily_usd, max_estimate_tokens from private.extraction_spend_config where id = 1;

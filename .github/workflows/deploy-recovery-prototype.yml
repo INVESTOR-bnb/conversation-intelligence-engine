@@ -75,7 +75,12 @@ on:
         required: false
         default: ''
       confirm_synthetic_business:
-        description: Stage 3A deployment only — type the approved synthetic test business name exactly, confirming all its cases are synthetic
+        description: Stage 3A deployment only — type the approved synthetic test business name exactly (RRE Stage 3A Sandbox)
+        type: string
+        required: false
+        default: ''
+      sandbox_member_user_id:
+        description: Stage 3A preflight and deployment — the User ID of the invited synthetic sandbox account (not secret)
         type: string
         required: false
         default: ''
@@ -381,12 +386,14 @@ jobs:
           HAS_SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN != '' }}
           HAS_KIMI_API_KEY: ${{ secrets.KIMI_API_KEY != '' }}
           HAS_SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN != '' }}
-          HAS_SMOKE_ACCOUNTS: ${{ secrets.SMOKE_CLIENT_A_EMAIL != '' && secrets.SMOKE_CLIENT_A_PASSWORD != '' && secrets.SMOKE_CLIENT_B_EMAIL != '' && secrets.SMOKE_CLIENT_B_PASSWORD != '' && secrets.SMOKE_FOUNDER_EMAIL != '' && secrets.SMOKE_FOUNDER_PASSWORD != '' }}
+          HAS_SMOKE_ACCOUNTS: ${{ secrets.SMOKE_CLIENT_A_EMAIL != '' && secrets.SMOKE_CLIENT_A_PASSWORD != '' && secrets.SMOKE_FOUNDER_EMAIL != '' && secrets.SMOKE_FOUNDER_PASSWORD != '' }}
         run: |
           fail=0
           [ "$HAS_SUPABASE_ACCESS_TOKEN" = "true" ] || { echo "::error::Missing secret SUPABASE_ACCESS_TOKEN in environment staging-paid"; fail=1; }
           if [ "$TARGET" = paid-stage3a-deploy ] || [ "$TARGET" = paid-stage3a-deploy-resume ]; then
             [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ] || { echo "::error::Missing the temporary secret SUPABASE_DEPLOY_TOKEN in environment staging-paid (deployment window only)"; fail=1; }
+            # one deployment window: the smoke tests run in the same job right after a verified deployment
+            [ "$HAS_SMOKE_ACCOUNTS" = "true" ] || { echo "::error::Missing the temporary SMOKE_* account secrets in environment staging-paid (the smoke tests run right after the deployment)"; fail=1; }
           elif [ "$TARGET" = paid-stage3a-smoke ]; then
             [ "$HAS_SMOKE_ACCOUNTS" = "true" ] || { echo "::error::Missing the temporary SMOKE_* account secrets in environment staging-paid"; fail=1; }
           fi
@@ -464,6 +471,7 @@ jobs:
           TARGET: ${{ inputs.target }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           CONFIRM_SYNTHETIC_BUSINESS: ${{ inputs.confirm_synthetic_business }}
+          SANDBOX_MEMBER_USER_ID: ${{ inputs.sandbox_member_user_id }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}
           RRE_DEPLOY_PROGRESS: ${{ runner.temp }}/rre-stage3a-progress.json
@@ -480,8 +488,10 @@ jobs:
           RRE_DEPLOY_PROGRESS: ${{ runner.temp }}/rre-stage3a-progress.json
         run: node supabase/scripts/stage3a-deploy.mjs on-failure
 
+      # also right after a VERIFIED deployment, in the same job (one deployment window); the frontend job needs this
+      # job's success, so it is released only if the deployment AND the smoke tests pass
       - name: Stage 3A smoke tests (authenticated, zero provider cost)
-        if: inputs.target == 'paid-stage3a-smoke'
+        if: success() && (inputs.target == 'paid-stage3a-smoke' || startsWith(inputs.target, 'paid-stage3a-deploy'))
         timeout-minutes: 10
         env:
           RRE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
@@ -499,6 +509,7 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           RRE_SNAPSHOT_FILE: ${{ runner.temp }}/rre-before-function-deploy.json
+          SANDBOX_MEMBER_USER_ID: ${{ inputs.sandbox_member_user_id }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
         run: |

@@ -11,7 +11,9 @@
     "screenshot-view",
     "rebuild-transcript"
   ],
-  "synthetic_business_id": "86220887-85e6-44cf-857e-e2fcd5cee525",
-  "synthetic_business_name": "Synthetic Autos A",
-  "synthetic_business_note": "Approved by the architect as the sole synthetic test business for Stage 3A, subject to the founder confirming that all its existing cases are exclusively synthetic: the read-only preflight (paid-stage3a-preflight) lists every case of this business (no conversation text) and the deployment requires the workflow input confirm_synthetic_business to equal this exact name."
+  "synthetic_business_id": "092aa6fe-bcf5-4947-91bd-ab0a4cc08557",
+  "synthetic_business_name": "RRE Stage 3A Sandbox",
+  "provision_sql": "supabase/deploy/stage3a_provision.sql",
+  "provision_sql_sha256": "60aa20eea39bf8310a96d0f18b640193cbc08ef9b431e887fb6b218def7efc7f",
+  "synthetic_business_note": "Architect decision 2026-12-01: Synthetic Autos A is rejected (5 of its 31 cases unverified, docs/pilot/evidence/RUN79-STAGE3A-PREFLIGHT.md). The sole synthetic test business is a fresh, isolated, EMPTY business created by the deployment's provision step with this fixed id (idempotent), with one invited synthetic member account (workflow input sandbox_member_user_id). Every existing business stays UNCLASSIFIED. The deployment requires the input confirm_synthetic_business to equal this exact name."
 }

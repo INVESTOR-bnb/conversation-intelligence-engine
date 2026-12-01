@@ -583,3 +583,29 @@ test('analysis-quiet-check (read-only): before refuses while an analysis is in p
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('stage3a-preflight (read-only): the sandbox must be absent or empty with its exact name; the member account is checked when given; nothing is written', async () => {
+  const MEMBER = '00000000-0000-4000-8000-0000000007a7';
+  sql(`insert into auth.users (id, email, email_confirmed_at, last_sign_in_at, encrypted_password) values ('${MEMBER}', 'sandbox-pf@synthetic.test', now(), now(), 'x') on conflict (id) do nothing`);
+  // this shared database already has Stage 3A; hide its marker table so the preflight reads it as "before the deployment"
+  sql(`alter table public.case_transcripts rename to case_transcripts_hidden_for_preflight`);
+  try { await preflightChecks(MEMBER); } finally { sql(`alter table public.case_transcripts_hidden_for_preflight rename to case_transcripts`); }
+});
+async function preflightChecks(MEMBER: string) {
+  const before = one(`select (select count(*) from public.businesses) || '/' || (select count(*) from public.business_members) || '/' || (select count(*) from public.audit_log)`);
+  let r = await run('stage3a-preflight', { SANDBOX_MEMBER_USER_ID: MEMBER });
+  noSecrets(r.out);
+  expect(r.out).toContain('sandbox "RRE Stage 3A Sandbox" 092aa6fe-bcf5-4947-91bd-ab0a4cc08557: absent (the deployment creates it)');
+  expect(r.out).toContain('PASS  the sandbox "RRE Stage 3A Sandbox" is absent or exactly that business with ZERO cases');
+  expect(r.out).toContain('PASS  the sandbox member account is invited, confirmed, has a password, has signed in');
+  r = await run('stage3a-preflight', { SANDBOX_MEMBER_USER_ID: '00000000-0000-4000-8000-00000000000a' }); // already in business A
+  expect(r.out).toMatch(/FAIL\s+the sandbox member account .* — (it already belongs to another business|the invitation is not finished)/);
+  r = await run('stage3a-preflight', {});
+  expect(r.out).toContain('INFO  sandbox member account: not given');
+  // a business already using the sandbox name is refused
+  sql(`insert into public.businesses (id, name) values ('30000000-0000-4000-8000-0000000007a7', 'RRE Stage 3A Sandbox')`);
+  r = await run('stage3a-preflight', { SANDBOX_MEMBER_USER_ID: MEMBER });
+  expect(r.out).toContain('FAIL  the sandbox "RRE Stage 3A Sandbox" is absent or exactly that business with ZERO cases');
+  sql(`delete from public.businesses where id = '30000000-0000-4000-8000-0000000007a7'; delete from auth.users where id = '${MEMBER}'`);
+  expect(one(`select (select count(*) from public.businesses) || '/' || (select count(*) from public.business_members) || '/' || (select count(*) from public.audit_log)`)).toBe(before);
+}

@@ -24,6 +24,7 @@ test('every read of the preflight, diagnosis and quiet checks works with a read-
     SCHEMA_SQL: ps.SCHEMA_SQL, STATE_SQL: ps.STATE_SQL, IN_FLIGHT_SQL: ps.IN_FLIGHT_SQL, ANALYSES_SINCE_SQL: ps.ANALYSES_SINCE_SQL('2026-11-30T00:00:00Z'),
     DIAGNOSE_SQL: ps.DIAGNOSE_SQL, HISTORY_SQL: ps.HISTORY_SQL, STAGE3A_PREFLIGHT_SQL: ps.STAGE3A_PREFLIGHT_SQL,
     BUSINESS_INVENTORY_SQL: ps.BUSINESS_INVENTORY_SQL('10000000-0000-4000-8000-00000000000a'),
+    SANDBOX_BUSINESS_SQL: ps.SANDBOX_BUSINESS_SQL('092aa6fe-bcf5-4947-91bd-ab0a4cc08557', 'RRE Stage 3A Sandbox'),
   };
   for (const [name, q] of Object.entries(reads)) expect(() => asReadOnly(q), name).not.toThrow();
   expect(ps.STAGE3A_PREFLIGHT_READS).toEqual([ps.IN_FLIGHT_SQL, ps.STATE_SQL, ps.STAGE3A_PREFLIGHT_SQL]);

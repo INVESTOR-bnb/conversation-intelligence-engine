@@ -9,9 +9,12 @@ import { createExtractScreenshotsHandler, createRebuildTranscriptHandler, create
 import { FakeSupabase, PUBLISHABLE, SECRET } from './fakeSupabase';
 import { BIZ_A, CLIENT_A, CLIENT_B, makeRoomForCase, one, sql } from './psqlDb';
 
+// the isolated sandbox, provisioned with the REAL supabase/deploy/stage3a_provision.sql (empty, like right after the deployment)
+const SANDBOX = '20000000-0000-4000-8000-0000000005a5'; const SANDBOX_USER = '00000000-0000-4000-8000-0000000005a5';
+
 const APP = fileURLToPath(new URL('../../', import.meta.url));
 const fake = new FakeSupabase();
-const ACCOUNTS = { CLIENT_A: ['client-a@synthetic.test', 'smoke-a-pass-123'], CLIENT_B: ['client-b@synthetic.test', 'smoke-b-pass-123'], FOUNDER: ['founder@synthetic.test', 'smoke-f-pass-123'] } as const;
+const ACCOUNTS = { CLIENT_A: ['sandbox@synthetic.test', 'smoke-a-pass-123'], CLIENT_B: ['client-a@synthetic.test', 'smoke-b-pass-123'], FOUNDER: ['founder@synthetic.test', 'smoke-f-pass-123'] } as const;
 const kimiTried: string[] = [];
 let shotCase = '';
 
@@ -27,8 +30,12 @@ test.beforeAll(async () => {
     'rebuild-transcript': (r) => createRebuildTranscriptHandler({ env: (n) => (n === 'KIMI_API_KEY' ? undefined : env(n)), fetch: noProvider, log: () => {} })(r),
     'extract-screenshots': (r) => createExtractScreenshotsHandler({ env, fetch: noProvider, log: () => {}, kimiBaseUrl: 'http://127.0.0.1:9' })(r),
   };
-  // staging after the deployment: the approved business SYNTHETIC, every other business UNCLASSIFIED, extraction OFF
-  sql(`update public.businesses set data_class = case when id = '${BIZ_A}' then 'SYNTHETIC' else 'UNCLASSIFIED' end;
+  // staging after the deployment: the empty sandbox SYNTHETIC with its one member, every other business UNCLASSIFIED, extraction OFF
+  sql(`insert into auth.users (id, email, email_confirmed_at, last_sign_in_at, encrypted_password)
+       values ('${SANDBOX_USER}', 'sandbox@synthetic.test', now(), now(), 'x') on conflict (id) do nothing`);
+  sql(readFileSync(`${APP}supabase/deploy/stage3a_provision.sql`, 'utf8').split('__BUSINESS_ID__').join(SANDBOX)
+    .split('__BUSINESS_NAME__').join('RRE Stage 3A Sandbox').split('__MEMBER_USER_ID__').join(SANDBOX_USER));
+  sql(`update public.businesses set data_class = case when id = '${SANDBOX}' then 'SYNTHETIC' else 'UNCLASSIFIED' end;
        update private.extraction_spend_config set enabled = false where id = 1`);
   makeRoomForCase();
   shotCase = one(`select public.client_create_case(gen_random_uuid(), 'SMOKE-SHOT', 'Synthetic terrace', 'Referral', 'SCREENSHOTS')`, {}, { role: 'authenticated', sub: CLIENT_A })!;
@@ -44,33 +51,40 @@ test.beforeAll(async () => {
   const tc = one(`select public.client_create_case(gen_random_uuid(), 'SMOKE-B', 'Synthetic course', 'Referral', 'TEXT', 'Prospect: when does it start?')`, {}, { role: 'authenticated', sub: CLIENT_B })!;
   sql(`select public.client_submit_case(:'c')`, { c: tc }, { role: 'authenticated', sub: CLIENT_B });
 });
-test.afterAll(async () => { sql(`update public.businesses set data_class = 'SYNTHETIC'`); await fake.stop(); });
+test.afterAll(async () => {
+  sql(`delete from public.businesses where id = '${SANDBOX}'; delete from auth.users where id = '${SANDBOX_USER}'; update public.businesses set data_class = 'SYNTHETIC'`);
+  await fake.stop();
+});
 
-function smoke(): Promise<{ code: number | null; out: string }> {
-  const env: Record<string, string> = { PATH: process.env.PATH ?? '', RRE_SMOKE_TEST: '1', RRE_SUPABASE_URL: fake.url, RRE_PUBLISHABLE_KEY: PUBLISHABLE, SMOKE_APPROVED_BUSINESS_ID: BIZ_A };
-  for (const [p, [e, pw]] of Object.entries(ACCOUNTS)) { env[`SMOKE_${p}_EMAIL`] = e; env[`SMOKE_${p}_PASSWORD`] = pw; }
+function smoke(withB = true): Promise<{ code: number | null; out: string }> {
+  const env: Record<string, string> = { PATH: process.env.PATH ?? '', RRE_SMOKE_TEST: '1', RRE_SUPABASE_URL: fake.url, RRE_PUBLISHABLE_KEY: PUBLISHABLE, SMOKE_APPROVED_BUSINESS_ID: SANDBOX };
+  for (const [p, [e, pw]] of Object.entries(ACCOUNTS)) if (withB || p !== 'CLIENT_B') { env[`SMOKE_${p}_EMAIL`] = e; env[`SMOKE_${p}_PASSWORD`] = pw; }
   const child = spawn(process.execPath, [`${APP}supabase/scripts/stage3a-smoke.mjs`], { env });
   let out = ''; child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { out += d; });
   return new Promise((r) => child.on('exit', (code) => r({ code, out })));
 }
 const counts = () => one(`select (select count(*) from public.analyses) || '/' || (select count(*) from public.screenshot_extraction_jobs)`);
 
-test('smoke tests pass after the deployment: access, isolation, screenshots, extraction refused, transcript rules, unclassified refused — nothing created, no provider', async () => {
-  const before = counts();
-  const r = await smoke();
-  expect(r.code, r.out).toBe(0);
-  for (const line of ['the founder still sees every case', 'the approved business still lists its own cases', 'business B cannot open a case of the approved business',
-    'the founder may view the screenshots', 'its own business may view them only for transcript review', 'business B may not view them', 'an unauthenticated request is refused', 'extraction spending is OFF',
-    'the founder cannot start an extraction while it is off', 'a business account cannot run the extraction function', 'business B cannot read the transcript state',
-    "the founder cannot confirm on the business's behalf", 'the business cannot confirm a transcript that does not exist', 'business B cannot reorder or rebuild it',
-    'an UNCLASSIFIED business is refused (PROCESSOR_NOT_APPROVED)', 'no analysis was created by these checks']) expect(r.out).toContain(`PASS  ${line}`);
-  expect(r.out).toMatch(/RESULT: STAGE3A-SMOKE PASSED/);
-  // the business's own view is refused before a reading exists and allowed once one does; which one applies depends on
-  // what other tests left in the shared database, so only the rule is asserted (the PASS line above)
-  expect(r.out).toMatch(/its own business may view them only for transcript review — (refused: no reading yet \(review only\)|allowed: a reading exists)/);
-  expect(counts()).toBe(before); // no analysis, no extraction job
-  expect(kimiTried).toEqual([]); // no provider was even attempted
-  for (const [e, pw] of Object.values(ACCOUNTS)) { expect(r.out).not.toContain(e); expect(r.out).not.toContain(pw); }
+test('smoke tests pass right after the deployment against the EMPTY sandbox: access, isolation, screenshots, extraction refused, transcript rules, unclassified refused — nothing created, no provider', async () => {
+  for (const withB of [true, false]) {
+    const before = counts();
+    const r = await smoke(withB);
+    expect(r.code, r.out).toBe(0);
+    for (const line of ['the business account belongs to the approved business', 'the founder still sees every case', 'the approved business lists only its own cases',
+      'the approved business cannot open a case of another business', 'the approved business reads no row of another business',
+      'the founder may view the screenshots', "the approved business may not view another business's screenshots", 'an unauthenticated request is refused', 'extraction spending is OFF',
+      'the founder cannot start an extraction while it is off', 'a business account cannot run the extraction function', "the approved business cannot read another business's transcript state",
+      "the founder cannot confirm on the business's behalf", "the approved business cannot confirm another business's transcript", 'the approved business cannot reorder or rebuild it',
+      'an UNCLASSIFIED business is refused (PROCESSOR_NOT_APPROVED)', 'no analysis was created by these checks']) expect(r.out).toContain(`PASS  ${line}`);
+    expect(r.out).toContain('the approved business lists only its own cases — 0 case(s)'); // the sandbox is empty
+    if (withB) expect(r.out).toContain('PASS  the second business account belongs to ANOTHER business');
+    else expect(r.out).toContain('SKIP  second business account not given');
+    expect(r.out).toMatch(/RESULT: STAGE3A-SMOKE PASSED/);
+    expect(counts()).toBe(before); // no analysis, no extraction job
+    expect(kimiTried).toEqual([]); // no provider was even attempted
+    for (const [e, pw] of Object.values(ACCOUNTS)) { expect(r.out).not.toContain(e); expect(r.out).not.toContain(pw); }
+  }
+  expect(one(`select count(*) from public.cases where business_id = '${SANDBOX}'`)).toBe('0'); // still empty
 });
 
 test('if extraction spending were ON, the smoke test fails that check and does NOT attempt an extraction request', async () => {
@@ -88,5 +102,6 @@ test('the smoke script refuses a non-staging project or a non-publishable key be
   const src = readFileSync(`${APP}supabase/scripts/stage3a-smoke.mjs`, 'utf8');
   expect(src).toContain('stagingUrlProblem(URL_)');
   expect(src).toContain('publishableKeyProblem(KEY)');
-  expect(src).not.toMatch(/founder_start_analysis', \{ p_case_id: (caseA|shotA)/); // never on the approved business
+  expect(src).toContain("const unclassified = other.find("); // founder_start_analysis only ever on ANOTHER business
+  expect(src).not.toMatch(/founder_start_analysis', \{ p_case_id: (own|mine)/);
 });

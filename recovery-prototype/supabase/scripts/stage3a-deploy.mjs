@@ -3,7 +3,7 @@
 // NEVER runs by itself: GitHub environment staging-paid (founder approval), the exact approved commit (paid-gate), and
 // a TEMPORARY project-scoped deployment token (SUPABASE_DEPLOY_TOKEN) that exists only for the deployment window.
 // The existing READ-ONLY token (SUPABASE_ACCESS_TOKEN) does every check; the deployment token does only the writes
-// (spending off, the migration, the classification) and the function deployments.
+// (spending off, the migration, the sandbox provisioning, the classification) and the function deployments.
 //
 //   node supabase/scripts/stage3a-deploy.mjs run          the whole sequence; stops at the first failed gate
 //   node supabase/scripts/stage3a-deploy.mjs resume       after a stop AFTER the migration: requires Stage 3A already
@@ -25,7 +25,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IN_FLIGHT_SQL, STATE_SQL, STAGE3A_PREFLIGHT_SQL } from './paid-staging.mjs';
+import { IN_FLIGHT_SQL, SANDBOX_BUSINESS_SQL, SANDBOX_MEMBER_SQL, STATE_SQL, STAGE3A_PREFLIGHT_SQL, sandboxMemberProblem } from './paid-staging.mjs';
 
 export const APP = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TEST = process.env.RRE_DEPLOY_TEST === '1'; // offline rehearsal only: local fakes for the APIs and the CLI
@@ -35,11 +35,12 @@ const FN_BASE = TEST ? process.env.RRE_FUNCTIONS_BASE : `https://${REF}.supabase
 const CLI = TEST ? [process.execPath, process.env.RRE_SUPABASE_CLI] : ['npx', '--yes', 'supabase@2.117.0'];
 const PROGRESS = process.env.RRE_DEPLOY_PROGRESS || join(process.env.RUNNER_TEMP || tmpdir(), 'rre-stage3a-progress.json');
 const TOKEN_RE = /^sbp_[A-Za-z0-9_]{20,}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const MARKER = 'STAGE3A_BACKEND_VERIFIED';
 
 export const FUNCTIONS = ['analyze-case', 'extract-screenshots', 'screenshot-view', 'rebuild-transcript'];
 export const STEPS = ['gates', 'quiet-start', 'spending-off', 'quiet-before-migration', 'fingerprint-before', 'migrate', 'verify',
-  ...FUNCTIONS.map((f) => `fn:${f}`), 'classify', 'fingerprint-after', 'final-state'];
+  ...FUNCTIONS.map((f) => `fn:${f}`), 'provision', 'classify', 'fingerprint-after', 'final-state'];
 
 const KEEP = 'Spending stays OFF (analysis and, once installed, extraction). The frontend was NOT released. Nothing was rolled back or deleted.';
 /** The exact recovery procedure for a stop at each step (also docs/pilot/STAGE-3A-DEPLOYMENT-AUTOMATION.md). */
@@ -52,6 +53,7 @@ export const RECOVERY = {
   migrate: `The migration is ONE transaction: it either applied completely or not at all. Run paid-stage3a-preflight: if it says Stage 3A is NOT installed, nothing was applied (fix the reported cause, new run). If it says installed, run paid-diagnose and stage3a_verify.sql, then complete it with target paid-stage3a-deploy-resume after approval (it never re-runs the migration). ${KEEP}`,
   verify: `Stage 3A is installed but verification did not pass. Do NOT deploy functions or the frontend. Keep spending OFF. Report the failing check to the architect; the documented undo (supabase/deploy/stage3a_rollback.sql) is a separate, approved decision. ${KEEP}`,
   ...Object.fromEntries(FUNCTIONS.map((f, i) => [`fn:${f}`, `The database is Stage 3A and verified. Functions deployed before the stop: ${FUNCTIONS.slice(0, i).join(', ') || 'none'}; ${f} failed its deployment or verification; later functions were not deployed. With spending OFF no paid request can start. Complete the deployment with target paid-stage3a-deploy-resume after approval (no migration; every function is deployed again, idempotently), or redeploy the previous analyze-case (deploy-analyze-case-2a6d.sh) if the architect decides to undo. ${KEEP}`])),
+  provision: `Database, functions: deployed and verified. The isolated sandbox business or its member link could not be created (nothing else is touched; the step is one transaction and idempotent). No business is SYNTHETIC, so every business is refused for analysis and extraction (fail closed). Fix the reported cause (sandbox_member_user_id, invitation not finished), then target paid-stage3a-deploy-resume after approval. ${KEEP}`,
   classify: `Database, functions: deployed and verified. The approved business could not be classified SYNTHETIC, so every business stays UNCLASSIFIED and is refused for analysis and extraction (fail closed). Check the approved business id and name in supabase/deploy/stage3a-deploy.json against paid-stage3a-preflight, then target paid-stage3a-deploy-resume after approval. ${KEEP}`,
   'fingerprint-after': `Everything is deployed, but the data fingerprint of existing cases, messages, analyses, spending records or VER-C-COMPLEX changed during the run. STOP: report it to the architect before anything else. ${KEEP}`,
   'final-state': `Everything is deployed, but the final state check failed (spending not off, or Stage 3A not reported). Run the emergency stop snippet, then paid-diagnose, and report. ${KEEP}`,
@@ -63,7 +65,7 @@ export const FINGERPRINT_SQL = `json_build_object(
   'analyses', (select json_build_object('n', count(*), 'h', md5(coalesce(string_agg(id::text || '|' || status::text || '|' || version::text, ',' order by id), ''))) from public.analyses),
   'spend_ledger', (select json_build_object('n', count(*), 'h', md5(coalesce(string_agg(analysis_id::text || '|' || status || '|' || coalesce(actual_usd::text, '-') || '|' || reserved_usd::text, ',' order by analysis_id), ''))) from private.ai_spend_ledger),
   'case_screenshots', (select json_build_object('n', count(*), 'h', md5(coalesce(string_agg(id::text || '|' || position::text || '|' || storage_path, ',' order by id), ''))) from public.case_screenshots),
-  'businesses', (select json_build_object('n', count(*), 'h', md5(coalesce(string_agg(id::text || '|' || name, ',' order by id), ''))) from public.businesses),
+  'businesses', (select json_build_object('n', count(*), 'h', md5(coalesce(string_agg(id::text || '|' || name, ',' order by id), ''))) from public.businesses where id::text <> '__SANDBOX_ID__'),
   'ver_c_complex', (select coalesce(json_agg(json_build_object('id', c.id, 'state', c.workflow_state, 'ev', c.evidence_version,
        'messages', (select md5(coalesce(string_agg(md5(m.body), ',' order by m.id), '')) from public.case_messages m where m.case_id = c.id))), '[]'::json)
      from public.cases c where c.reference = 'VER-C-COMPLEX'))`;
@@ -127,8 +129,10 @@ export function staticGates(cfg, env) {
   if (!readFileSync(join(APP, cfg.deploy_sql), 'utf8').trimEnd().endsWith('-- END OF DEPLOYMENT FILE — if this line is missing, the copy is incomplete: do not run.')) p.push('the deployment file is incomplete (end marker missing)');
   if (JSON.stringify(cfg.functions) !== JSON.stringify(FUNCTIONS)) p.push(`the function list must be exactly ${FUNCTIONS.join(', ')}`);
   for (const f of FUNCTIONS) if (!existsSync(join(APP, 'supabase/functions', f, 'index.ts'))) p.push(`function ${f} is missing`);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(String(cfg.synthetic_business_id ?? ''))) p.push('no approved synthetic test business in supabase/deploy/stage3a-deploy.json (synthetic_business_id)');
+  if (!UUID_RE.test(String(cfg.synthetic_business_id ?? ''))) p.push('no approved synthetic test business in supabase/deploy/stage3a-deploy.json (synthetic_business_id)');
   if (!cfg.synthetic_business_name || /['\\]/.test(cfg.synthetic_business_name) || cfg.synthetic_business_name.length > 200) p.push('the approved business name is missing or contains a quote');
+  if (sha(cfg.provision_sql) !== cfg.provision_sql_sha256) p.push('stage3a_provision.sql differs from the reviewed file (sha256)');
+  if (!UUID_RE.test(String(env.SANDBOX_MEMBER_USER_ID ?? ''))) p.push('the sandbox member account is not given (workflow input sandbox_member_user_id: the User ID of the invited synthetic account)');
   if ((env.CONFIRM_SYNTHETIC_BUSINESS ?? '') !== cfg.synthetic_business_name) p.push('the founder has not confirmed the approved synthetic business (workflow input confirm_synthetic_business must be its exact name)');
   const read = env.SUPABASE_ACCESS_TOKEN ?? ''; const dep = env.SUPABASE_DEPLOY_TOKEN ?? '';
   if (!TOKEN_RE.test(read)) p.push('the read-only token (SUPABASE_ACCESS_TOKEN) is missing or not a Supabase access token');
@@ -174,11 +178,15 @@ export async function run(env = process.env, mode = 'deploy') {
       if (mode === 'deploy' && pre.stage3a_installed !== false) throw new Stop('Stage 3A is already installed: this deployment runs once (after a stop past the migration use paid-stage3a-deploy-resume)');
       if (mode === 'resume' && pre.stage3a_installed !== true) throw new Stop('resume needs Stage 3A already installed; it is not — use paid-stage3a-deploy');
       if (pre.stage2_present !== true) throw new Stop('the Stage 2 baseline is missing');
-      const b = (pre.businesses ?? []).find((x) => x.id === cfg.synthetic_business_id);
-      if (!b || b.name !== cfg.synthetic_business_name) throw new Stop('the approved business (id and name) is not on staging');
-      pass(`read-only checks: Stage 3A not installed, Stage 2 present, approved business "${b.name}" exists`);
+      const sb = await read(readToken, 'sandbox', SANDBOX_BUSINESS_SQL(cfg.synthetic_business_id, cfg.synthetic_business_name));
+      if (sb.other_with_name !== 0 || (sb.exists && (!sb.name_ok || Number(sb.cases) !== 0))) throw new Stop(`the sandbox "${cfg.synthetic_business_name}" must be absent or exactly that business with zero cases`);
+      pass(`read-only checks: Stage 3A ${mode === 'resume' ? 'installed' : 'not installed'}, Stage 2 present, sandbox "${cfg.synthetic_business_name}" ${sb.exists ? 'present with zero cases' : 'absent (created by "provision")'}`);
       const probe = await mgmt(deployToken, '/* rre:deploy-token-probe */ select 1 as ok', 'deploy-token-probe');
       if (!Array.isArray(probe) || probe[0]?.ok !== 1) throw new Stop('the deployment token cannot query the project');
+      // the member account lives in auth.users: read with the deployment token (a read; nothing is changed)
+      const memberProblem = sandboxMemberProblem(await read(deployToken, 'sandbox-member', SANDBOX_MEMBER_SQL(env.SANDBOX_MEMBER_USER_ID)), cfg.synthetic_business_id);
+      if (memberProblem) throw new Stop(`sandbox member account: ${memberProblem}`);
+      pass('sandbox member account: invited, confirmed, signed in once, not the founder, in no other business');
       work = mkdtempSync(join(tmpdir(), 'rre-3a-fn-'));
       const init = cli(deployToken, ['init'], work);
       const list = init.ok ? cli(deployToken, ['functions', 'list', '-o', 'json'], work) : init;
@@ -189,8 +197,9 @@ export async function run(env = process.env, mode = 'deploy') {
     await step('spending-off', async () => { await spendingOff(deployToken, readToken); pass('analysis spending OFF (confirmed with the read-only token)'); });
     await step('quiet-before-migration', () => quiet(readToken, 'before the migration'));
     let before = null;
+    const fingerprint = FINGERPRINT_SQL.split('__SANDBOX_ID__').join(cfg.synthetic_business_id);
     await step('fingerprint-before', async () => {
-      before = await read(readToken, 'fingerprint', FINGERPRINT_SQL);
+      before = await read(readToken, 'fingerprint', fingerprint);
       pass(`data fingerprint taken: ${before.cases.n} cases, ${before.case_messages.n} messages, ${before.analyses.n} analyses, ${before.spend_ledger.n} spending records, VER-C-COMPLEX ${before.ver_c_complex.length ? 'present' : 'absent'}`);
     });
     await step('migrate', async () => {
@@ -227,6 +236,15 @@ export async function run(env = process.env, mode = 'deploy') {
         pass(`${f} deployed: ACTIVE, version ${entry.version ?? '?'}, JWT check on, unauthenticated request refused (no provider call)`);
       });
     }
+    await step('provision', async () => {
+      const sql = readFileSync(join(APP, cfg.provision_sql), 'utf8').split('__BUSINESS_ID__').join(cfg.synthetic_business_id)
+        .split('__BUSINESS_NAME__').join(cfg.synthetic_business_name).split('__MEMBER_USER_ID__').join(env.SANDBOX_MEMBER_USER_ID);
+      await mgmt(deployToken, sql, 'provision');
+      const sb = await read(readToken, 'sandbox', SANDBOX_BUSINESS_SQL(cfg.synthetic_business_id, cfg.synthetic_business_name));
+      const m = await read(deployToken, 'sandbox-member', SANDBOX_MEMBER_SQL(env.SANDBOX_MEMBER_USER_ID));
+      if (!sb.exists || !sb.name_ok || Number(sb.cases) !== 0 || Number(sb.members) !== 1 || m.business !== cfg.synthetic_business_id) throw new Stop('the sandbox is not exactly "one business, one member, zero cases"');
+      pass(`sandbox "${cfg.synthetic_business_name}": one business, one member, zero cases (idempotent; nothing else touched)`);
+    });
     await step('classify', async () => {
       const sql = readFileSync(join(APP, 'supabase/deploy/stage3a_classify.sql'), 'utf8')
         .split('__BUSINESS_ID__').join(cfg.synthetic_business_id).split('__BUSINESS_NAME__').join(cfg.synthetic_business_name);
@@ -237,7 +255,7 @@ export async function run(env = process.env, mode = 'deploy') {
       pass(`only "${cfg.synthetic_business_name}" is SYNTHETIC; the other ${classes.length - 1} business(es) stay UNCLASSIFIED (refused)`);
     });
     await step('fingerprint-after', async () => {
-      const after = await read(readToken, 'fingerprint', FINGERPRINT_SQL);
+      const after = await read(readToken, 'fingerprint', fingerprint);
       const changed = Object.keys(before).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
       if (changed.length) throw new Stop(`existing data changed during the deployment: ${changed.join(', ')}`);
       pass('existing cases, messages, analyses, spending records, screenshots, businesses and VER-C-COMPLEX are unchanged');
