@@ -237,6 +237,14 @@ if (keyProblem) { err(`refused: ${keyProblem}. Use the publishable key (sb_publi
 const ACCOUNTS = Object.fromEntries(['CLIENT_A', 'CLIENT_B', 'FOUNDER'].map((p) => [p, { email: env(`${p}_EMAIL`), password: env(`${p}_PASSWORD`) }]));
 const PROVIDER_NAME = process.env.PAID_PROVIDER ?? '';
 if (!Object.hasOwn(PROVIDERS, PROVIDER_NAME)) { err(`refused: PAID_PROVIDER must be exactly one of ${Object.keys(PROVIDERS).join(', ')}.`); process.exit(2); }
+// Stage 3C: Kimi analyses run as independent, database-driven analyst and reviewer stages (Supabase Free plan: 150 s per
+// invocation). This script's safety model — switch on, ONE synchronous call, switch off before reading the result —
+// cannot hold a staged run (switching off stops the queued stages). Start Kimi analyses in the founder workspace with the
+// guarded spending SQL; --paid-off below still removes any leftover Kimi setting.
+if (PROVIDER_NAME === 'kimi') {
+  err('refused: Kimi analyses run as staged jobs since Stage 3C (analyst and reviewer in separate invocations); start them in the founder workspace. --paid-off still works.');
+  process.exit(2);
+}
 const P = PROVIDERS[PROVIDER_NAME];
 const PROVIDER_KEY = trimEdges(env(P.keyEnv));
 secrets.push(PROVIDER_KEY);

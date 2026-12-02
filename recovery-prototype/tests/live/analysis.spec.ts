@@ -73,8 +73,9 @@ test('nothing on the workspace can send a message', async ({ page }) => {
   await expect(a.getByTestId('proposed-message')).toBeVisible();
   await expect(page.getByRole('button', { name: /send|approve|publish|copy/i })).toHaveCount(0);
   await expect(page.getByRole('link', { name: /send|whatsapp/i })).toHaveCount(0);
-  // Only reads happen: the only RPCs are whoami and the read-only spending summary (a STABLE function).
-  expect(mock.requests.filter((r) => r.includes('/rest/v1/rpc/') && !r.includes('/rpc/whoami') && !r.includes('/rpc/founder_ai_spend_summary'))).toEqual([]);
+  // Only reads happen: the only RPCs are whoami, the read-only spending summary and the staged-analysis state (STABLE functions).
+  expect(mock.requests.filter((r) => r.includes('/rest/v1/rpc/') && !r.includes('/rpc/whoami') && !r.includes('/rpc/founder_ai_spend_summary')
+    && !r.includes('/rpc/founder_analysis_jobs'))).toEqual([]);
   expect(mock.requests.filter((r) => /^(POST|PATCH|PUT|DELETE) \/rest\/v1\/(analyses|contact_restrictions|approvals)/.test(r))).toEqual([]);
 });
 

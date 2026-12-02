@@ -6,6 +6,9 @@
 // Response: JSON {outcome, code, analysis_id} built only from allowlisted values —
 //           never analysis content, evidence, provider/database text or credentials.
 //
+//   202  Stage 3C (Kimi): outcome QUEUED — started, reserved and queued for the independent analyst and reviewer
+//        stages (the analysis-worker function, triggered by the database); nothing dispatched yet. The founder's page
+//        follows the job state (founder_analysis_jobs); closing it changes nothing.
 //   200  the run started; outcome COMPLETED | FAILED | REJECTED (the analysis row
 //        records the details, readable by the founder through RLS). Spending refusals
 //        (Stage 2A-5d-3b) are FAILED with SPENDING_DISABLED, BUDGET_EXCEEDED, RATE_LIMITED,
@@ -33,7 +36,7 @@ import { capacityDb, withProviderSlots } from './providerCapacity.ts';
 
 export const MAX_BODY_BYTES = 1024;
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
-const OUTCOMES = ['COMPLETED', 'NOT_STARTED', 'FAILED', 'REJECTED', 'LOCK_HELD', 'ERROR'] as const;
+const OUTCOMES = ['COMPLETED', 'QUEUED', 'NOT_STARTED', 'FAILED', 'REJECTED', 'LOCK_HELD', 'ERROR'] as const;
 const NOT_STARTED_STATUS: Record<string, number> = {
   CONTACT_RESTRICTED: 409, INVALID_STATE: 409, INSUFFICIENT_EVIDENCE: 409, FORBIDDEN: 403, NOT_FOUND: 404,
   TRANSCRIPT_NOT_CONFIRMED: 409, PROCESSOR_NOT_APPROVED: 403, PROVIDER_BUSY: 503,
@@ -181,6 +184,26 @@ export function createAnalyzeCaseHandler(deps: HandlerDeps): (req: Request) => P
       const logger: PipelineLogger = { event: (name, fields) => log(name, fields ?? {}) };
       const paid = config.anthropic;
       const kimi = config.kimi;
+      // Stage 3C: with Kimi (Supabase Free plan: 150 s per invocation) nothing is sent from here. The analysis is
+      // started, reserved and its terms checked, then QUEUED for the independent stages; the worker takes the provider
+      // lease per stage. The inline path below remains for the fake and Anthropic providers.
+      if (config.kimi) {
+        const staged = config.kimi;
+        const serviceDb = serviceRest(rest, config.serviceKey);
+        const result = await runAnalysisPipeline(parsed.caseId, {
+          founderDb: founderRest(rest, auth.jwt), serviceDb, provider: { maxRetries: 0, call: () => Promise.reject(new Error('not used')) }, logger,
+          config: {
+            analyst: kimiModelConfig(staged.model)!, reviewer: kimiModelConfig(staged.model)!, textOnly: true,
+            callTimeoutMs: PAID_REVIEWER_TIMEOUT_MS, deadlineMs: Math.max(1000, config.deadlineMs - (now() - started)), completionReserveMs: 15000,
+            maxScreenshotBytes: 5_242_880, now,
+          },
+          enqueue: (id) => serviceDb.enqueueJob(id),
+        });
+        const status = result.outcome === 'QUEUED' ? 202 : result.outcome === 'NOT_STARTED' ? (NOT_STARTED_STATUS[result.code] ?? 503)
+          : result.outcome === 'LOCK_HELD' ? 503 : 200;
+        log('request.done', { outcome: result.outcome, code: result.code, analysisId: result.analysisId, ms: now() - started });
+        return respond(status, sanitize(result.outcome, result.code, result.analysisId), cors);
+      }
       // Stage 3A: the Kimi account is shared with screenshot extraction. Before anything is started or reserved,
       // the analysis takes the provider lease (quiet-start admission); every Kimi request start (token counts
       // included) is then admitted by the shared scheduler before its timer starts. Busy → PROVIDER_BUSY, no spend.

@@ -34,8 +34,43 @@ export const SPEND_GATE_TEXT: Record<Exclude<SpendGate, 'enabled'>, string> = {
   unavailable: 'Could not confirm that analysis is authorised, so it cannot be started here. Reload the page to check again.',
 };
 
+/** Stage 3C: one staged analysis as founder_analysis_jobs() reports it (state only, never content). */
+export interface AnalysisJob {
+  analysis_id: string;
+  version: number;
+  ui_state: 'QUEUED' | 'ANALYSING' | 'REVIEWING' | 'COMPLETED' | 'INTERRUPTED' | 'FAILED';
+  code: string | null;
+  review_only: boolean;
+  retry_review_allowed: boolean;
+}
+export const JOB_ACTIVE: AnalysisJob['ui_state'][] = ['QUEUED', 'ANALYSING', 'REVIEWING'];
+
+/** The newest staged analysis of a case, from the RPC answer, or null (none, unreadable, or not yet deployed). */
+export function latestJob(data: unknown): AnalysisJob | null {
+  if (!Array.isArray(data) || data.length === 0) return null;
+  const j = data[0] as Partial<AnalysisJob>;
+  const states: string[] = ['QUEUED', 'ANALYSING', 'REVIEWING', 'COMPLETED', 'INTERRUPTED', 'FAILED'];
+  if (typeof j?.analysis_id !== 'string' || !states.includes(String(j.ui_state))) return null;
+  return { analysis_id: j.analysis_id, version: Number(j.version), ui_state: j.ui_state as AnalysisJob['ui_state'], code: typeof j.code === 'string' ? j.code : null,
+    review_only: j.review_only === true, retry_review_allowed: j.retry_review_allowed === true };
+}
+
+/** Plain-language status of a staged analysis. The work runs on the server: the page may be closed at any time. */
+export function jobStatusText(j: AnalysisJob): { tone: 'info' | 'warn'; text: string } {
+  const v = `Analysis v${j.version}${j.review_only ? ' (review only)' : ''}`;
+  switch (j.ui_state) {
+    case 'QUEUED': return { tone: 'info', text: `${v}: queued. It runs on the server; you can close this page.` };
+    case 'ANALYSING': return { tone: 'info', text: `${v}: analysing (step 1 of 2). It runs on the server; you can close this page.` };
+    case 'REVIEWING': return { tone: 'info', text: `${v}: independent review (step 2 of 2). It runs on the server; you can close this page.` };
+    case 'COMPLETED': return { tone: 'info', text: `${v}: completed. Review it below before any decision.` };
+    case 'INTERRUPTED': return { tone: 'warn', text: `${v}: interrupted while the AI was working (${j.code ?? 'no code'}). Nothing is retried automatically; its cost is held for reconciliation.` };
+    default: return { tone: 'warn', text: `${v}: failed (${j.code ?? 'no code'}). Nothing is retried automatically.` };
+  }
+}
+
 /** Plain-language result of one analyze-case call ({outcome, code} from the Edge Function). */
 export function analysisRunMessage(outcome: string, code: string): { tone: 'info' | 'warn'; text: string } {
+  if (outcome === 'QUEUED') return { tone: 'info', text: 'Analysis queued. It runs on the server in two steps (analysis, then an independent review); you can close this page.' };
   if (outcome === 'COMPLETED' && code === 'RECOMMENDATION_REJECTED_BY_REVIEW') {
     return { tone: 'warn', text: 'Analysis complete. The independent review rejected the recommendation, so no message is proposed. Read the review below.' };
   }

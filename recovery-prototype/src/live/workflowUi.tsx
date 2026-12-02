@@ -11,8 +11,8 @@ import { useAuth } from './auth';
 import { clientStatusLabel } from './cases';
 import { navigate } from './router';
 import {
-  actionErrorMessage, analysisRunMessage, SCREENSHOT_TEXT, approvalType, canRunAnalysis, CLIENT_TEXT_DEFAULTS, DECISION_LIMITS, decisionStart, OUTCOME_LABELS, OUTCOME_STATES,
-  SPEND_GATE_TEXT, spendGate, validateDecision, validateOutcome, whatsappLink, type Decision, type DecisionErrors, type OutcomeErrors, type OutcomeInput, type OutcomeState, type SpendGate,
+  actionErrorMessage, analysisRunMessage, SCREENSHOT_TEXT, approvalType, canRunAnalysis, CLIENT_TEXT_DEFAULTS, DECISION_LIMITS, decisionStart, JOB_ACTIVE, jobStatusText, latestJob, OUTCOME_LABELS, OUTCOME_STATES,
+  SPEND_GATE_TEXT, spendGate, validateDecision, validateOutcome, whatsappLink, type AnalysisJob, type Decision, type DecisionErrors, type OutcomeErrors, type OutcomeInput, type OutcomeState, type SpendGate,
 } from './workflow';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -112,7 +112,77 @@ export function FounderRunAnalysis({ caseId, workflowState, conversationSource =
             body={<p className="muted small" data-testid="paid-confirm-text">This will run one paid AI analysis and one independent AI review. The total permitted cost is capped at $1. The server will refuse the run if any spending or safety check fails. Nothing will be sent to the prospect.</p>}
             confirmLabel="Run paid analysis" onConfirm={() => void run()} onCancel={() => setConfirming(false)} />
         )}
-        {running && <p className="muted" role="status" data-testid="analysis-running">Analysing… this can take up to two minutes. Keep this page open.</p>}
+        {running && <p className="muted" role="status" data-testid="analysis-running">Starting the analysis…</p>}
+      </div>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------- founder: the staged analysis (Stage 3C)
+
+/**
+ * The newest staged analysis of this case: queued → analysing → reviewing → completed, or interrupted / failed. The work
+ * runs on the server (database-driven): this card only reads the state (founder_analysis_jobs, never content) and follows
+ * an active job. When the database allows it, the founder may start a reviewer-only recovery (a new paid review with its
+ * own reservation, reusing the analyst's answer; the evidence must be unchanged). Nothing is ever retried automatically.
+ * Renders nothing when there is no staged analysis (or before Stage 3C is deployed).
+ */
+export function FounderAnalysisJobs({ caseId, onChange }: { caseId: string; onChange: () => void }) {
+  const { supabase } = useAuth();
+  const [job, setJob] = useState<AnalysisJob | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const seen = useRef<string | null>(null);
+  const load = useCallback(async () => {
+    try {
+      const r = await supabase.rpc('founder_analysis_jobs', { p_case_id: caseId });
+      setJob(r.error ? null : latestJob(r.data));
+    } catch { setJob(null); }
+  }, [supabase, caseId]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!job) return;
+    const key = `${job.analysis_id}:${job.ui_state}`;
+    if (seen.current && seen.current !== key && !JOB_ACTIVE.includes(job.ui_state)) onChange(); // finished: refresh the case
+    seen.current = key;
+    if (!JOB_ACTIVE.includes(job.ui_state)) return;
+    const t = window.setTimeout(() => void load(), 8000);
+    return () => window.clearTimeout(t);
+  }, [job, load, onChange]);
+  if (!job) return null;
+  const status = jobStatusText(job);
+  const retry = async () => {
+    setConfirming(false);
+    setBusy(true);
+    setError(null);
+    const r = await supabase.rpc('founder_retry_review', { p_analysis_id: job.analysis_id });
+    setBusy(false);
+    if (r.error) {
+      const m = /^([A-Z_]+):/.exec(r.error.message ?? '')?.[1] ?? '';
+      setError(m === 'SPENDING_DISABLED' ? 'AI spending is switched off: the review was not started.'
+        : m === 'STALE_EVIDENCE' ? 'The evidence changed since the analysis: a review-only recovery is not possible. Run a new analysis instead.'
+        : m === 'BUDGET_EXCEEDED' || m === 'RATE_LIMITED' || m === 'RESERVATION_TOO_LARGE' ? 'A spending limit refused the review; it was not started.'
+        : 'The review could not be started. Reload the page to see the current state.');
+      void load(); // nothing changed: keep the message on screen
+      return;
+    }
+    onChange(); // a new analysis version exists: refresh the case
+  };
+  return (
+    <Card title="Analysis progress">
+      <div data-testid="analysis-job" data-state={job.ui_state}>
+        <Notice tone={status.tone}><span data-testid="analysis-job-status">{status.text}</span></Notice>
+        {error && <Notice tone="warn"><span data-testid="analysis-job-error">{error}</span></Notice>}
+        {job.retry_review_allowed && !confirming && !busy && (
+          <Button block onClick={() => setConfirming(true)}>Retry the review only</Button>
+        )}
+        {job.retry_review_allowed && confirming && (
+          <ConfirmBox title="Run the independent review again?"
+            body={<p className="muted small" data-testid="retry-review-text">This reuses the analyst's answer from v{job.version} (that request is not repeated) and runs one paid AI review with its own spending reservation, capped at $1. The evidence must be unchanged. Nothing will be sent to the prospect.</p>}
+            confirmLabel="Run the review" onConfirm={() => void retry()} onCancel={() => setConfirming(false)} />
+        )}
+        {busy && <p className="muted" role="status">Starting the review…</p>}
       </div>
     </Card>
   );

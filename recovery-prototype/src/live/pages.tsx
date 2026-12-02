@@ -14,7 +14,7 @@ import { DRAFT_KEY, FounderScreenshots, releaseShots, resultMessage, ResumeDraft
 import { completeScreenshotCase, fetchStatus, type ShotState } from './screenshotUpload';
 import { SHOT_MESSAGES, summarizeStatus, type ProcessedShot } from './screenshots';
 import { businessScreenshotsAllowed, SCREENSHOT_TEXT, screenshotUploadEnabled } from './workflow';
-import { ClientCasePage, FounderCaseTimeline, FounderDecision, FounderRunAnalysis } from './workflowUi';
+import { ClientCasePage, FounderAnalysisJobs, FounderCaseTimeline, FounderDecision, FounderRunAnalysis } from './workflowUi';
 import { FounderScreenshotReading, FounderTranscriptReview } from './transcriptReview';
 import { OWNER_QUESTION } from './transcript';
 
@@ -517,6 +517,7 @@ export function FounderCasePage({ caseId }: { caseId: string }) {
             </Card>
           )}
           <FounderRunAnalysis caseId={row.id} workflowState={row.workflow_state} evidenceVersion={row.evidence_version} conversationSource={row.conversation_source} onDone={refresh} />
+          <FounderAnalysisJobs key={`jobs-${reload}`} caseId={row.id} onChange={refresh} />
           <FounderAnalysis key={`analysis-${reload}`} caseId={row.id} evidenceVersion={row.evidence_version} />
           {row.workflow_state === 'AWAITING_ADMIN_REVIEW' && <FounderDecision key={`decision-${reload}`} caseId={row.id} evidenceVersion={row.evidence_version} onDone={refresh} />}
           <FounderCaseTimeline key={`timeline-${reload}`} caseId={row.id} currency={row.businesses?.currency ?? 'NGN'} />

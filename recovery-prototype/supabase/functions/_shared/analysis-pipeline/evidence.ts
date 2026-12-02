@@ -52,7 +52,7 @@ export function snapshotRestricted(manifest: unknown): boolean {
   return list.some((r) => obj(r)?.status !== 'DISMISSED_AS_MISREAD');
 }
 
-export async function loadEvidence(db: FounderDb, record: AnalysisRecord, maxScreenshotBytes: number): Promise<LoadedEvidence> {
+export async function loadEvidence(db: Pick<FounderDb, 'getMessages' | 'getScreenshotFile'>, record: AnalysisRecord, maxScreenshotBytes: number): Promise<LoadedEvidence> {
   const m = obj(record.evidenceManifest);
   if (!m || (m.manifest_version !== 2 && m.manifest_version !== 3) || !Array.isArray(m.messages) || !Array.isArray(m.screenshots)) {
     throw new PipelineFailure('EVIDENCE_SNAPSHOT_INVALID');

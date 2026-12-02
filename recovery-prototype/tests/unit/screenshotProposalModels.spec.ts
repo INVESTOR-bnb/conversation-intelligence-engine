@@ -17,7 +17,7 @@ const BASE = {
   analystCapS: num('_shared/edge/handler.ts', /PAID_ANALYST_TIMEOUT_MS = (\d+)/) / 1000,
   reviewerCapS: num('_shared/edge/handler.ts', /PAID_REVIEWER_TIMEOUT_MS = (\d+)/) / 1000,
   reviewerReserveS: num('_shared/edge/handler.ts', /PAID_REVIEWER_RESERVE_MS = (\d+)/) / 1000,
-  countTimeoutS: num('_shared/analysis-pipeline/pipeline.ts', /COUNT_TIMEOUT_MS = ([\d_]+)/) / 1000,
+  countTimeoutS: num('_shared/analysis-pipeline/modelCall.ts', /COUNT_TIMEOUT_MS = ([\d_]+)/) / 1000,
   stepS: 0.5, history: [] as number[],
 };
 const ENV = { analyst: MEASURED.analystS, reviewer: MEASURED.reviewerS };

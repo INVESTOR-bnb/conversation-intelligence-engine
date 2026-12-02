@@ -48,6 +48,9 @@ const knobs = {
   deny: new Set<string>(),
   /** The standing token has no Edge Functions read (as in staging, run #103). */
   standingFunctionBlind: false,
+  /** Stage 3C: the analysis worker's metadata (null: not deployed) and deployed body. */
+  worker: { status: 'ACTIVE', verify_jwt: false, version: 3 } as Record<string, unknown> | null,
+  workerBody: CURRENT_BODY,
 };
 const mgmtLog: string[] = [];
 const tokenLog: string[] = [];
@@ -60,6 +63,8 @@ function reset() {
   knobs.frontendJs = FRONTEND_JS;
   knobs.deny = new Set();
   knobs.standingFunctionBlind = false;
+  knobs.worker = { status: 'ACTIVE', verify_jwt: false, version: 3 };
+  knobs.workerBody = CURRENT_BODY;
   mgmtLog.length = 0;
   tokenLog.length = 0;
   fnRequests.length = 0;
@@ -73,7 +78,7 @@ const mgmt = createServer((req, res) => { void (async () => {
   const u = new URL(req.url ?? '/', 'http://x');
   if (!u.pathname.startsWith(`/v1/projects/${REF}`)) return send(res, 404, { message: 'project not found' });
   const route = u.pathname.replace(`/v1/projects/${REF}`, '');
-  const fnRead = req.method === 'GET' && /^\/(functions\/analyze-case(\/body)?|secrets)$/.test(route);
+  const fnRead = req.method === 'GET' && /^\/(functions\/(analyze-case|analysis-worker)(\/body)?|secrets)$/.test(route);
   if (req.headers.authorization === `Bearer ${FN_PAT}`) {
     tokenLog.push(`FN ${req.method} ${route}`);
     // the temporary deploy token: Edge Functions + secrets read, NO database permission
@@ -99,6 +104,8 @@ const mgmt = createServer((req, res) => { void (async () => {
   mgmtLog.push(`${req.method} ${route}`);
   if (knobs.deny.has(`${req.method} ${route}`)) return send(res, 403, { message: 'Forbidden', missing_permissions: ['secrets_write'] });
   if (route === '/functions/analyze-case' && req.method === 'GET') return send(res, 200, knobs.fn);
+  if (route === '/functions/analysis-worker' && req.method === 'GET') return knobs.worker ? send(res, 200, knobs.worker) : send(res, 404, { message: 'Function not found' });
+  if (route === '/functions/analysis-worker/body' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/octet-stream' }); res.end(knobs.workerBody); return; }
   if (route === '/functions/analyze-case/body' && req.method === 'GET') { res.writeHead(200, { 'content-type': 'application/octet-stream' }); res.end(knobs.body); return; }
   if (route === '/secrets' && req.method === 'GET') return send(res, 200, [...knobs.secrets].map(([name, value]) => ({ name, value: sha(value) })));
   if (route === '/secrets' && req.method === 'POST') { for (const s of JSON.parse(raw) as { name: string; value: string }[]) knobs.secrets.set(s.name, s.value); return send(res, 201, undefined); }
@@ -108,7 +115,9 @@ const mgmt = createServer((req, res) => { void (async () => {
 
 /** The platform in front of the function: verify_jwt ON, so a request without a JWT never reaches it. */
 const fnServer = createServer((req, res) => {
-  fnRequests.push({ auth: Boolean(req.headers.authorization) });
+  fnRequests.push({ auth: Boolean(req.headers.authorization) || Boolean(req.headers['x-rre-worker-token']) });
+  // Stage 3C: the worker has the platform JWT check OFF; its own token gate refuses a request without a token
+  if ((req.url ?? '').startsWith('/functions/v1/analysis-worker')) return send(res, 401, { state: 'UNAUTHORIZED' });
   send(res, 401, { code: 401, message: 'Missing authorization header' });
 });
 /** The staging site. */
@@ -558,7 +567,7 @@ test('run #103: with a function-blind standing token the snapshot stops naming e
     r = await run('function-verify', { ...env, SUPABASE_FUNCTIONS_TOKEN: FN_PAT });
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain('RESULT: FUNCTION-VERIFY PASSED');
-    expect(tokenLog.filter((t) => t.startsWith('FN ')).every((t) => /^FN GET \/(functions\/analyze-case(\/body)?|secrets)$/.test(t))).toBe(true);
+    expect(tokenLog.filter((t) => t.startsWith('FN ')).every((t) => /^FN GET \/(functions\/(analyze-case|analysis-worker)(\/body)?|secrets)$/.test(t))).toBe(true);
     expect(new Map(knobs.secrets)).toEqual(settingsBefore);
     expect(state()).toBe(stateBefore);
     noCredentialedFunctionCall();
@@ -574,6 +583,41 @@ test('run #103: with a function-blind standing token the snapshot stops naming e
     r = await run('snapshot', { ...env, SUPABASE_FUNCTIONS_TOKEN: 'sb_secret_x' });
     expect(r.code).toBe(2);
     expect(r.out).toContain('refused: SUPABASE_FUNCTIONS_TOKEN: a secret API key was given');
+  } finally {
+    knobs.body = CURRENT_BODY;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Stage 3C: the verification also proves the analysis worker — deployed, ACTIVE, JWT check OFF, this commit\'s token-gated code, refusing a request without a token', async () => {
+  expect((await run('activate')).code).toBe(0);
+  const dir = mkdtempSync(join(tmpdir(), 'rre-snap-'));
+  const env = { RRE_SNAPSHOT_FILE: join(dir, 'before.json') };
+  try {
+    knobs.body = previousBody();
+    expect((await run('snapshot', env)).code).toBe(0);
+    knobs.fn = { ...knobs.fn, version: 43 };
+    knobs.body = CURRENT_BODY;
+    let r = await run('function-verify', env);
+    expect(r.code, r.out).toBe(0);
+    for (const line of ['PASS  analyze-case queues Kimi analyses for the independent stages (Stage 3C: internal_job_enqueue)',
+      'PASS  analysis-worker is ACTIVE with the platform JWT check OFF', 'PASS  analysis-worker code is this commit\'s staged worker',
+      'PASS  a request to the worker without a token is refused (no claim, no provider call)']) expect(r.out).toContain(line);
+    knobs.worker = null;
+    r = await run('function-verify', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  the analysis-worker function is deployed');
+    knobs.worker = { status: 'ACTIVE', verify_jwt: true, version: 3 };
+    r = await run('function-verify', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  analysis-worker is ACTIVE with the platform JWT check OFF');
+    knobs.worker = { status: 'ACTIVE', verify_jwt: false, version: 3 };
+    knobs.workerBody = ezbr(functionSources().split('x-rre-worker-token').join('x-no-token-gate')); // a worker without the token gate
+    r = await run('function-verify', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('FAIL  analysis-worker code is this commit\'s staged worker');
+    noCredentialedFunctionCall();
+    noSecrets(r.out);
   } finally {
     knobs.body = CURRENT_BODY;
     rmSync(dir, { recursive: true, force: true });

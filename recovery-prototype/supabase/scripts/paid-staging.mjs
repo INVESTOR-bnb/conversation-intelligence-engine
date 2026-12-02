@@ -45,6 +45,9 @@ import { scenarioText, SCENARIOS } from './synthetic-scenarios.mjs';
 export const REF = 'aqwdwswpmbnzmkvyuqil';
 const MGMT = 'https://api.supabase.com';
 const FUNCTION_URL = `https://${REF}.supabase.co/functions/v1/analyze-case`;
+// Stage 3C: the analysis worker (platform JWT check OFF; a fresh single-use database token is its gate)
+const WORKER_URL = `https://${REF}.supabase.co/functions/v1/analysis-worker`;
+const WORKER = 'analysis-worker';
 export const FRONTEND_URL = 'https://revenue-recovery-v0.pages.dev';
 const FN = 'analyze-case';
 const FAKE_MODEL = 'FAKE-PROVIDER-NOT-AI';
@@ -392,6 +395,27 @@ async function checkPlatformJwt() {
   } catch { status = -1; }
   must('a request with no credential is refused by the platform before the function runs (no analysis, no provider call)', status === 401 && !own, `HTTP ${status}`);
 }
+/** Stage 3C: the worker is deployed from this commit, token-gated, and refuses a request without a token. */
+export const WORKER_MARKERS = ['x-rre-worker-token', 'internal_worker_redeem', 'internal_job_claim', 'internal_job_dispatch',
+  'invocationBudgetMs: 140_000', 'analystCallCapMs: 105_000', 'reviewerCallCapMs: 75_000'];
+async function checkWorker() {
+  let fn = null;
+  try { fn = await mgmt(`/functions/${WORKER}`); } catch (e) { if (!(e instanceof Stop)) throw e; must('the analysis-worker function is deployed', false, e.message); }
+  must('analysis-worker is ACTIVE with the platform JWT check OFF (database kicks carry a single-use token instead)',
+    fn?.status === 'ACTIVE' && fn?.verify_jwt === false, `status ${fn?.status}, verify_jwt ${fn?.verify_jwt}`);
+  const src = decodeBody(await mgmt(`/functions/${WORKER}/body`, { raw: true })) ?? '';
+  const missing = [...WORKER_MARKERS, `'${PROMPT_VERSION}'`].filter((m) => !src.includes(m));
+  must('analysis-worker code is this commit\'s staged worker (token gate, fenced claims, stage timing 140/105/75 s, prompts)', missing.length === 0,
+    missing.length ? `missing: ${missing.join(' | ')}` : `version ${fn?.version}`);
+  let status = 0;
+  let body = '';
+  try {
+    const res = await fetch(WORKER_URL, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000) });
+    status = res.status;
+    body = await res.text();
+  } catch { status = -1; }
+  must('a request to the worker without a token is refused (no claim, no provider call)', status === 401 && body.includes('UNAUTHORIZED'), `HTTP ${status}`);
+}
 async function checkFrontend() {
   let html = '';
   try { html = await (await fetch(`${FRONTEND_URL}/`, { signal: AbortSignal.timeout(30_000) })).text(); } catch { /* below */ }
@@ -499,10 +523,15 @@ export const FINGERPRINT_SQL = `(select json_object_agg(f.name, f.digest order b
     from information_schema.tables t
     where t.table_schema in ('public', 'private') and t.table_type = 'BASE TABLE') f)`;
 /** Analyses in flight: a PENDING analysis, a case being analysed, or an unsettled reservation. */
+// In flight = something that is (or may still be) running. A HELD reservation is NOT: it is set only when its analysis has
+// ended with unknown usage, and it stays HELD until billing reconciliation (Stage 3C: it must not block a deploy).
 export const IN_FLIGHT_SQL = `json_build_object(
   'pending_analyses', (select count(*) from public.analyses where status = 'PENDING'),
   'analyzing_cases', (select count(*) from public.cases where workflow_state = 'ANALYZING'),
-  'unsettled', (select count(*) from private.ai_spend_ledger where status in ('RESERVED', 'HELD')))`;
+  'unsettled', (select count(*) from private.ai_spend_ledger where status = 'RESERVED'),
+  'staged_jobs', (select case when to_regclass('private.analysis_jobs') is null then 0 else (xpath('/row/n/text()', query_to_xml(
+    'select count(*) as n from private.analysis_jobs where state in (''QUEUED'', ''RUNNING'')', false, true, '')))[1]::text::int end),
+  'held_awaiting_reconciliation', (select count(*) from private.ai_spend_ledger where status = 'HELD'))`;
 const tableSummary = (d) => `${Object.keys(d ?? {}).length} tables, ${Object.values(d ?? {}).reduce((n, v) => n + Number(String(v).split(':')[0]), 0)} rows`;
 const settingsDigest = (m) => sha(JSON.stringify([...m.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
 async function fetchSource() {
@@ -533,8 +562,9 @@ async function snapshot(kimiKey) {
   const dl = deadlineSetting(s);
   must('ANALYZE_DEADLINE_MS is unset or 130000 (run deadline 130 s)', dl !== null, dl ?? 'set to another value');
   const flight = await read('inflight', IN_FLIGHT_SQL);
-  must('no analysis in progress (no PENDING analysis, no ANALYZING case, no RESERVED or HELD reservation): a deploy cannot cut one off',
-    Number(flight.pending_analyses) === 0 && Number(flight.analyzing_cases) === 0 && Number(flight.unsettled) === 0, JSON.stringify(flight));
+  must('no analysis in progress (no PENDING analysis, no ANALYZING case, no RESERVED reservation, no queued or running stage): a deploy cannot cut one off',
+    Number(flight.pending_analyses) === 0 && Number(flight.analyzing_cases) === 0 && Number(flight.unsettled) === 0 && Number(flight.staged_jobs) === 0, JSON.stringify(flight));
+  if (Number(flight.held_awaiting_reconciliation) > 0) out(`      ${flight.held_awaiting_reconciliation} HELD reservation(s) awaiting billing reconciliation (kept as they are; not in progress)`);
   const state = await readState();
   const data = await read('fingerprint', FINGERPRINT_SQL);
   out(`      function version ${before.version}; deadline ${dl}; ${fmtState(state)}`);
@@ -574,6 +604,8 @@ async function functionVerify(kimiKey) {
   must('every row of every table in the public and private schemas is unchanged (full-row digests)', changed.length === 0,
     changed.length ? `changed: ${changed.join(', ')}` : tableSummary(data));
   await checkPlatformJwt();
+  must('analyze-case queues Kimi analyses for the independent stages (Stage 3C: internal_job_enqueue)', src.includes('internal_job_enqueue'));
+  await checkWorker();
 }
 
 // ---------------------------------------------------------------- no analysis during a vision benchmark
@@ -587,8 +619,8 @@ async function analysisQuietCheck(phase) {
   if (phase === 'before') {
     out('== Before the vision benchmark: no psychological analysis may run at the same time (shared Kimi key, 3 requests/minute)');
     const flight = await read('inflight', IN_FLIGHT_SQL);
-    must('no analysis in progress (no PENDING analysis, no ANALYZING case, no RESERVED or HELD reservation)',
-      Number(flight.pending_analyses) === 0 && Number(flight.analyzing_cases) === 0 && Number(flight.unsettled) === 0, JSON.stringify(flight));
+    must('no analysis in progress (no PENDING analysis, no ANALYZING case, no RESERVED reservation, no queued or running stage)',
+      Number(flight.pending_analyses) === 0 && Number(flight.analyzing_cases) === 0 && Number(flight.unsettled) === 0 && Number(flight.staged_jobs) === 0, JSON.stringify(flight));
     const now = (await read('now', `json_build_object('t', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))`))?.t;
     if (typeof now !== 'string' || !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(now)) throw new Stop('could not read the database time');
     fs.writeFileSync(file, now);
@@ -643,8 +675,8 @@ async function stage3aPreflight() {
   must('Stage 3A is NOT yet installed (case_transcripts absent)', p.stage3a_installed === false, p.stage3a_installed ? 'already installed: do not run stage3a_deploy.sql again' : '');
   must('the Stage 2 baseline is present (spending ledger, analyses)', p.stage2_present === true);
   const flight = await read('inflight', IN_FLIGHT_SQL);
-  must('no analysis in progress (no PENDING analysis, no ANALYZING case, no RESERVED or HELD reservation)',
-    Number(flight.pending_analyses) === 0 && Number(flight.analyzing_cases) === 0 && Number(flight.unsettled) === 0, JSON.stringify(flight));
+  must('no analysis in progress (no PENDING analysis, no ANALYZING case, no RESERVED reservation, no queued or running stage)',
+    Number(flight.pending_analyses) === 0 && Number(flight.analyzing_cases) === 0 && Number(flight.unsettled) === 0 && Number(flight.staged_jobs) === 0, JSON.stringify(flight));
   const st = await read('state', STATE_SQL);
   out(`      analysis spending: ${fmtState(st)}`);
   out(`      businesses (all become UNCLASSIFIED at deployment; classify the synthetic ones SYNTHETIC before any analysis):`);

@@ -66,6 +66,7 @@ test('the gate job has no environment and no secret; secrets exist only in the p
     'SUPABASE_FUNCTIONS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}', //  … function and settings-list READS (temporary token)
     'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}', //                   compared by digest only
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN || secrets.SUPABASE_ACCESS_TOKEN }}', // the code-only deploy (Stage 3B: the temporary deploy token when present)
+    'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}', // Stage 3C: the analysis-worker deploy (temporary token only)
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // no analysis in progress before the vision harness (read-only)
     'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}', //                   vision harness: the Kimi key only, no Supabase token
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // analyses started during the vision harness (read-only)
@@ -171,6 +172,12 @@ test('paid-function-deploy is code-only: read-only snapshot, the plain deploy sc
   expect(steps[d]).toContain('run: bash supabase/scripts/deploy-analyze-case-2a6d.sh\n');
   expect(steps[d]).not.toMatch(/--set-fake|--rollback/);
   expect(JOB).toContain('paid-function-deploy) action=function-verify ;;');
+  // Stage 3C: the analysis worker is deployed right after analyze-case, by its own script (JWT check OFF for it only)
+  const w = names.indexOf('Deploy analysis-worker code (Stage 3C; token-gated, settings untouched)');
+  expect(w).toBe(d + 1);
+  expect(steps[w]).toContain("if: inputs.target == 'paid-function-deploy'");
+  expect(steps[w]).toContain('run: bash supabase/scripts/deploy-analysis-worker.sh\n');
+  expect(steps[w]).not.toContain('KIMI_API_KEY');
   // run #103: the standing token has no Edge Functions read, so the snapshot and the verification read the function and
   // the settings list with the temporary deploy token (GET only; database checks keep the standing token); the target
   // refuses at the presence check when that token is absent

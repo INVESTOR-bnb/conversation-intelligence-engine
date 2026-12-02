@@ -54,6 +54,7 @@ test('workflow: the temporary deployment token reaches only the two deployment s
   // SUPABASE_FUNCTIONS_TOKEN only (the tool uses it for GET of /functions/… and /secrets, never a write or a database query)
   expect(steps.filter((x) => x.includes('secrets.SUPABASE_DEPLOY_TOKEN') && !x.includes("secrets.SUPABASE_DEPLOY_TOKEN != ''")).map((x) => x.split('\n')[0])).toEqual([
     'Snapshot before the code-only deploy (read-only)', 'Deploy analyze-case code (provider settings untouched)',
+    'Deploy analysis-worker code (Stage 3C; token-gated, settings untouched)',
     'Stage 3A controlled deployment (stops at the first failed gate)', 'Stage 3A deployment token diagnostic (read-only)',
     'Stage 3A deployment stopped — keep spending off and show the recovery procedure', 'Run the chosen paid-staging action']);
   for (const name of ['Snapshot before the code-only deploy', 'Run the chosen paid-staging action']) {

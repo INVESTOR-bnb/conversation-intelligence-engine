@@ -427,6 +427,15 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN || secrets.SUPABASE_ACCESS_TOKEN }}
         run: bash supabase/scripts/deploy-analyze-case-2a6d.sh
 
+      # Stage 3C: the analysis worker (called only by the database; platform JWT check OFF, single-use database token)
+      - name: Deploy analysis-worker code (Stage 3C; token-gated, settings untouched)
+        if: inputs.target == 'paid-function-deploy'
+        env:
+          RRE_NONINTERACTIVE: '1'
+          CONFIRM_PROJECT_REF: aqwdwswpmbnzmkvyuqil
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}
+        run: bash supabase/scripts/deploy-analysis-worker.sh
+
       # The Kimi key is shared with psychological analyses (Tier 0: 3 requests/minute): none may run meanwhile.
       - name: No psychological analysis in progress (read-only)
         if: startsWith(inputs.target, 'paid-vision-')

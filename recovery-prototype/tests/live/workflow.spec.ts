@@ -426,3 +426,58 @@ test('screenshot safeguard: the founder cannot start a paid analysis of a screen
   await page.reload();
   await expect(page.getByRole('button', { name: 'Run paid analysis' })).toBeVisible();
 });
+
+// ---------------------------------------------------------------- Stage 3C: staged analyses (database-driven)
+
+test('staged analysis: QUEUED answer, progress follows the server (queued → analysing → reviewing → completed); the page may be closed', async ({ page }) => {
+  mock.analyzeMode = 'queued';
+  await login(page, 'founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  await page.getByRole('button', { name: 'Run paid analysis' }).click();
+  await page.getByRole('button', { name: 'Run paid analysis' }).last().click();
+  await expect(page.getByTestId('run-analysis-result')).toContainText('Analysis queued. It runs on the server in two steps');
+  const job = page.getByTestId('analysis-job');
+  await expect(job).toHaveAttribute('data-state', 'QUEUED');
+  await expect(page.getByTestId('analysis-job-status')).toContainText('queued. It runs on the server; you can close this page.');
+  // the founder closes the page; the server moves on; reopening shows the current state
+  const list = mock.jobs.get(CASE)!;
+  list[0] = { ...list[0], stage: 'REVIEWER', ui_state: 'REVIEWING' };
+  await page.goto('/app/founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  await expect(page.getByTestId('analysis-job')).toHaveAttribute('data-state', 'REVIEWING');
+  await expect(page.getByTestId('analysis-job-status')).toContainText('independent review (step 2 of 2)');
+  list[0] = { ...list[0], state: 'COMPLETED', ui_state: 'COMPLETED', code: 'OK' };
+  await expect(page.getByTestId('analysis-job')).toHaveAttribute('data-state', 'COMPLETED', { timeout: 15_000 }); // polled while active
+  await expect(page.getByRole('button', { name: 'Retry the review only' })).toHaveCount(0);
+});
+
+test('staged analysis: interrupted and failed states are explicit; a reviewer-only recovery needs a confirmation and is refused clearly when spending is off', async ({ page }) => {
+  mock.cases.find((x) => x.id === CASE)!.workflow_state = 'SUBMITTED';
+  mock.jobs.set(CASE, [{ analysis_id: 'an-1', version: 1, stage: 'ANALYST', state: 'INTERRUPTED', ui_state: 'INTERRUPTED', code: 'INTERRUPTED_ANALYST', review_only: false, retry_review_allowed: false }]);
+  await login(page, 'founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  await expect(page.getByTestId('analysis-job-status')).toContainText('interrupted while the AI was working (INTERRUPTED_ANALYST). Nothing is retried automatically; its cost is held for reconciliation.');
+  await expect(page.getByRole('button', { name: 'Retry the review only' })).toHaveCount(0); // no analyst answer to reuse
+  mock.jobs.set(CASE, [{ analysis_id: 'an-2', version: 2, stage: 'REVIEWER', state: 'FAILED', ui_state: 'FAILED', code: 'SCHEMA_INVALID_REVIEWER', review_only: false, retry_review_allowed: true }]);
+  await page.reload();
+  await expect(page.getByTestId('analysis-job-status')).toContainText('failed (SCHEMA_INVALID_REVIEWER). Nothing is retried automatically.');
+  mock.retryReview = 'SPENDING_DISABLED';
+  await page.getByRole('button', { name: 'Retry the review only' }).click();
+  await expect(page.getByTestId('retry-review-text')).toContainText("reuses the analyst's answer from v2 (that request is not repeated) and runs one paid AI review with its own spending reservation, capped at $1");
+  await page.getByRole('button', { name: 'Run the review' }).click();
+  await expect(page.getByTestId('analysis-job-error')).toHaveText('AI spending is switched off: the review was not started.');
+  mock.retryReview = 'ok';
+  await page.getByRole('button', { name: 'Retry the review only' }).click();
+  await page.getByRole('button', { name: 'Run the review' }).click();
+  await expect(page.getByTestId('analysis-job')).toHaveAttribute('data-state', 'REVIEWING');
+  await expect(page.getByTestId('analysis-job-status')).toContainText('Analysis v3 (review only): independent review');
+  expect(mock.retryCalls).toEqual(['an-2', 'an-2']);
+});
+
+test('staged analysis: a business user never sees job states and cannot start a recovery', async ({ page }) => {
+  mock.jobs.set(CASE, [{ analysis_id: 'an-2', version: 2, stage: 'REVIEWER', state: 'FAILED', ui_state: 'FAILED', code: 'X', review_only: false, retry_review_allowed: true }]);
+  await login(page, 'client');
+  await page.goto(`/app/client/case/${CASE}`);
+  await expect(page.getByTestId('analysis-job')).toHaveCount(0);
+  expect(mock.requests.filter((r) => r.includes('founder_analysis_jobs') || r.includes('founder_retry_review'))).toEqual([]);
+});

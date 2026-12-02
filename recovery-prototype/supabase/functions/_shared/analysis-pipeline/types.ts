@@ -252,6 +252,11 @@ export interface PipelineDeps {
   provider: AnalysisProvider;
   logger: PipelineLogger;
   config: PipelineConfig;
+  /**
+   * Stage 3C: when set, the run stops after the reservation and its terms are checked (nothing is dispatched) and the
+   * analysis is queued for the independent analyst and reviewer stages (public.internal_job_enqueue). Result: QUEUED.
+   */
+  enqueue?: (analysisId: string) => Promise<void>;
 }
 
 /**
@@ -262,6 +267,7 @@ export interface PipelineDeps {
 export interface PipelineResult {
   outcome:
     | 'COMPLETED'            // stored as COMPLETE or INSUFFICIENT_EVIDENCE
+    | 'QUEUED'               // Stage 3C: reserved and queued for the independent stages (nothing dispatched yet)
     | 'NOT_STARTED'          // refused before any analysis row (restriction, no evidence, not the founder, busy)
     | 'FAILED'               // recorded as ERROR; lock released
     | 'REJECTED'             // the database contract rejected the output; recorded as ERROR; lock released

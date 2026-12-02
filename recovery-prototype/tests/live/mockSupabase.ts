@@ -78,7 +78,11 @@ export class MockSupabase {
   /** Client-visible history labels, by case (audit_log.client_label). */
   history = new Map<string, { at: string; label: string }[]>();
   /** What the analyze-case Edge Function does: 'complete' writes a reviewed analysis; otherwise the code it refuses with. */
-  analyzeMode: 'complete' | 'SPENDING_DISABLED' | 'network' = 'complete';
+  analyzeMode: 'complete' | 'SPENDING_DISABLED' | 'network' | 'queued' = 'complete';
+  /** Stage 3C: what public.founder_analysis_jobs() answers per case (newest first), and the reviewer-only recovery's answer. */
+  jobs = new Map<string, Record<string, unknown>[]>();
+  retryReview: 'ok' | 'SPENDING_DISABLED' | 'STALE_EVIDENCE' = 'ok';
+  retryCalls: string[] = [];
   /**
    * What public.founder_ai_spend_summary() answers: enabled true/false, a server error, or never
    * (still loading). Staging's real default is OFF; 'on' here so the existing run-analysis tests run.
@@ -241,6 +245,15 @@ export class MockSupabase {
       if (!c) return reply(404, 'NOT_STARTED', 'NOT_FOUND');
       if (!['SUBMITTED', 'PROSPECT_REPLIED', 'REANALYZING'].includes(c.workflow_state)) return reply(409, 'NOT_STARTED', 'INVALID_STATE');
       if (this.analyzeMode === 'network') return route.abort('failed');
+      if (this.analyzeMode === 'queued') {
+        // Stage 3C (Kimi): started, reserved and queued; the stages run on the server
+        const version = this.analyses.filter((a) => a.case_id === c.id).length + 1;
+        const row = analysisRow(c.id, { version, status: 'PENDING', evidence_version: c.evidence_version, output: null, ai_classification: null, ai_proposed_message: null, error: null });
+        this.analyses.push(row);
+        c.workflow_state = 'ANALYZING';
+        this.jobs.set(c.id, [{ analysis_id: String(row.id), version, stage: 'ANALYST', state: 'QUEUED', ui_state: 'QUEUED', code: null, review_only: false, retry_review_allowed: false }]);
+        return reply(202, 'QUEUED', 'QUEUED', String(row.id));
+      }
       if (this.analyzeMode === 'SPENDING_DISABLED') {
         // As the real pipeline: founder_start_analysis has already written the analysis row; the
         // reservation is refused before any provider dispatch and the run is recorded as ERROR with
@@ -266,6 +279,21 @@ export class MockSupabase {
         .sort((a, b) => ('version' in a ? Number(b.version) - Number(a.version) : String(a.created_at).localeCompare(String(b.created_at))))
         .map(({ case_id: _c, ...r }) => r);
       return json(200, rows);
+    }
+    if (p === '/rest/v1/rpc/founder_analysis_jobs') {
+      if (!isFounder) return forbidden();
+      return json(200, this.jobs.get(String(body.p_case_id)) ?? []);
+    }
+    if (p === '/rest/v1/rpc/founder_retry_review') {
+      if (!isFounder) return forbidden();
+      this.retryCalls.push(String(body.p_analysis_id));
+      if (this.retryReview !== 'ok') return json(400, { code: 'P0001', message: `${this.retryReview}: refused` });
+      const entry = [...this.jobs.entries()].find(([, list]) => list.some((j) => j.analysis_id === body.p_analysis_id));
+      if (!entry) return json(400, { code: 'P0001', message: 'INVALID_STATE: not a reviewer failure' });
+      const [caseId, list] = entry;
+      const version = Number(list[0].version) + 1;
+      this.jobs.set(caseId, [{ analysis_id: `retry-${version}`, version, stage: 'REVIEWER', state: 'QUEUED', ui_state: 'REVIEWING', code: null, review_only: true, retry_review_allowed: false }, ...list]);
+      return json(200, `retry-${version}`);
     }
     if (p === '/rest/v1/rpc/founder_ai_spend_summary') {
       if (!isFounder) return forbidden();

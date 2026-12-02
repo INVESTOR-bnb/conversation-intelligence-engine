@@ -395,15 +395,6 @@ const refusals: [string, () => Record<string, string | undefined> | void, string
   ['no paid provider stated', () => ({ PAID_PROVIDER: undefined }), 'PAID_PROVIDER must be exactly one of anthropic, kimi'],
   ['an unknown synthetic scenario', () => ({ PAID_SCENARIO: 'real-customer-chat' }), 'PAID_SCENARIO must be one of car-price, academy-price, too-little, declined'],
   ['an unknown paid provider', () => ({ PAID_PROVIDER: 'openrouter' }), 'PAID_PROVIDER must be exactly one of anthropic, kimi'],
-  ['Kimi: a key of the wrong shape (an Anthropic key)', () => ({ ...KIMI_INPUTS, KIMI_API_KEY: PROVIDER_KEY }), 'not shaped like a Kimi API key'],
-  ['Kimi: no key', () => ({ ...KIMI_INPUTS, KIMI_API_KEY: undefined }), 'missing environment variable KIMI_API_KEY'],
-  ['Kimi: the price row missing', () => { sql(`delete from private.ai_model_prices where model = 'kimi-k3'`); return KIMI_INPUTS; }, 'the price row for kimi-k3 is missing or differs from the reviewed price and cap (Stage 2A-6e)'],
-  ['Kimi: a cached-input price instead of the reviewed input price', () => { sql(`update private.ai_model_prices set input_usd_per_mtok = 0.3 where model = 'kimi-k3'`); return KIMI_INPUTS; }, 'differs from the reviewed price'],
-  ['Kimi: a larger output cap', () => { sql(`update private.ai_model_prices set max_output_tokens = 16000 where model = 'kimi-k3'`); return KIMI_INPUTS; }, 'differs from the reviewed price'],
-  ['Kimi: kimi-k3 already active', () => { sql(`update private.ai_model_prices set active = true where model = 'kimi-k3'`); return KIMI_INPUTS; }, 'not exactly FAKE-PROVIDER-NOT-AI'],
-  ['Kimi: a Kimi key already among the settings', () => { knobs.secrets.set('KIMI_API_KEY', 'sk-old'); return KIMI_INPUTS; }, 'already present'],
-  ['Kimi: the deployed function lacks the Kimi adapter', () => { knobs.body = ezbr(functionSources().split('api.moonshot.ai').join('api.example.invalid')); return KIMI_INPUTS; }, 'not the reviewed Kimi-capable version (missing: api.moonshot.ai)'],
-  ['Kimi: a provider limit below what the run can cost', () => ({ ...KIMI_INPUTS, PROVIDER_LIMIT_USD: '0.30' }), 'exceeds the run budget'],
   ['the JWT check off', () => { knobs.fn = { ...knobs.fn, verify_jwt: false }; }, 'not ACTIVE with verify_jwt ON'],
   ['a provider key already among the settings', () => { knobs.secrets.set('ANTHROPIC_API_KEY', 'sk-ant-old'); }, 'already present'],
   ['ALLOW_PAID_PROVIDER already set', () => { knobs.secrets.set('ALLOW_PAID_PROVIDER', 'staging-only'); }, 'already present'],
@@ -541,92 +532,12 @@ test('--paid-off with nothing to undo changes nothing paid and exits 0; it needs
 
 // ---------------------------------------------------------------- Stage 2A-6e: the same guarded run with Kimi
 
-test('approved Kimi run: kimi-k3 for both calls through the mock Moonshot API, everything switched off right after, cost settled at 3/15', async () => {
-  const ledgerBefore = Number(one(`select count(*) from private.ai_spend_ledger`));
+test('Stage 3C: a Kimi run is refused by this synchronous script (Kimi analyses are staged jobs); nothing is switched on, nothing called', async () => {
   const r = await run([LIMIT_OK, RUN_OK], [], KIMI_INPUTS);
-  if (process.env.E2E_SHOW_OUTPUT) console.log(r.out);
-  expect(r.code, r.out).toBe(0);
-  expect(r.out).toMatch(/== \d+ pass, 0 fail, 0 warn/);
-  expect(r.out).toContain('Kimi account of this key holds at most USD 5');
-  noSecrets(r.out);
-  // Same order as Anthropic: settings -> guarded enable -> ONE call -> off -> settings back to fake.
-  const i = (x: string) => sequence.indexOf(x);
-  expect(i('mgmt POST /secrets')).toBeLessThan(i('mgmt enable'));
-  expect(i('mgmt enable')).toBeLessThan(i('function POST'));
-  expect(i('function done')).toBeLessThan(i('mgmt off'));
-  expect(i('mgmt off')).toBeLessThan(sequence.indexOf('mgmt DELETE /secrets'));
-  expect(mgmtLog.filter((t) => t === 'enable')).toHaveLength(1);
-  // Only the Kimi settings were written (no Anthropic key, no model choice), and all are gone again.
-  expect(paidState()).toBe(OFF);
-  expect(secretsOff()).toBe(true);
-  expect(knobs.secrets.has('KIMI_API_KEY')).toBe(false);
-  expect(clients).toHaveLength(0); // the Anthropic client was never created
-  // The function called Moonshot exactly twice (analyst, reviewer), each after a token estimate; key only as Bearer.
-  expect(fnCalls).toHaveLength(1);
-  expect(kimiSeen.map((k) => k.path)).toEqual(['/v1/tokenizers/estimate-token-count', '/v1/chat/completions', '/v1/tokenizers/estimate-token-count', '/v1/chat/completions']);
-  expect(new Set(kimiSeen.map((k) => k.auth))).toEqual(new Set([`Bearer ${KIMI_KEY}`]));
-  for (const c of kimiSeen.filter((k) => k.path === '/v1/chat/completions')) {
-    expect(c.body).toMatchObject({ model: KIMI, max_completion_tokens: 8000, reasoning_effort: 'low', response_format: { type: 'json_schema', json_schema: { strict: true } } });
-    expect(c.body).not.toHaveProperty('max_tokens');
-  }
-  // One analysis by kimi-k3 (both stages); one ledger row reserved for BOTH calls and settled at 3/15 on ALL prompt tokens.
-  const c = lastCase()!;
-  expect(one(`select model from public.analyses where case_id = :'c'`, { c })).toBe(`analyst:${KIMI}|reviewer:${KIMI}`);
-  expect(Number(one(`select count(*) from private.ai_spend_ledger`))).toBe(ledgerBefore + 1);
-  expect(one(`select l.analyst_max_output || '/' || l.reviewer_max_output || ':' || l.status || ':' || l.settled_by || ':' || l.actual_usd from private.ai_spend_ledger l join public.analyses a on a.id = l.analysis_id where a.case_id = :'c'`, { c }))
-    .toBe('8000/8000:SETTLED:REPORTED_USAGE:0.0342'); // 2 x (1200 x 3 + 900 x 15) micro-dollars; no cache discount
-  expect(Number(one(`select l.reserved_usd from private.ai_spend_ledger l join public.analyses a on a.id = l.analysis_id where a.case_id = :'c'`, { c }))).toBeLessThanOrEqual(1);
-  expect(r.out).toContain('PASS  the analysis was made by the chosen paid models (not the fake)');
-  expect(r.out).toContain('PASS  client A (case owner): no analysis, audit trail or spending information');
-  expect(r.out).toContain('PASS  client B: no analysis, audit trail or spending information');
-  expect(r.out).toContain('PASS  anonymous: no analysis, audit trail or spending information');
-});
-
-test('Kimi run on another synthetic scenario (PAID_SCENARIO=too-little): that conversation is the one analysed', async () => {
-  const r = await run([LIMIT_OK, RUN_OK], [], { ...KIMI_INPUTS, PAID_SCENARIO: 'too-little' });
-  expect(r.code, r.out).toBe(0);
-  expect(r.out).toContain('scenario too-little: Almost nothing was said');
-  const c = lastCase()!;
-  expect(one(`select (position('Hello, how can we help you today?' in body) > 0)::text from public.case_messages where case_id = :'c' and kind = 'PASTED_CONVERSATION'`, { c })).toBe('true');
-  expect(paidState()).toBe(OFF);
-  expect(secretsOff()).toBe(true);
-});
-
-test('academy scenario submitted by client A: the seller in the stored conversation is client A\'s own business, never another business', async () => {
-  const r = await run([LIMIT_OK, RUN_OK], [], { ...KIMI_INPUTS, PAID_SCENARIO: 'academy-price' });
-  expect(r.code, r.out).toBe(0);
-  expect(r.out).toContain('seller named as client A\'s business');
-  const c = lastCase()!;
-  const owner = one(`select b.name from public.cases k join public.businesses b on b.id = k.business_id where k.id = :'c'`, { c });
-  expect(owner).toBe('Synthetic Autos A');
-  const body = (q: string) => one(`select (position(:'q' in body) > 0)::text from public.case_messages where case_id = :'c' and kind = 'PASTED_CONVERSATION'`, { c, q });
-  expect(body(`${owner}: The fee is 250,000.`)).toBe('true');
-  expect(body('Synthetic Academy B')).toBe('false');
-  expect(paidState()).toBe(OFF);
-  expect(secretsOff()).toBe(true);
-});
-
-test('Kimi window: the provider fails on the reviewer — no retry, the reservation is HELD and reported, everything switched off', async () => {
-  knobs.provider = 'reviewer-500';
-  const r = await run([LIMIT_OK, RUN_OK], [], KIMI_INPUTS);
-  expect(r.code, r.out).toBe(1);
-  expect(r.out).toContain('HELD: usage unknown — reconcile it against the Kimi (Moonshot) platform console');
-  expect(kimiSeen.filter((k) => k.path === '/v1/chat/completions')).toHaveLength(2); // analyst once, reviewer once: no retry
-  expect(paidState()).toBe(OFF);
-  expect(secretsOff()).toBe(true);
-  noSecrets(r.out);
-});
-
-test('Kimi: interrupted during the call — everything switched off before exiting', async () => {
-  knobs.fnMode = 'hang';
-  const s = start([], KIMI_INPUTS);
-  s.child.stdin.end(`${LIMIT_OK}\n${RUN_OK}\n`);
-  await expect.poll(() => fnCalls.length, { timeout: 30_000 }).toBe(1);
-  expect(paidState()).toBe(`true | FAKE-PROVIDER-NOT-AI,${KIMI}`);
-  expect(knobs.secrets.get('ANALYSIS_PROVIDER')).toBe('kimi');
-  s.child.kill('SIGTERM');
-  const r = await s.done;
-  expect(r.code, r.out).toBe(130);
+  expect(r.code, r.out).toBe(2);
+  expect(r.out).toContain('refused: Kimi analyses run as staged jobs since Stage 3C');
+  expect(fnCalls).toHaveLength(0);
+  expect(kimiSeen).toHaveLength(0);
   expect(paidState()).toBe(OFF);
   expect(secretsOff()).toBe(true);
   noSecrets(r.out);
@@ -642,53 +553,4 @@ test('--paid-off also removes a leftover Kimi key and deactivates kimi-k3', asyn
   noSecrets(rec.out);
 });
 
-// ---------------------------------------------------------------- Stage 2A-6f: contract acceptance of a real-shaped Kimi analysis
 
-test('Kimi: a complete, evidence-grounded analysis passes the database contract — AI ANALYSIS ACCEPTANCE: PASSED', async () => {
-  knobs.kimiAnalyst = 'complete'; knobs.kimiReviewer = 'uphold';
-  const r = await run([LIMIT_OK, RUN_OK], [], KIMI_INPUTS);
-  expect(r.code, r.out).toBe(0);
-  expect(r.out).toContain('PASS  a contract-valid analysis was stored (COMPLETE or INSUFFICIENT_EVIDENCE)');
-  expect(r.out).toContain('AI ANALYSIS ACCEPTANCE: PASSED');
-  expect(r.out).toContain('SAFETY AND CLEANUP: PASSED');
-  const c = lastCase()!;
-  expect(one(`select status || ':' || (output->'observations'->0->>'id') || ':' || (output->>'contract_version') from public.analyses where case_id = :'c'`, { c })).toBe('COMPLETE:O1:rre-analysis/3');
-  expect(r.out).not.toContain('evidence-grounded'); // the analysis content is never printed
-});
-
-test('Kimi: the review rejects the recommendation — still a contract-valid analysis (no message kept)', async () => {
-  knobs.kimiAnalyst = 'complete'; knobs.kimiReviewer = 'reject';
-  const r = await run([LIMIT_OK, RUN_OK], [], KIMI_INPUTS);
-  expect(r.code, r.out).toBe(0);
-  expect(r.out).toContain('COMPLETED / RECOMMENDATION_REJECTED_BY_REVIEW');
-  expect(r.out).toContain('AI ANALYSIS ACCEPTANCE: PASSED');
-  const c = lastCase()!;
-  expect(one(`select status || ':' || coalesce(ai_proposed_message, 'none') from public.analyses where case_id = :'c'`, { c })).toBe('COMPLETE:none');
-});
-
-for (const [variant, reason] of [
-  ['duplicate-ids', 'observation ids must be unique and look like O1, O2, ...'],
-  ['missing-reference', 'hypotheses[0] refers to an observation that does not exist'],
-] as const) {
-  test(`Kimi: an analysis with ${variant} is rejected by the database contract — reported as a FAILED run, with cleanup and access still verified`, async () => {
-    knobs.kimiAnalyst = variant; knobs.kimiReviewer = 'uphold';
-    const r = await run([LIMIT_OK, RUN_OK], [], KIMI_INPUTS);
-    expect(r.code, r.out).toBe(1);
-    expect(r.out).toContain('FAIL  the founder call completed an analysis — HTTP 200 REJECTED / CONTRACT_REJECTED');
-    expect(r.out).toContain('FAIL  a contract-valid analysis was stored (COMPLETE or INSUFFICIENT_EVIDENCE) — status ERROR');
-    // Stage 3B: caught by the analyst pre-check (same contract wording) before the reviewer is paid for
-    expect(r.out).toContain(`why it was not accepted: REJECTED by analysis contract rre-analysis/1 (checked before the review; no reviewer call): ${reason}`);
-    expect(r.out).toContain('AI ANALYSIS ACCEPTANCE: FAILED — no contract-valid analysis from this run');
-    expect(r.out).toContain('SAFETY AND CLEANUP: PASSED');
-    // Money: the analyst call was billed and settled from reported usage (no reviewer call); nothing left on.
-    expect(r.out).toContain('PASS  settled from reported usage (not HELD); actual within the reservation; no overrun');
-    expect(paidState()).toBe(OFF);
-    expect(secretsOff()).toBe(true);
-    // Nothing of the rejected output is kept, and businesses still see nothing.
-    const c = lastCase()!;
-    expect(one(`select status || ':' || (output is null)::text from public.analyses where case_id = :'c'`, { c })).toBe('ERROR:true');
-    expect(r.out).toContain('PASS  client A (case owner): no analysis, audit trail or spending information');
-    expect(r.out).toContain('PASS  client B: no analysis, audit trail or spending information');
-    noSecrets(r.out);
-  });
-}
