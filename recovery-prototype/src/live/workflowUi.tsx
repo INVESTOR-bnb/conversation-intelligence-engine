@@ -25,7 +25,7 @@ const today = () => new Date().toISOString().slice(0, 10);
  * spending is enabled; while that is loading, unreadable or off, no active button is shown.
  * The database enforces the same switch on every run; this only avoids offering a refused run.
  */
-export function FounderRunAnalysis({ caseId, workflowState, conversationSource = 'TEXT', onDone }: { caseId: string; workflowState: string; conversationSource?: 'TEXT' | 'SCREENSHOTS'; onDone: () => void }) {
+export function FounderRunAnalysis({ caseId, workflowState, conversationSource = 'TEXT', evidenceVersion, onDone }: { caseId: string; workflowState: string; conversationSource?: 'TEXT' | 'SCREENSHOTS'; evidenceVersion?: number; onDone: () => void }) {
   const { supabase } = useAuth();
   const [confirming, setConfirming] = useState(false);
   const [running, setRunning] = useState(false);
@@ -44,7 +44,7 @@ export function FounderRunAnalysis({ caseId, workflowState, conversationSource =
       setTranscript(r.error ? 'legacy' : (r.data as { confirmed?: unknown })?.confirmed ? 'confirmed' : 'unconfirmed');
     }, () => { if (active) setTranscript('legacy'); });
     return () => { active = false; };
-  }, [supabase, caseId, screenshotsOnly, workflowState]);
+  }, [supabase, caseId, screenshotsOnly, workflowState, evidenceVersion]); // a confirmation bumps the evidence version, not the state
   const analysable = canRunAnalysis(workflowState) && (!screenshotsOnly || transcript === 'confirmed');
 
   const checkGate = useCallback(async () => {
