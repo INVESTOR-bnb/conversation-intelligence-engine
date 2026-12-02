@@ -108,3 +108,15 @@ test('Stage 3A-1 deployment file: contains the founder-only review migration ver
   expect(code).not.toMatch(/spend_config|enabled\s*=|\b(delete|truncate|drop table)\b/i);
   expect(mig).not.toMatch(/is_member\(/); // nothing in the review path is open to business members any more
 });
+
+test('Stage 3B deployment file: contains the migration verbatim with its sha256, a preflight, a self-check and the end marker; no spending change', () => {
+  const mig = readFileSync(app('supabase/migrations/20261204120000_stage3b_buyer_decision_intelligence.sql'), 'utf8');
+  const dep = readFileSync(app('supabase/deploy/stage3b_deploy.sql'), 'utf8');
+  expect(dep).toContain(mig); // regenerated whenever the migration changes
+  expect(dep.split(createHash('sha256').update(mig).digest('hex')).length - 1).toBe(2);
+  for (const s of ['DEPLOYMENT REFUSED (nothing changed): Stage 3A-1 is not installed', 'DEPLOYMENT REFUSED (nothing changed): Stage 3B is already installed',
+    'DEPLOYMENT REFUSED (nothing changed): an analysis is in progress', 'DEPLOYMENT ROLLED BACK (nothing changed)']) expect(dep).toContain(s);
+  expect(dep.trimEnd().endsWith('-- END OF DEPLOYMENT FILE — if this line is missing, the copy is incomplete: do not run.')).toBe(true);
+  const code = dep.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
+  expect(code).not.toMatch(/spend_config\s+set|enabled\s*=\s*true|\b(delete from|truncate|drop table)\b/i);
+});

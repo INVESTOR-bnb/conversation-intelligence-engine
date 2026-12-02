@@ -9,7 +9,7 @@
 -- Check afterwards: deploy/stage3b_verify.sql. Undo: deploy/stage3b_rollback.sql.
 --
 -- Source migration (sha256):
---   20261204120000_stage3b_buyer_decision_intelligence.sql  600a7058558c255426cb2d421ce50276eda20e5b120dd05a06d14d352f2bd337
+--   20261204120000_stage3b_buyer_decision_intelligence.sql  3cf1e1e55e196a72480a07165fa4f43bca965bdf227505b0d7cf1a0c1df7df01
 -- ===================================================================
 
 begin;
@@ -158,7 +158,7 @@ begin
   end loop;
   -- 3. one move, consistent with the recommendation (rre-analysis/3 only)
   if p_output ->> 'contract_version' = 'rre-analysis/3' and p_status = 'COMPLETE' and v_strategy <> 'UNKNOWN' then
-    select array_agg(x[1]) into v_moves from regexp_matches(v_strategy, 'MOVE:\s*([A-Z_]+)', 'g') as x;
+    select array_agg(x[1]) into v_moves from regexp_matches(v_strategy, '(?<!NEXT )\mMOVE:\s*([A-Z_]+)\M', 'g') as x;
     if coalesce(cardinality(v_moves), 0) <> 1 or v_moves[1] not in ('DISCOVER', 'CLARIFY', 'RESOLVE', 'ADVANCE', 'WAIT', 'STOP') then
       v_p := array_append(v_p, 'recommendation.strategy must name exactly one MOVE: DISCOVER, CLARIFY, RESOLVE, ADVANCE, WAIT or STOP');
     else
@@ -226,7 +226,7 @@ $postcheck$;
 
 insert into public.audit_log (actor, actor_role, action, details)
 values (null, 'SYSTEM', 'SCHEMA_DEPLOYED', jsonb_build_object('stage', '3B', 'migrations', jsonb_build_array(
-  jsonb_build_object('file', '20261204120000_stage3b_buyer_decision_intelligence.sql', 'sha256', '600a7058558c255426cb2d421ce50276eda20e5b120dd05a06d14d352f2bd337'))));
+  jsonb_build_object('file', '20261204120000_stage3b_buyer_decision_intelligence.sql', 'sha256', '3cf1e1e55e196a72480a07165fa4f43bca965bdf227505b0d7cf1a0c1df7df01'))));
 
 commit;
 -- END OF DEPLOYMENT FILE — if this line is missing, the copy is incomplete: do not run.
