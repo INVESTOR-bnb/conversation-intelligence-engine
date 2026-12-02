@@ -63,6 +63,7 @@ test('the gate job has no environment and no secret; secrets exist only in the p
     "HAS_SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN != '' }}", // presence only (Stage 3A deployment window)
     "HAS_SMOKE_ACCOUNTS: ${{ secrets.SMOKE_CLIENT_A_EMAIL != '' && secrets.SMOKE_CLIENT_A_PASSWORD != '' && secrets.SMOKE_FOUNDER_EMAIL != '' && secrets.SMOKE_FOUNDER_PASSWORD != '' }}", // presence only (business B optional)
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // snapshot before a code-only deploy (read-only)
+    'SUPABASE_FUNCTIONS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}', //  … function and settings-list READS (temporary token)
     'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}', //                   compared by digest only
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN || secrets.SUPABASE_ACCESS_TOKEN }}', // the code-only deploy (Stage 3B: the temporary deploy token when present)
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}', // no analysis in progress before the vision harness (read-only)
@@ -82,6 +83,7 @@ test('the gate job has no environment and no secret; secrets exist only in the p
     'SMOKE_FOUNDER_EMAIL: ${{ secrets.SMOKE_FOUNDER_EMAIL }}',
     'SMOKE_FOUNDER_PASSWORD: ${{ secrets.SMOKE_FOUNDER_PASSWORD }}',
     'SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}',
+    "SUPABASE_FUNCTIONS_TOKEN: ${{ inputs.target == 'paid-function-deploy' && secrets.SUPABASE_DEPLOY_TOKEN || '' }}", // function-verify only
     'KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}',
   ]);
   expect(FRONTEND).not.toMatch(/SUPABASE_ACCESS_TOKEN|KIMI_API_KEY/);
@@ -169,6 +171,12 @@ test('paid-function-deploy is code-only: read-only snapshot, the plain deploy sc
   expect(steps[d]).toContain('run: bash supabase/scripts/deploy-analyze-case-2a6d.sh\n');
   expect(steps[d]).not.toMatch(/--set-fake|--rollback/);
   expect(JOB).toContain('paid-function-deploy) action=function-verify ;;');
+  // run #103: the standing token has no Edge Functions read, so the snapshot and the verification read the function and
+  // the settings list with the temporary deploy token (GET only; database checks keep the standing token); the target
+  // refuses at the presence check when that token is absent
+  expect(steps[i]).toContain('SUPABASE_FUNCTIONS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}');
+  expect(steps[i]).toContain('SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}');
+  expect(JOB).toMatch(/elif \[ "\$TARGET" = paid-function-deploy \]; then\n\s+\[ "\$HAS_SUPABASE_DEPLOY_TOKEN" = "true" \] \|\| \{ echo "::error::Missing the temporary secret SUPABASE_DEPLOY_TOKEN/);
 });
 
 test('paid-vision-* targets run only the isolated harness: Kimi key only, synthetic screenshots, the main action skipped', () => {

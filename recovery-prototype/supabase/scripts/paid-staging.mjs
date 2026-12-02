@@ -22,6 +22,9 @@
 //                                                                     every case, analysis, approval and ledger row are unchanged
 //
 // Environment: SUPABASE_ACCESS_TOKEN (all), KIMI_API_KEY (activate; readiness compares its digest).
+//              SUPABASE_FUNCTIONS_TOKEN (optional; snapshot and function-verify only): the temporary project-scoped deploy
+//              token, used ONLY for GET reads of the function's metadata and code and of the settings list (the standing
+//              token is read-only for the database and has no Edge Functions read). Database checks keep SUPABASE_ACCESS_TOKEN.
 // Neither is ever printed: every line of output passes through redact().
 //
 // What it NEVER does: call the Kimi (Moonshot) API, start an analysis, send anything to a
@@ -89,21 +92,27 @@ function check(name, ok, detail = '') {
 const must = (name, ok, detail) => { if (!check(name, ok, detail)) throw new Stop(name); };
 
 // ---------------------------------------------------------------- Management API
-let TOKEN = '';
+let TOKEN = '';    // SUPABASE_ACCESS_TOKEN: database checks, and settings writes (activate/deactivate)
+let FN_TOKEN = ''; // SUPABASE_FUNCTIONS_TOKEN (snapshot/function-verify only): function and settings READS, never a write
+/** The temporary token is used only for GET of the function (metadata, code) and of the settings list. */
+export const functionsRead = (method, path) => method === 'GET' && /^\/(functions\/[a-z0-9-]+(\/body)?|secrets)$/.test(path);
 async function mgmt(path, { method = 'GET', body, raw = false } = {}) {
+  const useFn = Boolean(FN_TOKEN) && functionsRead(method, path);
+  const token = useFn ? FN_TOKEN : TOKEN;
+  const credential = useFn ? 'SUPABASE_FUNCTIONS_TOKEN (temporary deploy token)' : 'SUPABASE_ACCESS_TOKEN';
   let res;
   try {
     res = await fetch(`${MGMT}/v1/projects/${REF}${path}`, {
       method, redirect: 'error', signal: AbortSignal.timeout(60_000),
-      headers: { authorization: `Bearer ${TOKEN}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (e) {
     throw new Stop(`Management API unreachable (${e?.name ?? 'error'})`);
   }
   const where = `${method} ${path.split('?')[0]}`;
-  if (res.status === 401) throw new Stop(`the access token was rejected (401) for ${where}: expired, revoked or wrong`);
-  if (res.status === 403) throw new Stop(`the access token lacks a permission for ${where}`);
+  if (res.status === 401) throw new Stop(`the access token was rejected (401) for ${where} (credential: ${credential}): expired, revoked or wrong`);
+  if (res.status === 403) throw new Stop(`the access token lacks a permission for ${where} (credential: ${credential})`);
   if (!res.ok) {
     let msg = '';
     try { const j = await res.json(); msg = typeof j?.message === 'string' ? j.message : ''; } catch { /* no body */ }
@@ -809,6 +818,14 @@ async function main() {
   if (pat.problem) { console.error(`refused: SUPABASE_ACCESS_TOKEN: ${pat.problem}`); return 2; }
   TOKEN = pat.token;
   secrets.push(TOKEN, process.env.SUPABASE_ACCESS_TOKEN);
+  if ((process.env.SUPABASE_FUNCTIONS_TOKEN ?? '') !== '') {
+    secrets.push(process.env.SUPABASE_FUNCTIONS_TOKEN, trimEdges(process.env.SUPABASE_FUNCTIONS_TOKEN));
+    if (cmd !== 'snapshot' && cmd !== 'function-verify') { console.error(`refused: SUPABASE_FUNCTIONS_TOKEN is only for snapshot and function-verify, not ${cmd}`); return 2; }
+    const fpat = accessToken(process.env.SUPABASE_FUNCTIONS_TOKEN);
+    if (fpat.problem) { console.error(`refused: SUPABASE_FUNCTIONS_TOKEN: ${fpat.problem}`); return 2; }
+    FN_TOKEN = fpat.token;
+    secrets.push(FN_TOKEN);
+  }
   const kimiKey = trimEdges(process.env.KIMI_API_KEY ?? '');
   if (kimiKey) secrets.push(kimiKey, process.env.KIMI_API_KEY);
   if (cmd === 'activate') {

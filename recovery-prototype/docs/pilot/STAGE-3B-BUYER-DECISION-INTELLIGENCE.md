@@ -82,7 +82,10 @@ after it. /1 and /2 outputs are unaffected by the move rules; attribution applie
 2. **Function** (one controlled window): add the temporary project-scoped `SUPABASE_DEPLOY_TOKEN` (Edge Functions
    read/write) → run `paid-function-deploy` at the frozen commit. The snapshot accepts only the reviewed prompt
    transition; the verify proves the commit's complete prompt text, kimi-k3, timeouts 80/45/35/130 s, unchanged
-   settings, spending and every table row. Remove and revoke the token afterwards.
+   settings, spending and every table row. The snapshot and the verification read the function (metadata, code) and
+   the settings list with that temporary token (GET only, as `SUPABASE_FUNCTIONS_TOKEN`); every database check keeps the
+   read-only `SUPABASE_ACCESS_TOKEN` (run #103: the standing token has no Edge Functions read). Remove and revoke the
+   token afterwards.
 3. **Frontend** (`frontend` target): the founder workspace reads rre-analysis/3.
 4. **One controlled analysis** of HOSTED-P1-P4-001 (confirmed transcript v3) with the existing guarded
    spending-on/off SQL. Max USD 1; expected ~USD 0.10. Score it with `score.mjs` (scenario D1) and the human rubric.

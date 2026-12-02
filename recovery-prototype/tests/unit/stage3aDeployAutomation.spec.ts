@@ -48,11 +48,19 @@ test('every step has an exact recovery procedure; nothing in it rolls back or de
 });
 
 test('workflow: the temporary deployment token reaches only the two deployment steps and the read-only diagnostic; no provider key is given to them', () => {
-  const withDeployToken = steps.filter((x) => x.includes('secrets.SUPABASE_DEPLOY_TOKEN }}'));
+  const withDeployToken = steps.filter((x) => x.includes('SUPABASE_DEPLOY_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}')); // as the deploy credential itself
   // Stage 3B: the code-only analyze-case deploy may use it (the standing token is read-only); no other step does
-  expect(steps.filter((x) => x.includes('secrets.SUPABASE_DEPLOY_TOKEN') && !x.includes("secrets.SUPABASE_DEPLOY_TOKEN != ''")).map((x) => x.split('\n')[0])).toEqual(['Deploy analyze-case code (provider settings untouched)',
+  // run #103: the snapshot and the verification read the function and the settings list with it, as
+  // SUPABASE_FUNCTIONS_TOKEN only (the tool uses it for GET of /functions/… and /secrets, never a write or a database query)
+  expect(steps.filter((x) => x.includes('secrets.SUPABASE_DEPLOY_TOKEN') && !x.includes("secrets.SUPABASE_DEPLOY_TOKEN != ''")).map((x) => x.split('\n')[0])).toEqual([
+    'Snapshot before the code-only deploy (read-only)', 'Deploy analyze-case code (provider settings untouched)',
     'Stage 3A controlled deployment (stops at the first failed gate)', 'Stage 3A deployment token diagnostic (read-only)',
-    'Stage 3A deployment stopped — keep spending off and show the recovery procedure']);
+    'Stage 3A deployment stopped — keep spending off and show the recovery procedure', 'Run the chosen paid-staging action']);
+  for (const name of ['Snapshot before the code-only deploy', 'Run the chosen paid-staging action']) {
+    const step = steps.find((x) => x.startsWith(name))!;
+    expect(step.split('\n').filter((l) => l.includes('secrets.SUPABASE_DEPLOY_TOKEN')).map((l) => l.trim().split(':')[0])).toEqual(['SUPABASE_FUNCTIONS_TOKEN']);
+  }
+  expect(steps.find((x) => x.startsWith('Run the chosen paid-staging action'))).toContain("SUPABASE_FUNCTIONS_TOKEN: ${{ inputs.target == 'paid-function-deploy' && secrets.SUPABASE_DEPLOY_TOKEN || '' }}");
   expect(steps.find((x) => x.startsWith('Deploy analyze-case code'))).not.toContain('KIMI_API_KEY');
   expect(withDeployToken.map((x) => x.split('\n')[0])).toEqual(['Stage 3A controlled deployment (stops at the first failed gate)',
     'Stage 3A deployment token diagnostic (read-only)', 'Stage 3A deployment stopped — keep spending off and show the recovery procedure']);

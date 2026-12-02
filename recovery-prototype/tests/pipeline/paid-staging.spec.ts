@@ -46,8 +46,12 @@ const knobs = {
   frontendJs: FRONTEND_JS,
   /** Management API calls answered 403 (a token without that permission): SQL tags or "METHOD /route". */
   deny: new Set<string>(),
+  /** The standing token has no Edge Functions read (as in staging, run #103). */
+  standingFunctionBlind: false,
 };
 const mgmtLog: string[] = [];
+const tokenLog: string[] = [];
+const FN_PAT = `sbp_${randomBytes(20).toString('hex')}`;
 const fnRequests: { auth: boolean }[] = [];
 function reset() {
   knobs.secrets = new Map([['ANALYSIS_PROVIDER', 'fake'], ['ALLOW_FAKE_PROVIDER', 'staging-only']]);
@@ -55,7 +59,9 @@ function reset() {
   knobs.body = CURRENT_BODY;
   knobs.frontendJs = FRONTEND_JS;
   knobs.deny = new Set();
+  knobs.standingFunctionBlind = false;
   mgmtLog.length = 0;
+  tokenLog.length = 0;
   fnRequests.length = 0;
 }
 
@@ -66,8 +72,17 @@ const send = (res: ServerResponse, status: number, body: unknown) => { res.write
 const mgmt = createServer((req, res) => { void (async () => {
   const u = new URL(req.url ?? '/', 'http://x');
   if (!u.pathname.startsWith(`/v1/projects/${REF}`)) return send(res, 404, { message: 'project not found' });
-  if (req.headers.authorization !== `Bearer ${PAT}`) return send(res, 401, { message: 'Unauthorized' });
   const route = u.pathname.replace(`/v1/projects/${REF}`, '');
+  const fnRead = req.method === 'GET' && /^\/(functions\/analyze-case(\/body)?|secrets)$/.test(route);
+  if (req.headers.authorization === `Bearer ${FN_PAT}`) {
+    tokenLog.push(`FN ${req.method} ${route}`);
+    // the temporary deploy token: Edge Functions + secrets read, NO database permission
+    if (!fnRead) return send(res, 403, { message: 'Forbidden', missing_permissions: ['database_read'] });
+  } else if (req.headers.authorization === `Bearer ${PAT}`) {
+    tokenLog.push(`PAT ${req.method} ${route}`);
+    // the standing token as it is in staging (run #103): database read only, no Edge Functions read
+    if (knobs.standingFunctionBlind && route.startsWith('/functions')) return send(res, 403, { message: 'Forbidden', missing_permissions: ['project_admin_read'] });
+  } else return send(res, 401, { message: 'Unauthorized' });
   const raw = await readBody(req);
   if (route === '/database/query' && req.method === 'POST') {
     const query = (JSON.parse(raw) as { query: string }).query;
@@ -155,7 +170,7 @@ function run(cmd: string, over: Record<string, string | undefined> = {}, extra: 
 }
 /** Neither secret, nor its SHA-256 fingerprint, nor any 12-character slice of it, appears. */
 const noSecrets = (out: string) => {
-  for (const s of [PAT, KIMI_KEY]) {
+  for (const s of [PAT, KIMI_KEY, FN_PAT]) {
     expect(out, 'a credential was printed').not.toContain(s);
     expect(out, 'a credential fingerprint was printed').not.toContain(sha(s));
     for (let i = 0; i + 12 <= s.length; i++) expect(out, 'part of a credential was printed').not.toContain(s.slice(i, i + 12));
@@ -380,7 +395,8 @@ test('the tool never names the Kimi endpoint and never starts an analysis or sen
   expect(code).toMatch(/perform public\.founder_start_analysis\('\$\{caseId\}'\);\s*raise exception 'RRE_READY: a business account can start an analysis'/);
   // the only Bearer credential sent is the Management API token, and the function is called once, with no credential
   expect(code.match(/Bearer \$\{/g)).toEqual(['Bearer ${']);
-  expect(code).toContain('authorization: `Bearer ${TOKEN}`');
+  expect(code).toContain('authorization: `Bearer ${token}`');
+  expect(code).toContain('const token = useFn ? FN_TOKEN : TOKEN;');
   expect(code.match(/fetch\(FUNCTION_URL/g)).toHaveLength(1);
   expect(code).not.toMatch(/fetch\(FUNCTION_URL[^)]*authorization/i);
 });
@@ -505,6 +521,61 @@ test('paid-function-deploy: snapshot, code-only deploy, verify PASSED; nothing e
     r = await run('function-verify', env);
     expect(r.code, r.out).toBe(0);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('run #103: with a function-blind standing token the snapshot stops naming endpoint and credential; the temporary token reads ONLY the function and settings list, the database stays on the standing token', async () => {
+  expect((await run('activate')).code).toBe(0);
+  const dir = mkdtempSync(join(tmpdir(), 'rre-snap-'));
+  const env = { RRE_SNAPSHOT_FILE: join(dir, 'before.json') };
+  try {
+    knobs.standingFunctionBlind = true;
+    knobs.body = previousBody();
+    // reproduction of run #103: the standing token alone
+    let r = await run('snapshot', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('RESULT: SNAPSHOT FAILED — the access token lacks a permission for GET /functions/analyze-case (credential: SUPABASE_ACCESS_TOKEN)');
+    noSecrets(r.out);
+
+    // the correction: the temporary token for function/settings reads
+    const stateBefore = state();
+    const settingsBefore = new Map(knobs.secrets);
+    tokenLog.length = 0;
+    r = await run('snapshot', { ...env, SUPABASE_FUNCTIONS_TOKEN: FN_PAT });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('RESULT: SNAPSHOT PASSED');
+    const fnCalls = tokenLog.filter((t) => t.startsWith('FN ')).map((t) => t.slice(3));
+    expect(new Set(fnCalls)).toEqual(new Set(['GET /functions/analyze-case', 'GET /functions/analyze-case/body', 'GET /secrets']));
+    expect(tokenLog.filter((t) => t.startsWith('PAT ')).every((t) => t === 'PAT POST /database/query')).toBe(true); // database checks: standing token
+    expect(tokenLog.some((t) => t === 'PAT POST /database/query')).toBe(true);
+    noSecrets(r.out);
+
+    // after the deploy: the verification with the same split passes, nothing else changed
+    knobs.fn = { ...knobs.fn, version: 43 };
+    knobs.body = CURRENT_BODY;
+    tokenLog.length = 0;
+    r = await run('function-verify', { ...env, SUPABASE_FUNCTIONS_TOKEN: FN_PAT });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('RESULT: FUNCTION-VERIFY PASSED');
+    expect(tokenLog.filter((t) => t.startsWith('FN ')).every((t) => /^FN GET \/(functions\/analyze-case(\/body)?|secrets)$/.test(t))).toBe(true);
+    expect(new Map(knobs.secrets)).toEqual(settingsBefore);
+    expect(state()).toBe(stateBefore);
+    noCredentialedFunctionCall();
+    noSecrets(r.out);
+
+    // the temporary token is refused for every other command (never used for a settings write)
+    for (const cmd of ['activate', 'deactivate', 'readiness', 'diagnose']) {
+      r = await run(cmd, { SUPABASE_FUNCTIONS_TOKEN: FN_PAT });
+      expect(r.code, cmd).toBe(2);
+      expect(r.out).toContain(`refused: SUPABASE_FUNCTIONS_TOKEN is only for snapshot and function-verify, not ${cmd}`);
+      noSecrets(r.out);
+    }
+    r = await run('snapshot', { ...env, SUPABASE_FUNCTIONS_TOKEN: 'sb_secret_x' });
+    expect(r.code).toBe(2);
+    expect(r.out).toContain('refused: SUPABASE_FUNCTIONS_TOKEN: a secret API key was given');
+  } finally {
+    knobs.body = CURRENT_BODY;
     rmSync(dir, { recursive: true, force: true });
   }
 });

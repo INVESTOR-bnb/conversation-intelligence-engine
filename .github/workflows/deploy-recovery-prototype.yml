@@ -394,6 +394,8 @@ jobs:
             [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ] || { echo "::error::Missing the temporary secret SUPABASE_DEPLOY_TOKEN in environment staging-paid (deployment window only)"; fail=1; }
             # one deployment window: the smoke tests run in the same job right after a verified deployment
             [ "$HAS_SMOKE_ACCOUNTS" = "true" ] || { echo "::error::Missing the temporary SMOKE_* account secrets in environment staging-paid (the smoke tests run right after the deployment)"; fail=1; }
+          elif [ "$TARGET" = paid-function-deploy ]; then
+            [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ] || { echo "::error::Missing the temporary secret SUPABASE_DEPLOY_TOKEN in environment staging-paid (Edge Functions read/write; the standing token cannot read or deploy the function)"; fail=1; }
           elif [ "$TARGET" = paid-stage3a-token-diagnose ]; then
             [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ] || { echo "::error::Missing the temporary secret SUPABASE_DEPLOY_TOKEN in environment staging-paid (the diagnostic checks that token)"; fail=1; }
           elif [ "$TARGET" = paid-stage3a-smoke ]; then
@@ -411,6 +413,8 @@ jobs:
         env:
           RRE_SNAPSHOT_FILE: ${{ runner.temp }}/rre-before-function-deploy.json
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          # function metadata, code and settings-list READS only (the standing token has no Edge Functions read)
+          SUPABASE_FUNCTIONS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN }}
           KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
         run: node supabase/scripts/paid-staging.mjs snapshot
 
@@ -523,6 +527,8 @@ jobs:
           RRE_SNAPSHOT_FILE: ${{ runner.temp }}/rre-before-function-deploy.json
           SANDBOX_MEMBER_USER_ID: ${{ inputs.sandbox_member_user_id }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          # function-verify only: function metadata, code and settings-list READS (empty for every other target)
+          SUPABASE_FUNCTIONS_TOKEN: ${{ inputs.target == 'paid-function-deploy' && secrets.SUPABASE_DEPLOY_TOKEN || '' }}
           KIMI_API_KEY: ${{ secrets.KIMI_API_KEY }}
         run: |
           case "$TARGET" in
