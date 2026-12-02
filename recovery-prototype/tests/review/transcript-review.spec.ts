@@ -176,8 +176,12 @@ test('choose the correct reading of a conflicting amount, genuine "Ok" kept, ref
   // the screenshot shows ₦10m: use that reading
   await dep.getByRole('button', { name: 'Use this reading' }).first().click();
   await expect(blockers(page)).toHaveCount(0);
+  await expect(page.getByTestId('run-analysis-screenshots')).toBeVisible(); // before confirmation the analysis is blocked
   await page.getByRole('button', { name: 'Confirm transcript' }).click();
   await expect(page.getByText('The transcript is confirmed.').or(page.getByText(/Transcript version \d+ is confirmed/)).first()).toBeVisible();
+  // the analysis panel on the same page follows the confirmation without a manual reload (HOSTED-P1-P4-001, 2 Dec 2026)
+  await expect(page.getByTestId('run-analysis-screenshots')).toHaveCount(0);
+  await expect(page.getByTestId('run-analysis')).not.toHaveAttribute('data-gate', 'transcript-not-confirmed');
   const head = JSON.parse(one(`select jsonb_build_object('t', h.transcript_id, 'm', h.message_id, 'body', cm.body)::text from public.case_transcript_heads h join public.case_messages cm on cm.id = h.message_id where h.case_id = :'c'`, { c })!);
   expect(head.body).toContain('₦10m');
   expect(head.body).not.toContain('₦1m');

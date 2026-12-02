@@ -516,7 +516,7 @@ export function FounderCasePage({ caseId }: { caseId: string }) {
               {conversation === null ? <EmptyState title="No pasted conversation." /> : <pre className="message-card prospect" data-testid="case-conversation">{conversation}</pre>}
             </Card>
           )}
-          <FounderRunAnalysis caseId={row.id} workflowState={row.workflow_state} conversationSource={row.conversation_source} onDone={refresh} />
+          <FounderRunAnalysis key={`run-${reload}`} caseId={row.id} workflowState={row.workflow_state} conversationSource={row.conversation_source} onDone={refresh} />
           <FounderAnalysis key={`analysis-${reload}`} caseId={row.id} evidenceVersion={row.evidence_version} />
           {row.workflow_state === 'AWAITING_ADMIN_REVIEW' && <FounderDecision key={`decision-${reload}`} caseId={row.id} evidenceVersion={row.evidence_version} onDone={refresh} />}
           <FounderCaseTimeline key={`timeline-${reload}`} caseId={row.id} currency={row.businesses?.currency ?? 'NGN'} />
