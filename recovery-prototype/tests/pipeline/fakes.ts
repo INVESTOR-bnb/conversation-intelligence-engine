@@ -241,7 +241,7 @@ export function analystAnswer(m1 = M1, m2 = M2, over: Record<string, unknown> = 
     ],
     unknowns: [{ question: 'Who else decides?', why_it_matters: 'Changes who the message should address.' }],
     recommendation: {
-      pursue: 'PURSUE', strategy: 'Offer the Saturday viewing with no pressure.', psychological_rationale: 'Turns stated interest into a small next step.',
+      pursue: 'PURSUE', strategy: 'MOVE: ADVANCE NEXT MOVE: Offer the Saturday viewing with no pressure.', psychological_rationale: 'Turns stated interest into a small next step.',
       based_on_hypotheses: ['H1'], next_action: { type: 'SEND_MESSAGE', text: DRAFT },
     },
     contact_restrictions: [],

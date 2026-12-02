@@ -46,10 +46,9 @@ test('R1/R2 prompts: timeline from the analysis date; historical vs current inte
 });
 
 test('R5/R6 prompts: silence is unresolved, one reply proves nothing, competing explanations can both be true', () => {
-  for (const rule of ['a specific observable reply or action that genuinely contradicts it, such as stating a different reason or acting against it',
-    'A reply that simply does not mention the topic does not challenge it either', 'Silence or no reply is UNRESOLVED',
-    'never write it as what would confirm or challenge the hypothesis', 'One supporting reply would not prove the hypothesis',
-    'Competing explanations can both be true', 'choose a move that helps whichever holds',
+  for (const rule of ['a specific observable reply that genuinely contradicts it or names a different barrier',
+    'Silence, no reply or a reply that does not mention the topic challenges nothing', 'one reply proves nothing',
+    'competing explanations can both be true', 'competing readings stay open',
     'DECISION HYPOTHESIS:', 'WHY THIS MOVE:', 'IF RIGHT, EXPECT:', 'WOULD CHALLENGE IT:']) {
     expect(flat(ANALYST_SYSTEM), rule).toContain(flat(rule));
   }

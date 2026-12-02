@@ -149,7 +149,7 @@ test('3/12/14. a structured answer is parsed for BOTH stages through the same ad
     'reserve:kimi-k3:kimi-k3', 'terms', 'dispatch:ANALYST', 'usage:ANALYST:1200:900', 'dispatch:REVIEWER', 'usage:REVIEWER:1200:900', 'complete:COMPLETE']);
   expect(db.spend()).toBe('SETTLED:REPORTED_USAGE');
   const out = db.completions[0].output!;
-  expect(out.contract_version).toBe('rre-analysis/2');
+  expect(out.contract_version).toBe('rre-analysis/3');
   expect(out.adversarial_review).toEqual(reviewAnswer('UPHOLD_WITH_CONCERNS'));
   expect(JSON.stringify({ db: db.completions, logs: logger.events })).not.toContain(REASONING);
   const parsed = parseCompletion(completion({ a: 1 }), KIMI_MODEL, { type: 'object', additionalProperties: false, properties: { a: { type: 'integer' } }, required: ['a'] });
@@ -200,7 +200,8 @@ test('4/5/6. malformed JSON, off-schema output, truncation and a content filter 
 
 test('6a. Kimi answer formatting: a fenced or BOM-prefixed strict answer completes (its strict nulls still stripped); empty content is diagnosed by shape and reasoning tokens only', async () => {
   const strictAnswer = analystAnswer(undefined, undefined, { observations: [{ id: 'O1', actor: 'PROSPECT', behavior: 'x',
-    evidence: [{ type: 'MESSAGE', message_id: 'a0000000-0000-4000-8000-000000000001', position: null, quote: 'the price feels high' }] }] });
+    evidence: [{ type: 'MESSAGE', message_id: 'a0000000-0000-4000-8000-000000000001', position: null, quote: 'the price feels high' }] },
+    { id: 'O2', actor: 'PROSPECT', behavior: 'y', evidence: [{ type: 'MESSAGE', message_id: 'a0000000-0000-4000-8000-000000000002', position: null, quote: 'Can I see it on Saturday' }] }] });
   for (const [content, shape] of [[`\`\`\`json\n${JSON.stringify(strictAnswer)}\n\`\`\``, 'JSON_FENCED'], [`\uFEFF${JSON.stringify(strictAnswer)}`, 'JSON_BOM']]) {
     reset({ ANALYST: [{ status: 200, body: completion(content) }] });
     const { run, logger } = await setup();

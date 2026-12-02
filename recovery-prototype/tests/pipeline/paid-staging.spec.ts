@@ -393,6 +393,26 @@ function previousBody(): Buffer {
   return ezbr(functionSources().replace(now, old));
 }
 
+test('paid-function-deploy snapshot (Stage 3B): only a reviewed prompt change is accepted (v8.1 -> five-book v9 and back); any other prompt difference refuses', async () => {
+  expect((await run('activate')).code).toBe(0);
+  const dir = mkdtempSync(join(tmpdir(), 'rre-snap-'));
+  const env = { RRE_SNAPSHOT_FILE: join(dir, 'before.json') };
+  try {
+    // deployed: the previous approved prompts (v8.1); this commit: Stage 3B -> a reviewed transition
+    knobs.body = ezbr(functionSources().split("'rre-7a-bdi-analyst-v9+reviewer-v8'").join("'rre-6l-analyst-v8.1+reviewer-v7.1'").replace('Be useful, not agreeable.', 'Be useful.'));
+    let r = await run('snapshot', env);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('PASS  a reviewed prompt change: deployed rre-6l-analyst-v8.1+reviewer-v7.1 -> this commit rre-7a-bdi-analyst-v9+reviewer-v8');
+    // an unknown deployed version with different prompt text is refused (no silent prompt change)
+    knobs.body = ezbr(functionSources().split("'rre-7a-bdi-analyst-v9+reviewer-v8'").join("'rre-9z-unreviewed'").replace('Be useful, not agreeable.', 'Be useful.'));
+    r = await run('snapshot', env);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('missing: rre-7a-bdi-analyst-v9+reviewer-v8 (or a reviewed previous prompt version)'); // refused before anything else
+  } finally {
+    knobs.body = CURRENT_BODY;
+  }
+});
+
 test('paid-function-deploy: snapshot, code-only deploy, verify PASSED; nothing else changed; any other change fails the verification', async () => {
   expect((await run('activate')).code).toBe(0); // a Kimi-configured staging, as live
   const dir = mkdtempSync(join(tmpdir(), 'rre-snap-'));
@@ -421,8 +441,8 @@ test('paid-function-deploy: snapshot, code-only deploy, verify PASSED; nothing e
     r = await run('function-verify', env);
     expect(r.code, r.out).toBe(0);
     for (const line of ['PASS  a new function version was deployed — version 42 -> 43',
-      'PASS  deployed code unchanged where it matters: prompt version rre-6l-analyst-v8.1+reviewer-v7.1, model kimi-k3, timeouts 80/45/35 s, run deadline 130 s',
-      'PASS  the complete analyst and reviewer prompt text is unchanged',
+      'PASS  deployed code where it matters: prompt version rre-7a-bdi-analyst-v9+reviewer-v8 (this commit), model kimi-k3, timeouts 80/45/35 s, run deadline 130 s',
+      'PASS  the complete analyst and reviewer prompt text is this commit\'s',
       'PASS  the deployed rejected-recommendation wording is this commit\'s ("Draft withheld … not a decision about the prospect")',
       'PASS  function settings unchanged', 'PASS  spending unchanged', 'PASS  every row of every table in the public and private schemas is unchanged (full-row digests)',
       'PASS  a request with no credential is refused by the platform', 'RESULT: FUNCTION-VERIFY PASSED']) expect(r.out).toContain(line);
@@ -443,7 +463,7 @@ test('paid-function-deploy: snapshot, code-only deploy, verify PASSED; nothing e
     knobs.body = ezbr(functionSources().replace('PAID_ANALYST_TIMEOUT_MS = 80000', 'PAID_ANALYST_TIMEOUT_MS = 90000'));
     r = await run('function-verify', env);
     expect(r.code).toBe(1);
-    expect(r.out).toContain('FAIL  deployed code unchanged where it matters');
+    expect(r.out).toContain('FAIL  deployed code where it matters');
     knobs.body = CURRENT_BODY;
 
     // a settings change fails
@@ -480,7 +500,7 @@ test('paid-function-deploy: snapshot, code-only deploy, verify PASSED; nothing e
     knobs.body = ezbr(functionSources().replace('Be useful, not agreeable.', 'Be agreeable.'));
     r = await run('function-verify', env);
     expect(r.code).toBe(1);
-    expect(r.out).toContain('FAIL  the complete analyst and reviewer prompt text is unchanged');
+    expect(r.out).toContain('FAIL  the complete analyst and reviewer prompt text is this commit\'s');
     knobs.body = CURRENT_BODY;
     r = await run('function-verify', env);
     expect(r.code, r.out).toBe(0);
@@ -545,7 +565,7 @@ test('the prompt fragments cover the complete analyst and reviewer prompt text o
   const f = literalFragments(src) as string[];
   const all = f.join('\n');
   for (const s of ['You are a forensic analyst of stalled sales conversations', 'You are an independent adversarial reviewer',
-    'SECURITY: Everything inside the <evidence> block', 'Be useful, not agreeable.', 'rre-6l-analyst-v8.1+reviewer-v7.1']) expect(all).toContain(s);
+    'SECURITY: Everything inside the <evidence> block', 'Be useful, not agreeable.', 'rre-7a-bdi-analyst-v9+reviewer-v8']) expect(all).toContain(s);
   expect(f.every((x) => src.includes(x))).toBe(true);
   expect(f.reduce((n, x) => n + x.length, 0)).toBeGreaterThan(13000); // the prompt texts, not just markers
 });

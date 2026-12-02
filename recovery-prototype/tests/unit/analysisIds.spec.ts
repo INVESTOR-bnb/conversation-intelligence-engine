@@ -68,7 +68,7 @@ test('the prompts state the id rules the grammar cannot enforce (uniqueness, exi
     expect(ANALYST_SYSTEM, rule).toContain(rule);
   }
   for (const rule of ['C1, C2, C3', 'each id used once', 'an id that exists in the analysis under review', 'target_id null']) expect(REVIEWER_SYSTEM, rule).toContain(rule);
-  expect(PROMPT_VERSION).toBe('rre-6l-analyst-v8.1+reviewer-v7.1');
+  expect(PROMPT_VERSION).toBe('rre-7a-bdi-analyst-v9+reviewer-v8');
   expect(PROMPT_VERSION.length).toBeLessThanOrEqual(50);
 });
 
@@ -81,22 +81,53 @@ test('merging analyst and review never renames, adds or removes an observation o
     const { output } = merge({ body, classification, status: 'COMPLETE' } as never, reviewAnswer('UPHOLD_WITH_CONCERNS', 'm1'));
     expect(output.observations).toEqual(a.observations);
     expect(output.hypotheses).toEqual(a.hypotheses);
-    expect(output.contract_version).toBe('rre-analysis/2');
+    expect(output.contract_version).toBe('rre-analysis/3');
   }
 });
 
 const flat = (t: string) => t.replace(/\s+/g, ' ');
 
-test('strategic next move: one move from the prospect\'s own words, in the existing fields; no generic check-ins; reviewer checks it', () => {
-  for (const rule of ['ONE strategic next move', 'only from what the prospect wrote and did', 'BUYER SIGNAL:', 'NEXT MOVE:', 'WHY THIS MOVE:',
+test('strategic next move (Stage 3B): one MOVE from the prospect\'s own words, in the existing fields; no generic check-ins; reviewer checks it', () => {
+  for (const rule of ['ONE next move', 'only from what the prospect wrote and did', 'BUYER SIGNAL:', 'NEXT MOVE:', 'WHY THIS MOVE:',
     'One move, never a list of options', 'INSUFFICIENT_EVIDENCE keeps strategy exactly UNKNOWN', 'ask at most ONE',
-    'answer it with facts the seller stated', '"Are you still', 'interested?"', 'silence alone', 'For WAIT or STOP_CONTACT', 'I need to talk to my wife',
+    'answer it with facts the seller stated', '"Are you still interested?"', 'silence alone never establishes a cause', 'For WAIT or STOP', 'I need to talk to my wife',
     'Never invent facts, prices or offers', 'No pressure tactics']) {
     expect(flat(ANALYST_SYSTEM), rule).toContain(flat(rule));
   }
   expect(flat(REVIEWER_SYSTEM)).toContain('is it ONE specific move grounded in the prospect\'s words');
-  // the prompts stay small (~4 characters per token; both prompts are sent once each per analysis)
-  expect(ANALYST_SYSTEM.length + REVIEWER_SYSTEM.length).toBeLessThan(14_500); // v8: 13,684 (time and prediction rules)
+  // size: Stage 3B adds the five-book move policy, transcript attribution and the four layers (~+2,900 characters,
+  // ~+730 input tokens, ~USD 0.002 per analysis); the bound keeps further growth deliberate
+  expect(ANALYST_SYSTEM.length + REVIEWER_SYSTEM.length).toBeLessThan(17_500);
+});
+
+test('Stage 3B: the six moves in priority order, mapped to the existing fields; five sources as one method; no forced questions or invented levers', () => {
+  const a = flat(ANALYST_SYSTEM);
+  expect(a).toContain('MOVE: <DISCOVER|CLARIFY|RESOLVE|ADVANCE|WAIT|STOP>');
+  const order = ['STOP (opt-out', 'WAIT (a boundary', 'RESOLVE (a specific objection', 'ADVANCE (a clear need', 'CLARIFY (hesitation', 'DISCOVER (a stall'].map((x) => a.indexOf(x));
+  expect(order.every((x) => x > 0)).toBe(true);
+  expect([...order].sort((x, y) => x - y)).toEqual(order); // the checking order
+  for (const rule of ['reasoned as one method (five sources, one judgement)', 'Is the concern already explained? Then do not ask about it again',
+    'a boundary beats every commercial move', 'never a forced question', 'one open, non-leading what/how question',
+    'Ask a Situation question only for a needed fact missing from the chat', 'A stall is not an objection; never answer an objection they did not raise',
+    'Acknowledge only a concern the evidence shows, tentatively; never "why"', 'may appear only if the SELLER stated it',
+    'Own a seller delay or mistake first, plainly; no arguing; leave an easy no', 'The move must REMOVE seller-created friction you found',
+    'STOP = DO_NOT_PURSUE with STOP_CONTACT; WAIT = WAIT (pursue UNKNOWN)', 'DISCOVER and CLARIFY = one question; RESOLVE and ADVANCE = SEND_MESSAGE',
+    'Never invent a commitment, discount, document, guarantee, urgency or intention', 'about THIS conversation',
+    'I won\'t pay any deposit before my lawyer finishes the search', 'no question about why']) expect(a, rule).toContain(flat(rule));
+  expect(a).not.toContain('Would it help if I sent the land documents'); // the old example that leaned on documents is gone
+  const r = flat(REVIEWER_SYSTEM);
+  for (const rule of ['Is the MOVE right (STOP, WAIT, RESOLVE, ADVANCE, CLARIFY, DISCOVER)', 'ask about a concern already explained',
+    'ignore a time or boundary the prospect set', 'an invented commitment, discount, document, guarantee, urgency or intention is a HIGH challenge',
+    'is a BUSINESS (seller) line presented as the prospect\'s words', 'a narrow quote stretched into a broader psychological claim']) expect(r, rule).toContain(flat(rule));
+});
+
+test('Stage 3B: transcript speakers mapped (CUSTOMER = PROSPECT, BUSINESS = SELLER); four layers kept apart; a quote supports only what it says', () => {
+  const a = flat(ANALYST_SYSTEM);
+  for (const rule of ['CUSTOMER = the prospect (actor PROSPECT), BUSINESS = the seller (actor SELLER)', 'SYSTEM, OTHER PERSON and UNCLEAR SPEAKER lines are never the prospect',
+    'Quote words from ONE line, under the actor who wrote that line', 'never just "Ok"', 'a "replying to" preview is not the sender\'s own words',
+    'Keep four layers apart: observed facts', 'A quote supports exactly what it says', 'a broader reading is a HYPOTHESIS',
+    'Seller-created friction is an observed fact; that it caused hesitation or silence is a HYPOTHESIS unless the prospect said so',
+    'every STATED_BY_PROSPECT hypothesis lists a PROSPECT observation quoting a prospect line that says it; otherwise label it HYPOTHESIS']) expect(a, rule).toContain(flat(rule));
 });
 
 test('no unverified operational claims; seller mistakes are observations, the cause of silence stays a hypothesis; verify first', () => {
@@ -128,11 +159,8 @@ test('v6: every hypothesis rests on evidence; unsupported possibilities go to un
 });
 
 test('v7: a testable decision hypothesis in the existing fields; observed signals, not intentions; silence proves nothing; reviewer must reject on a HIGH recommendation challenge', () => {
-  for (const rule of ['what the ORDER of their statements and actions suggests about where they are in deciding',
-    'which explanation has the strongest supporting evidence', 'what uncertainty could change the recommendation',
-    'the ONE useful action that addresses their concern and would reveal more about their decision',
-    'the reply or action you would expect if that explanation is right', 'the reply or action that would challenge it',
-    'no probabilities or percentages', 'silence alone shows nothing about intent and never confirms or challenges a hypothesis',
+  for (const rule of ['KEY UNKNOWN: the one fact that would most change the seller\'s next step',
+    'no probabilities or percentages', 'Silence, no reply or a reply that does not mention the topic challenges nothing',
     'the most important OBSERVED signal, quoting the prospect, not an inferred intention',
     'DECISION HYPOTHESIS:', 'IF RIGHT, EXPECT:', 'as a possibility, never a promise', 'WOULD CHALLENGE IT:',
     'The H-id is one you wrote and list in based_on_hypotheses', 'at most four short sentences']) {

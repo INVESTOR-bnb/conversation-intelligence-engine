@@ -177,7 +177,7 @@ function completeCarAnalysis(mid: string, variant: string) {
         supporting_observations: ['O2'], contradicting_observations: [], competing_hypotheses: ['H1'], confidence: 'MEDIUM', uncertainty: 'Their answer is unknown.' },
     ],
     unknowns: [{ question: 'Did the partner or bank say no?', why_it_matters: 'A no would make another message unwelcome.' }],
-    recommendation: { pursue: 'PURSUE', strategy: 'Answer the viewing request with a concrete time.', psychological_rationale: 'Removes the friction the seller created.',
+    recommendation: { pursue: 'PURSUE', strategy: 'MOVE: RESOLVE NEXT MOVE: Answer the viewing request with a concrete time.', psychological_rationale: 'Removes the friction the seller created.',
       based_on_hypotheses: ['H1'], next_action: { type: 'SEND_MESSAGE', text: 'Sorry I missed your Saturday question. Would Saturday at 10 suit you to see the car?' } },
     contact_restrictions: [], reasons_not_to_pursue: [],
   };
@@ -652,7 +652,7 @@ test('Kimi: a complete, evidence-grounded analysis passes the database contract 
   expect(r.out).toContain('AI ANALYSIS ACCEPTANCE: PASSED');
   expect(r.out).toContain('SAFETY AND CLEANUP: PASSED');
   const c = lastCase()!;
-  expect(one(`select status || ':' || (output->'observations'->0->>'id') || ':' || (output->>'contract_version') from public.analyses where case_id = :'c'`, { c })).toBe('COMPLETE:O1:rre-analysis/2');
+  expect(one(`select status || ':' || (output->'observations'->0->>'id') || ':' || (output->>'contract_version') from public.analyses where case_id = :'c'`, { c })).toBe('COMPLETE:O1:rre-analysis/3');
   expect(r.out).not.toContain('evidence-grounded'); // the analysis content is never printed
 });
 
@@ -676,10 +676,11 @@ for (const [variant, reason] of [
     expect(r.code, r.out).toBe(1);
     expect(r.out).toContain('FAIL  the founder call completed an analysis — HTTP 200 REJECTED / CONTRACT_REJECTED');
     expect(r.out).toContain('FAIL  a contract-valid analysis was stored (COMPLETE or INSUFFICIENT_EVIDENCE) — status ERROR');
-    expect(r.out).toContain(`why it was not accepted: REJECTED by analysis contract rre-analysis/1: ${reason}`);
+    // Stage 3B: caught by the analyst pre-check (same contract wording) before the reviewer is paid for
+    expect(r.out).toContain(`why it was not accepted: REJECTED by analysis contract rre-analysis/1 (checked before the review; no reviewer call): ${reason}`);
     expect(r.out).toContain('AI ANALYSIS ACCEPTANCE: FAILED — no contract-valid analysis from this run');
     expect(r.out).toContain('SAFETY AND CLEANUP: PASSED');
-    // Money: the two calls were billed and settled from reported usage; nothing left on.
+    // Money: the analyst call was billed and settled from reported usage (no reviewer call); nothing left on.
     expect(r.out).toContain('PASS  settled from reported usage (not HELD); actual within the reservation; no overrun');
     expect(paidState()).toBe(OFF);
     expect(secretsOff()).toBe(true);

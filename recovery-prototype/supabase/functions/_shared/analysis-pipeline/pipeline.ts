@@ -65,6 +65,7 @@
 // output, provider error text or credentials. The result returned to the
 // caller (the founder's browser) carries no analysis content either.
 
+import { analystContractProblems } from './analystChecks.ts';
 import { loadEvidence, PipelineFailure, snapshotRestricted } from './evidence.ts';
 import { analystContent, ANALYST_SYSTEM, PROMPT_VERSION, reviewerContent, REVIEWER_SYSTEM } from './prompts.ts';
 import { ANALYST_SCHEMA, REVIEWER_SCHEMA } from './schemas.ts';
@@ -167,6 +168,9 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
     // A: forensic analyst
     const analyst = parseAnalyst(await call('ANALYST', config.analyst, ANALYST_SYSTEM, analystContent(evidence, startedAt), ANALYST_SCHEMA));
     detected = analyst.detected;
+    // Stage 3B: an answer the contract would certainly reject stops here, before the reviewer is paid for
+    const precheck = analystContractProblems(analyst.status, analyst.body, evidence);
+    if (precheck.length > 0) return await recordRejection(analysisId, precheck);
 
     // B: adversarial reviewer — a separate request; sees the analyst's output as data only
     const review = parseReviewer(await call('REVIEWER', config.reviewer, REVIEWER_SYSTEM,
@@ -432,6 +436,23 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
    * Records the failure as ERROR (releases the lock, restores the case, keeps any
    * restriction the analyst detected). If that fails, tries founder_abandon_analysis.
    */
+  /** The analyst's answer broke the contract (checked before the review): recorded exactly like a contract rejection. */
+  async function recordRejection(id: string, problems: string[]): Promise<PipelineResult> {
+    const error = `REJECTED by analysis contract rre-analysis/1 (checked before the review; no reviewer call): ${problems.slice(0, 10).join('; ')}`
+      + (problems.length > 10 ? ` (+${problems.length - 10} more)` : '');
+    try {
+      await serviceDb.completeAnalysis({
+        analysisId: id, status: 'ERROR', model, promptVersion: PROMPT_VERSION, output: null, classification: null,
+        proposedMessage: null, detectedRestrictions: detected, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+        estimatedCostUsd: cost(), error: error.slice(0, 2000),
+      });
+      logger.event('pipeline.rejected', { analysisId: id, code: 'CONTRACT_REJECTED', stage: 'ANALYST_PRECHECK', problems: problems.length });
+      return { outcome: 'REJECTED', code: 'CONTRACT_REJECTED', analysisId: id };
+    } catch {
+      return recordFailure(id, 'ANALYST_CONTRACT');
+    }
+  }
+
   async function recordFailure(id: string, code: string): Promise<PipelineResult> {
     try {
       await serviceDb.completeAnalysis({
@@ -595,7 +616,8 @@ export function reviewInput(analyst: AnalystResult): Record<string, unknown> {
 export function merge(analyst: AnalystResult, review: Record<string, unknown>): {
   output: Record<string, unknown>; classification: AnalystResult['classification']; proposedMessage: string | null;
 } {
-  const output: Record<string, unknown> = { ...analyst.body, contract_version: 'rre-analysis/2', adversarial_review: review };
+  // rre-analysis/3 = the /2 shape plus the Stage 3B rules (one MOVE, transcript attribution)
+  const output: Record<string, unknown> = { ...analyst.body, contract_version: 'rre-analysis/3', adversarial_review: review };
   const rec = obj(output.recommendation)!;
   const nextAction = obj(rec.next_action)!;
   let classification = analyst.classification;

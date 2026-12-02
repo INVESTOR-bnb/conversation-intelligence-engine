@@ -347,7 +347,7 @@ async function run() {
   expectOk('its SHA-256 equals the hash of the exact text submitted (and of the stored text)', mm[0]?.body_sha256 === sha256(text) && msgs[0]?.body === text);
 
   out('== Analysis and adversarial review');
-  expectOk('stored as INSUFFICIENT_EVIDENCE under contract rre-analysis/2', a?.status === 'INSUFFICIENT_EVIDENCE' && o.contract_version === 'rre-analysis/2' && a.error === null);
+  expectOk('stored as INSUFFICIENT_EVIDENCE under contract rre-analysis/3 (Stage 3B)', a?.status === 'INSUFFICIENT_EVIDENCE' && o.contract_version === 'rre-analysis/3' && a.error === null);
   expectOk(`model is the fake for both roles; 0 tokens; cost 0`, a?.model === `analyst:${FAKE_MODEL}|reviewer:${FAKE_MODEL}` && a.input_tokens === 0 && a.output_tokens === 0 && isZero(a.estimated_cost_usd));
   const texts = [o.evidence_assessment?.summary, ...(o.evidence_assessment?.missing_evidence ?? []), o.recommendation?.next_action?.text,
     ...(o.unknowns ?? []).map((u) => u?.question), o.adversarial_review?.verdict_rationale, ...(o.adversarial_review?.challenges ?? []).map((c) => c?.challenge)];

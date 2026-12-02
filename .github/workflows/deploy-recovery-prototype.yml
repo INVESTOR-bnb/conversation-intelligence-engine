@@ -399,7 +399,7 @@ jobs:
           elif [ "$TARGET" = paid-stage3a-smoke ]; then
             [ "$HAS_SMOKE_ACCOUNTS" = "true" ] || { echo "::error::Missing the temporary SMOKE_* account secrets in environment staging-paid"; fail=1; }
           fi
-          if [ "$TARGET" != paid-stage3a-deploy ] && [ "$TARGET" != paid-stage3a-deploy-resume ] && [ "$TARGET" != paid-stage3a-token-diagnose ] && [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ]; then
+          if [ "$TARGET" != paid-stage3a-deploy ] && [ "$TARGET" != paid-stage3a-deploy-resume ] && [ "$TARGET" != paid-stage3a-token-diagnose ] && [ "$TARGET" != paid-function-deploy ] && [ "$HAS_SUPABASE_DEPLOY_TOKEN" = "true" ]; then
             echo "::warning::SUPABASE_DEPLOY_TOKEN still exists: delete it from staging-paid and revoke it in Supabase (it is only for the Stage 3A deployment window)"
           fi
           case "$TARGET" in paid-activate|paid-vision-*) [ "$HAS_KIMI_API_KEY" = "true" ] || { echo "::error::Missing secret KIMI_API_KEY in environment staging-paid"; fail=1; } ;; esac
@@ -419,7 +419,8 @@ jobs:
         env:
           RRE_NONINTERACTIVE: '1'
           CONFIRM_PROJECT_REF: aqwdwswpmbnzmkvyuqil
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          # the temporary project-scoped deploy token when present (the standing token is read-only and cannot deploy)
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_DEPLOY_TOKEN || secrets.SUPABASE_ACCESS_TOKEN }}
         run: bash supabase/scripts/deploy-analyze-case-2a6d.sh
 
       # The Kimi key is shared with psychological analyses (Tier 0: 3 requests/minute): none may run meanwhile.

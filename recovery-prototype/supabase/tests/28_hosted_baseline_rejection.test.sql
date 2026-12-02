@@ -115,10 +115,11 @@ select tests.ok(strpos(pg_temp.p(:'a', pg_temp.out(:'tm', :'obs', jsonb_set(:'go
 -- 5e. correctly relabelled (the model's job, not the system's): the same seller-friction hypothesis as HYPOTHESIS passes
 select tests.is(pg_temp.p(:'a', pg_temp.out(:'tm', :'obs', :'good')), '', 'the corrected labelling is accepted (no automatic relabelling exists)');
 
--- 4b. GAP (not the cause of this failure): the contract trusts the actor the analyst claims. With a single transcript
---     message holding both sides, a SELLER line quoted as a PROSPECT observation still passes as "stated by the prospect".
-select tests.is(pg_temp.p(:'a', pg_temp.out(:'tm',
-    jsonb_set(:'obs'::jsonb, '{2,actor}', '"PROSPECT"'),
-    jsonb_set(:'good'::jsonb, '{1,basis}', '"STATED_BY_PROSPECT"'))), '',
-  'GAP: a BUSINESS line quoted under actor PROSPECT is not detected (the quote''s speaker is not checked)');
+-- 4b. the attribution gap found by this investigation is CLOSED by Stage 3B: a BUSINESS line quoted under actor
+--     PROSPECT is refused, and the hypothesis resting on it cannot be "stated by the prospect".
+select pg_temp.p(:'a', pg_temp.out(:'tm', jsonb_set(:'obs'::jsonb, '{2,actor}', '"PROSPECT"'),
+    jsonb_set(:'good'::jsonb, '{1,basis}', '"STATED_BY_PROSPECT"'))) as gap \gset
+select tests.ok(strpos(:'gap', 'observations[2].evidence[0]: the quote is not inside one CUSTOMER message of the transcript (actor PROSPECT)') > 0,
+  'CLOSED (Stage 3B): a BUSINESS line quoted under actor PROSPECT is refused');
+select tests.ok(strpos(:'gap', 'hypotheses[1] is not') > 0, '... and the hypothesis resting on it is not accepted as stated by the prospect');
 rollback;

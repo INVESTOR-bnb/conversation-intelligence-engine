@@ -89,7 +89,7 @@ select tests.is(pg_temp.p(:'a', jsonb_set(:'b'::jsonb, '{hypotheses,1,confidence
 
 -- ---------------------------------------------------------------- shape
 select tests.ok(pg_temp.has(pg_temp.p(:'a', '[]'), 'must be a JSON object'), 'output must be an object');
-select tests.ok(pg_temp.has(pg_temp.p(:'a', jsonb_set(:'b'::jsonb, '{contract_version}', '"rre-analysis/3"')), 'contract_version'), 'contract version is checked');
+select tests.ok(pg_temp.has(pg_temp.p(:'a', jsonb_set(:'b'::jsonb, '{contract_version}', '"rre-analysis/9"')), 'contract_version'), 'contract version is checked (an unknown version is refused)');
 select tests.ok(pg_temp.has(pg_temp.p(:'a', jsonb_set(:'b'::jsonb, '{contract_version}', '"rre-analysis/2"')), 'missing adversarial_review'),
   'rre-analysis/2 without its adversarial review is rejected (2A-5d-2)');
 select tests.ok(pg_temp.has(pg_temp.p(:'a', :'b'::jsonb || '{"free_text_verdict": "buyer is lying"}'), 'unexpected keys free_text_verdict'), 'no unvalidated top-level fields');
@@ -247,13 +247,13 @@ select tests.throws(format('select public.client_get_case(%L)', :'c'), '^NOT_FOU
 -- ---------------------------------------------------------------- privileges
 select tests.as_owner();
 select tests.ok(not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                            where n.nspname = 'private' and (p.proname like 'ac\_%' or p.proname = 'analysis_output_problems')
+                            where n.nspname = 'private' and (p.proname like 'ac\_%' or p.proname in ('analysis_output_problems', 'analysis_output_problems_2a', 'bdi_output_problems'))
                               and (has_function_privilege('anon', p.oid, 'EXECUTE') or has_function_privilege('authenticated', p.oid, 'EXECUTE')
                                    or has_function_privilege('service_role', p.oid, 'EXECUTE')
                                    or not (p.prosecdef and p.proconfig @> array['search_path=""'])))
   and (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-       where n.nspname = 'private' and (p.proname like 'ac\_%' or p.proname = 'analysis_output_problems')) = 7,
-  'the 7 contract functions are callable by no API role and pin search_path');
+       where n.nspname = 'private' and (p.proname like 'ac\_%' or p.proname in ('analysis_output_problems', 'analysis_output_problems_2a', 'bdi_output_problems'))) = 10,
+  'the 10 contract functions (Stage 3B: + transcript attribution, the 3B rules and the renamed 2A contract) are callable by no API role and pin search_path');
 select tests.ok(has_function_privilege('service_role', 'public.internal_complete_analysis(uuid, public.analysis_status, text, text, jsonb, public.classification, text, jsonb, integer, integer, numeric, text)', 'EXECUTE')
             and not has_function_privilege('authenticated', 'public.internal_complete_analysis(uuid, public.analysis_status, text, text, jsonb, public.classification, text, jsonb, integer, integer, numeric, text)', 'EXECUTE'),
   'internal_complete_analysis is still server-side only');

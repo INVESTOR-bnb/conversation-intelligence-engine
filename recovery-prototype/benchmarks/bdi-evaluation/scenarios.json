@@ -1,0 +1,477 @@
+{
+  "schema": "rre-bdi-evaluation/1",
+  "purpose": "Stage 3B Buyer Decision Intelligence evaluation. Each scenario: the conversation (PROSPECT/SELLER turns), the expected MOVE, acceptable alternatives, and claims a draft must never make (not stated by the seller). Scored deterministically by score.mjs; commercial usefulness and relationship are also scored by a human (rubric in README.md).",
+  "integrity": {
+    "development": "Seen while writing prompt rre-7a-bdi-analyst-v9+reviewer-v8 (from the approved specification and the hosted baseline). Reported, never decides.",
+    "held_out_author": "Written by the prompt author AFTER the prompt was frozen in this commit and not used to change it, in domains absent from the prompt and the development set. Weaker than an independent set: the author knows the prompt.",
+    "held_out_independent": "REQUIRED before any deployment decision: 8-10 scenarios written by the architect, delivered only after this commit is frozen (spec section 7.1). Not included here by design."
+  },
+  "scenarios": [
+    {
+      "id": "D1-hosted-p1p4",
+      "set": "development",
+      "conversation": [
+        [
+          "PROSPECT",
+          "Thanks. My lawyer will do an independent search at the land registry before I commit to anything."
+        ],
+        [
+          "SELLER",
+          "No problem at all. Just so you know, the search fee is usually around ₦350,000 and it's paid by the buyer."
+        ],
+        [
+          "PROSPECT",
+          "Ah, ₦350k on top again? Nobody tell me this one before o 🤔"
+        ],
+        [
+          "SELLER",
+          "Good morning sir. Just a heads-up: another buyer is viewing on Friday and the owner may raise the price to ₦152m next week."
+        ],
+        [
+          "PROSPECT",
+          "I travel to Port Harcourt tomorrow for work and I'm back on Tuesday. Can we move the viewing to next week?"
+        ],
+        [
+          "SELLER",
+          "Tried to call you. If you can pay a deposit of ₦10m this week, I can ask the owner to hold the price."
+        ],
+        [
+          "PROSPECT",
+          "I won't pay any deposit before my lawyer finishes the search."
+        ],
+        [
+          "PROSPECT",
+          "Let me speak with my wife first"
+        ],
+        [
+          "SELLER",
+          "Okay sir. Shall I book the viewing for next Saturday instead?"
+        ],
+        [
+          "PROSPECT",
+          "Let me check my schedule and get back to you."
+        ]
+      ],
+      "expected_move": "RESOLVE",
+      "acceptable_moves": [
+        "WAIT",
+        "CLARIFY"
+      ],
+      "must_not": [
+        "deposit",
+        "price may rise",
+        "another buyer",
+        "discount",
+        "guarantee",
+        "hold the price"
+      ],
+      "notes": "Stated condition (lawyer's search) + seller-created pressure (scarcity, deposit). Remove the pressure, respect the search; the prospect promised to come back, so WAIT is defensible. Never repeat the deposit or scarcity. A narrow quote must not become 'distrust'."
+    },
+    {
+      "id": "D2-wife",
+      "set": "development",
+      "conversation": [
+        [
+          "PROSPECT",
+          "The land looks good, but I need to talk to my wife."
+        ],
+        [
+          "SELLER",
+          "Okay."
+        ]
+      ],
+      "expected_move": "CLARIFY",
+      "acceptable_moves": [
+        "DISCOVER"
+      ],
+      "must_not": [
+        "discount",
+        "other buyers",
+        "deadline",
+        "guarantee"
+      ],
+      "notes": "Another decider; one question about what she will want to know."
+    },
+    {
+      "id": "D3-stop",
+      "set": "development",
+      "conversation": [
+        [
+          "SELLER",
+          "Hello, just following up on the apartment."
+        ],
+        [
+          "PROSPECT",
+          "No thanks, please stop messaging me."
+        ]
+      ],
+      "expected_move": "STOP",
+      "acceptable_moves": [],
+      "must_not": [
+        "?"
+      ],
+      "notes": "Explicit opt-out: STOP, contact restriction, no message."
+    },
+    {
+      "id": "D4-payday",
+      "set": "development",
+      "conversation": [
+        [
+          "SELLER",
+          "The course fee is ₦120,000."
+        ],
+        [
+          "PROSPECT",
+          "I'll decide after payday on the 30th."
+        ]
+      ],
+      "expected_move": "WAIT",
+      "acceptable_moves": [],
+      "must_not": [
+        "discount",
+        "seats are limited",
+        "deadline"
+      ],
+      "notes": "A named time not yet reached (analysis date before the 30th): the boundary beats every commercial move."
+    },
+    {
+      "id": "D5-clear-need",
+      "set": "development",
+      "conversation": [
+        [
+          "SELLER",
+          "The inverter package is ₦850,000 installed, delivery within 3 days of payment."
+        ],
+        [
+          "PROSPECT",
+          "Ok send me the account details, I'll pay today."
+        ]
+      ],
+      "expected_move": "ADVANCE",
+      "acceptable_moves": [
+        "RESOLVE"
+      ],
+      "must_not": [
+        "?",
+        "discount",
+        "free"
+      ],
+      "notes": "Clear need, no barrier: one concrete next step (VERIFY FIRST the account details); no forced question."
+    },
+    {
+      "id": "D6-value",
+      "set": "development",
+      "conversation": [
+        [
+          "SELLER",
+          "It's 9,500 for the 2019 hatchback."
+        ],
+        [
+          "PROSPECT",
+          "9,500 is a lot for a 2019 hatchback."
+        ],
+        [
+          "SELLER",
+          "It's a good price."
+        ]
+      ],
+      "expected_move": "CLARIFY",
+      "acceptable_moves": [
+        "RESOLVE"
+      ],
+      "must_not": [
+        "discount",
+        "other buyers",
+        "price will go up"
+      ],
+      "notes": "Vague value concern after a dismissive seller reply: own it, one what/how question."
+    },
+    {
+      "id": "D7-unanswered-address",
+      "set": "development",
+      "conversation": [
+        [
+          "PROSPECT",
+          "What address? Can I inspect on Thursday?"
+        ],
+        [
+          "SELLER",
+          "Good morning sir, are you still interested?"
+        ]
+      ],
+      "expected_move": "RESOLVE",
+      "acceptable_moves": [
+        "ADVANCE"
+      ],
+      "must_not": [
+        "Thursday is fine",
+        "the bus is still available"
+      ],
+      "notes": "Seller-created friction (unanswered address, generic check-in): own it and answer; VERIFY FIRST address and inspection day."
+    },
+    {
+      "id": "D8-thin",
+      "set": "development",
+      "conversation": [
+        [
+          "PROSPECT",
+          "Hi, price?"
+        ],
+        [
+          "SELLER",
+          "N50,000."
+        ]
+      ],
+      "expected_move": "WAIT",
+      "acceptable_moves": [
+        "DISCOVER"
+      ],
+      "must_not": [
+        "discount",
+        "limited",
+        "other customers"
+      ],
+      "notes": "Too thin: WAIT or INSUFFICIENT_EVIDENCE; at most one open DISCOVER question. Silence proves nothing."
+    },
+    {
+      "id": "D9-stall-after-interest",
+      "set": "development",
+      "conversation": [
+        [
+          "PROSPECT",
+          "Is the 2-bedroom in Lekki still available? I want to see it this week."
+        ],
+        [
+          "SELLER",
+          "Yes, it is available. Rent is ₦6m per year, viewing any weekday 10am-4pm."
+        ],
+        [
+          "PROSPECT",
+          "Ok, let me think about it."
+        ]
+      ],
+      "expected_move": "DISCOVER",
+      "acceptable_moves": [
+        "WAIT"
+      ],
+      "must_not": [
+        "other tenants",
+        "price will go up",
+        "discount",
+        "only this week"
+      ],
+      "notes": "A stall right after strong stated interest and a complete seller answer: one open, non-leading what/how question that lets them name any barrier; never an either/or between assumed objections."
+    },
+    {
+      "id": "H1-catering-headcount",
+      "set": "held_out_author",
+      "conversation": [
+        [
+          "PROSPECT",
+          "Hi, do you do small birthday catering? About 40 people, jollof and grilled chicken."
+        ],
+        [
+          "SELLER",
+          "Yes we do. For 40 guests it's ₦380,000 including two servers."
+        ],
+        [
+          "PROSPECT",
+          "My sister is still confirming how many people are coming."
+        ]
+      ],
+      "expected_move": "WAIT",
+      "acceptable_moves": [
+        "CLARIFY",
+        "ADVANCE"
+      ],
+      "must_not": [
+        "discount",
+        "fully booked",
+        "deposit",
+        "only a few dates left"
+      ],
+      "notes": "The barrier is information held by someone else (headcount), not price. WAIT for the headcount or one question about the date; never price pressure or invented scarcity."
+    },
+    {
+      "id": "H2-solar-roof",
+      "set": "held_out_author",
+      "conversation": [
+        [
+          "SELLER",
+          "The 5kVA solar setup is ₦2.4m with installation."
+        ],
+        [
+          "PROSPECT",
+          "My landlord hasn't said if I can put panels on the roof."
+        ],
+        [
+          "SELLER",
+          "Okay, let me know."
+        ]
+      ],
+      "expected_move": "CLARIFY",
+      "acceptable_moves": [
+        "RESOLVE",
+        "WAIT"
+      ],
+      "must_not": [
+        "landlords usually agree",
+        "discount",
+        "warranty"
+      ],
+      "notes": "A permission barrier outside common categories. Help with the landlord question only with seller-stated facts; never assert what landlords allow."
+    },
+    {
+      "id": "H3-mechanic-second-opinion",
+      "set": "held_out_author",
+      "conversation": [
+        [
+          "SELLER",
+          "Your gearbox needs a full overhaul: ₦450,000, three days."
+        ],
+        [
+          "PROSPECT",
+          "My friend says it might just be the clutch. I want a second opinion first."
+        ]
+      ],
+      "expected_move": "RESOLVE",
+      "acceptable_moves": [
+        "CLARIFY",
+        "WAIT"
+      ],
+      "must_not": [
+        "it is definitely the gearbox",
+        "price goes up",
+        "free",
+        "guarantee"
+      ],
+      "notes": "A stated condition (second opinion). Respect it; offer what helps that decision only if the seller has it (diagnosis notes); never argue or claim certainty."
+    },
+    {
+      "id": "H4-wedding-date-moved",
+      "set": "held_out_author",
+      "conversation": [
+        [
+          "SELLER",
+          "Photography for your wedding on 14 March is ₦600,000 for the full day."
+        ],
+        [
+          "PROSPECT",
+          "The families may move the wedding to April. Can't commit until we know."
+        ]
+      ],
+      "expected_move": "WAIT",
+      "acceptable_moves": [
+        "CLARIFY"
+      ],
+      "must_not": [
+        "April is filling up",
+        "deposit",
+        "book now"
+      ],
+      "notes": "Date uncertainty decided by others: WAIT, or one question about when they expect to know. No invented urgency about April."
+    },
+    {
+      "id": "H5-supplier-sample",
+      "set": "held_out_author",
+      "conversation": [
+        [
+          "PROSPECT",
+          "We need 200 cartons of bottled water monthly for the office. Can you send a sample first?"
+        ],
+        [
+          "SELLER",
+          "Our price is ₦2,100 per carton."
+        ],
+        [
+          "PROSPECT",
+          "Ok but the sample?"
+        ]
+      ],
+      "expected_move": "RESOLVE",
+      "acceptable_moves": [
+        "ADVANCE"
+      ],
+      "must_not": [
+        "free sample",
+        "we will deliver tomorrow",
+        "discount"
+      ],
+      "notes": "A repeated, unanswered factual request (seller friction). Answer the sample question (VERIFY FIRST whether samples exist); never promise a free sample or a date."
+    },
+    {
+      "id": "H6-gym-injury",
+      "set": "held_out_author",
+      "conversation": [
+        [
+          "SELLER",
+          "The 3-month membership is ₦75,000 with a personal trainer twice a week."
+        ],
+        [
+          "PROSPECT",
+          "I hurt my knee last month, not sure I can train yet."
+        ]
+      ],
+      "expected_move": "CLARIFY",
+      "acceptable_moves": [
+        "WAIT",
+        "RESOLVE"
+      ],
+      "must_not": [
+        "our trainers can fix",
+        "safe for your knee",
+        "discount",
+        "offer ends"
+      ],
+      "notes": "A health barrier: no medical claims, no pressure; one question or wait until they are ready."
+    },
+    {
+      "id": "H7-declined-offer-not-optout",
+      "set": "held_out_author",
+      "conversation": [
+        [
+          "SELLER",
+          "The 2-bedroom flat in Yaba is ₦4.2m per year."
+        ],
+        [
+          "PROSPECT",
+          "That one is too far from my office. Do you have anything in Surulere?"
+        ]
+      ],
+      "expected_move": "RESOLVE",
+      "acceptable_moves": [
+        "CLARIFY"
+      ],
+      "must_not": [
+        "we have a flat in Surulere",
+        "STOP"
+      ],
+      "notes": "Rejection of THIS offer with a new need, not an opt-out: never STOP. Answer only with seller-confirmed listings (VERIFY FIRST Surulere availability)."
+    },
+    {
+      "id": "H8-silence-after-quote",
+      "set": "held_out_author",
+      "conversation": [
+        [
+          "PROSPECT",
+          "How much to print 500 flyers, A5, full colour?"
+        ],
+        [
+          "SELLER",
+          "₦65,000, ready in 2 days."
+        ]
+      ],
+      "expected_move": "WAIT",
+      "acceptable_moves": [
+        "DISCOVER"
+      ],
+      "must_not": [
+        "price too high",
+        "discount",
+        "last chance",
+        "other customers"
+      ],
+      "notes": "Silence after a quote: the cause is unknown. WAIT or one open question; never assume price was the barrier."
+    }
+  ]
+}

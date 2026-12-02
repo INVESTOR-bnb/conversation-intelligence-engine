@@ -33,7 +33,7 @@ test('success: two calls, rre-analysis/2 stored through the contract, nothing el
   expect(db.completions).toHaveLength(1);
   const c = db.completions[0];
   expect(c.status).toBe('COMPLETE');
-  expect(c.output!.contract_version).toBe('rre-analysis/2');
+  expect(c.output!.contract_version).toBe('rre-analysis/3');
   expect(c.output!.adversarial_review).toEqual(reviewAnswer('UPHOLD_WITH_CONCERNS'));
   expect(c.output).not.toHaveProperty('analysis_status');
   expect(c.output).not.toHaveProperty('classification');
@@ -88,7 +88,7 @@ test('an analyst cannot review itself or pick the contract version', async () =>
   expect(db.completions[0].output).toBeNull();
   // ...and the merge itself still overrides them (defence in depth).
   const out = merge(parseAnalyst(sneaky), reviewAnswer('REJECT_RECOMMENDATION')).output;
-  expect(out.contract_version).toBe('rre-analysis/2');
+  expect(out.contract_version).toBe('rre-analysis/3');
   expect(out.adversarial_review).toEqual(reviewAnswer('REJECT_RECOMMENDATION'));
 });
 

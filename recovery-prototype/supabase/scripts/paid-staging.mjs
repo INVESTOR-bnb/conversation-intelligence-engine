@@ -33,6 +33,7 @@
 // each update changed; any failed assertion raises and the whole change rolls back.
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { deployedProblems, kimiDeployedProblems } from './function-source-guard.mjs';
 import { accessToken, providerKeyProblem, trimEdges } from './live-guards.mjs';
@@ -47,8 +48,23 @@ const FAKE_MODEL = 'FAKE-PROVIDER-NOT-AI';
 export const KIMI = Object.freeze({ model: 'kimi-k3', in: 3, out: 15, cap: 8000 });
 export const PER_ANALYSIS_CAP_USD = 1;
 export const ALLOWANCE_USD = 3;
+/** The prompt version of THIS checkout (prompts.ts), so the checks follow a reviewed prompt change instead of pinning one. */
+export const PROMPT_VERSION = (() => {
+  const src = readFileSync(new URL('../functions/_shared/analysis-pipeline/prompts.ts', import.meta.url), 'utf8');
+  const v = /export const PROMPT_VERSION = '([^']{1,50})';/.exec(src)?.[1];
+  if (!v) throw new Error('prompts.ts: PROMPT_VERSION not found');
+  return v;
+})();
+/**
+ * The only prompt changes a code-only function deploy may make, reviewed here (deployed version -> this checkout's
+ * version). Stage 3B: the five-book Buyer Decision Intelligence prompts, and its rollback.
+ */
+export const PROMPT_TRANSITIONS = Object.freeze({
+  'rre-6l-analyst-v8.1+reviewer-v7.1': 'rre-7a-bdi-analyst-v9+reviewer-v8',
+  'rre-7a-bdi-analyst-v9+reviewer-v8': 'rre-6l-analyst-v8.1+reviewer-v7.1',
+});
 /** What the deployed bundle must contain besides the reviewed safeguards: the fixed model and the contract-id fix (9f5bf4c). */
-export const DEPLOYED_MARKERS = ["KIMI_MODEL = 'kimi-k3'", 'rre-6l-analyst-v8.1+reviewer-v7.1', 'provider.answer_unparsable'];
+export const DEPLOYED_MARKERS = ["KIMI_MODEL = 'kimi-k3'", PROMPT_VERSION, 'provider.answer_unparsable'];
 /** What the live frontend must contain: the founder's paid action, its confirmation, and the spending gate. */
 export const FRONTEND_MARKERS = ['Run paid analysis', 'The total permitted cost is capped at $1.', 'founder_ai_spend_summary'];
 const PAID_SETTINGS = ['ANALYSIS_PROVIDER', 'ALLOW_PAID_PROVIDER', 'KIMI_API_KEY'];
@@ -223,8 +239,12 @@ async function checkFunction() {
   must(`${FN} is ACTIVE with the platform JWT check ON`, fn?.status === 'ACTIVE' && fn?.verify_jwt === true,
     `status ${fn?.status}, verify_jwt ${fn?.verify_jwt}`);
   const src = decodeBody(await mgmt(`/functions/${FN}/body`, { raw: true }));
+  // the deployed prompts are this commit's or a version this commit may replace (PROMPT_TRANSITIONS, reviewed)
+  const reviewedPrompt = [PROMPT_VERSION, ...Object.keys(PROMPT_TRANSITIONS).filter((v) => PROMPT_TRANSITIONS[v] === PROMPT_VERSION)]
+    .some((v) => (src ?? '').includes(`'${v}'`));
   const problems = [...deployedProblems(src ?? ''), ...kimiDeployedProblems(src ?? ''),
-    ...DEPLOYED_MARKERS.filter((m) => !(src ?? '').includes(m)).map((m) => `missing: ${m}`)];
+    ...DEPLOYED_MARKERS.filter((m) => m !== PROMPT_VERSION && !(src ?? '').includes(m)).map((m) => `missing: ${m}`),
+    ...(reviewedPrompt ? [] : [`missing: ${PROMPT_VERSION} (or a reviewed previous prompt version)`])];
   must('the deployed code is the reviewed Kimi-capable version (model fixed to kimi-k3; contract-id fix present)', problems.length === 0,
     problems[0] ?? `version ${fn?.version ?? '?'}`);
   return { version: fn?.version ?? null, updatedAt: fn?.updated_at ?? null };
@@ -379,7 +399,7 @@ async function checkFrontend() {
 // ---------------------------------------------------------------- code-only function deploy (paid-function-deploy)
 /** Must be in the deployed bundle after the deploy, unchanged: prompt version, model and the paid timeouts. */
 export const FUNCTION_DEPLOY_MARKERS = [
-  'rre-6l-analyst-v8.1+reviewer-v7.1', "KIMI_MODEL = 'kimi-k3'",
+  PROMPT_VERSION, "KIMI_MODEL = 'kimi-k3'",
   'PAID_ANALYST_TIMEOUT_MS = 80000', 'PAID_REVIEWER_TIMEOUT_MS = 45000', 'PAID_REVIEWER_RESERVE_MS = 35000',
   "env('ANALYZE_DEADLINE_MS') ?? '130000'", 'Math.min(130000, Math.max(30000,',
 ];
@@ -489,9 +509,15 @@ async function snapshot(kimiKey) {
   const { src } = await fetchSource();
   const frags = await promptFragments();
   const absent = frags.filter((f) => !inBody(src, f));
-  must(`the complete analyst and reviewer prompt text of this commit (prompts.ts, ${frags.length} literal fragments) is exactly what is deployed now`,
-    frags.length >= 10 && absent.length === 0, absent.length ? `${absent.length} fragment(s) differ, first: ${JSON.stringify(absent[0].slice(0, 60))}` : '');
-  const missing = FUNCTION_DEPLOY_MARKERS.filter((m) => !src.includes(m));
+  const deployedVersion = Object.keys(PROMPT_TRANSITIONS).find((v) => src.includes(`'${v}'`)) ?? null;
+  if (deployedVersion && deployedVersion !== PROMPT_VERSION) {
+    // a reviewed prompt change (PROMPT_TRANSITIONS): the deployed prompts are the previous approved version
+    must(`a reviewed prompt change: deployed ${deployedVersion} -> this commit ${PROMPT_VERSION}`, PROMPT_TRANSITIONS[deployedVersion] === PROMPT_VERSION && !src.includes(`'${PROMPT_VERSION}'`));
+  } else {
+    must(`the complete analyst and reviewer prompt text of this commit (prompts.ts, ${frags.length} literal fragments) is exactly what is deployed now`,
+      frags.length >= 10 && absent.length === 0, absent.length ? `${absent.length} fragment(s) differ, first: ${JSON.stringify(absent[0].slice(0, 60))}` : '');
+  }
+  const missing = FUNCTION_DEPLOY_MARKERS.filter((m) => m !== PROMPT_VERSION && !src.includes(m));
   must('deployed now: model kimi-k3, timeouts 80/45/35 s, run deadline 130 s', missing.length === 0, missing.length ? `missing: ${missing.join(' | ')}` : '');
   const s = await settings();
   checkSettings(s, kimiKey);
@@ -517,11 +543,11 @@ async function functionVerify(kimiKey) {
   const { fn, src } = await fetchSource();
   must('the function is ACTIVE with the platform JWT check ON', fn?.status === 'ACTIVE' && fn?.verify_jwt === true);
   const missing = FUNCTION_DEPLOY_MARKERS.filter((m) => !src.includes(m));
-  must('deployed code unchanged where it matters: prompt version rre-6l-analyst-v8.1+reviewer-v7.1, model kimi-k3, timeouts 80/45/35 s, run deadline 130 s',
+  must(`deployed code where it matters: prompt version ${PROMPT_VERSION} (this commit), model kimi-k3, timeouts 80/45/35 s, run deadline 130 s`,
     missing.length === 0, missing.length ? `missing: ${missing.join(' | ')}` : '');
   const frags = await promptFragments();
   const absent = frags.filter((f) => !inBody(src, f));
-  must(`the complete analyst and reviewer prompt text is unchanged (all ${frags.length} literal fragments of prompts.ts, as verified in the code deployed before)`,
+  must(`the complete analyst and reviewer prompt text is this commit's (all ${frags.length} literal fragments of prompts.ts)`,
     frags.length >= 10 && absent.length === 0, absent.length ? `${absent.length} fragment(s) differ` : '');
   const fs = await import('node:fs');
   const local = fs.readFileSync(new URL('../functions/_shared/analysis-pipeline/pipeline.ts', import.meta.url), 'utf8');

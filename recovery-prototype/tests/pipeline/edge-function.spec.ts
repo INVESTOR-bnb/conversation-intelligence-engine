@@ -101,7 +101,7 @@ test('founder: the run completes through the contract; the stored record is unmi
   expect(a.status).toBe('INSUFFICIENT_EVIDENCE');
   expect(a.model).toBe('analyst:FAKE-PROVIDER-NOT-AI|reviewer:FAKE-PROVIDER-NOT-AI');
   expect([a.ai_classification, a.ai_proposed_message, a.input_tokens, a.output_tokens, Number(a.estimated_cost_usd)]).toEqual([null, null, 0, 0, 0]);
-  expect(a.output.contract_version).toBe('rre-analysis/2');
+  expect(a.output.contract_version).toBe('rre-analysis/3');
   expect(a.output.hypotheses).toEqual([]);
   expect(a.output.recommendation.pursue).toBe('UNKNOWN');
   // Every text the founder can see says it is a fake.

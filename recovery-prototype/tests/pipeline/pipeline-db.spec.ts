@@ -67,7 +67,7 @@ test('success: the merged rre-analysis/2 output passes the real contract and is 
   expect(r).toMatchObject({ outcome: 'COMPLETED', code: 'OK' });
   const a = row(r.analysisId!);
   expect(a.status).toBe('COMPLETE');
-  expect(a.output.contract_version).toBe('rre-analysis/2');
+  expect(a.output.contract_version).toBe('rre-analysis/3');
   expect(a.output.adversarial_review.verdict).toBe('UPHOLD_WITH_CONCERNS');
   expect(a.ai_classification).toBe('GREEN');
   expect(a.ai_proposed_message).toBe(DRAFT);
@@ -341,7 +341,7 @@ test('spending: a second dispatch of the same call is refused by the database (n
 });
 
 test('strategic next move: the BUYER SIGNAL / NEXT MOVE / WHY THIS MOVE format fits the existing fields and the real contract', async () => {
-  const strategy = (move: string) => `BUYER SIGNAL: the prospect asked "Can I see it on Saturday?" after saying "the price feels high". NEXT MOVE: ${move}`;
+  const strategy = (move: string, m = 'ADVANCE') => `BUYER SIGNAL: the prospect asked "Can I see it on Saturday?" after saying "the price feels high". MOVE: ${m} NEXT MOVE: ${move}`;
   const send = 'Saturday works. Would 10am suit you? I can also bring the service history so you can judge the price against the car itself.';
   const cases = [
     { name: 'PURSUE + message', classification: 'GREEN', message: send,
@@ -349,11 +349,11 @@ test('strategic next move: the BUYER SIGNAL / NEXT MOVE / WHY THIS MOVE format f
         psychological_rationale: 'WHY THIS MOVE: it answers the request they made and addresses the price concern with information, not pressure.',
         based_on_hypotheses: ['H1'], next_action: { type: 'SEND_MESSAGE', text: send } } },
     { name: 'UNKNOWN + wait', classification: null, message: null,
-      recommendation: { pursue: 'UNKNOWN', strategy: strategy('wait for the prospect; do not send a check-in.'),
+      recommendation: { pursue: 'UNKNOWN', strategy: strategy('wait for the prospect; do not send a check-in.', 'WAIT'),
         psychological_rationale: 'WHY THIS MOVE: silence alone shows nothing about their intent.',
         based_on_hypotheses: [], next_action: { type: 'WAIT', text: 'Wait; do not send a generic follow-up.' } } },
     { name: 'DO_NOT_PURSUE + close respectfully', classification: 'RED', message: null,
-      recommendation: { pursue: 'DO_NOT_PURSUE', strategy: strategy('close respectfully and stop contact.'),
+      recommendation: { pursue: 'DO_NOT_PURSUE', strategy: strategy('close respectfully and stop contact.', 'STOP'),
         psychological_rationale: 'WHY THIS MOVE: the evidence does not justify more effort.',
         based_on_hypotheses: [], next_action: { type: 'STOP_CONTACT', text: 'Close respectfully; send nothing further.' } },
       reasons_not_to_pursue: [{ reason: 'Price objection with no budget given.', evidence: [] as unknown[] }] },
@@ -392,7 +392,7 @@ test('founder-review case: seller mistake as an observation, silence cause as a 
         uncertainty: 'Nothing shows why no visit was fixed.' },
     ],
     recommendation: { pursue: 'PURSUE',
-      strategy: 'BUYER SIGNAL: the prospect asked "Can I see it on Saturday". VERIFY FIRST: that the car is still available and which Saturday times the seller can offer. NEXT MOVE: reply to the viewing request once confirmed.',
+      strategy: 'BUYER SIGNAL: the prospect asked "Can I see it on Saturday". MOVE: RESOLVE VERIFY FIRST: that the car is still available and which Saturday times the seller can offer. NEXT MOVE: reply to the viewing request once confirmed.',
       psychological_rationale: 'WHY THIS MOVE: it answers the request they made without asserting availability or a time nobody has confirmed.',
       based_on_hypotheses: ['H2'], next_action: { type: 'SEND_MESSAGE', text: draft } },
   });
@@ -407,7 +407,7 @@ test('founder-review case: seller mistake as an observation, silence cause as a 
 test('founder-review case: a draft asserting unverified availability, challenged HIGH by the reviewer, is removed deterministically — no message survives', async () => {
   const { c, m1, m2 } = textCase();
   const bad = 'Good morning. The car is still here. Would Saturday at 10 suit you for a viewing?';
-  const answer = analystAnswer(m1, m2, { recommendation: { pursue: 'PURSUE', strategy: 'BUYER SIGNAL: asked to view. NEXT MOVE: offer Saturday.',
+  const answer = analystAnswer(m1, m2, { recommendation: { pursue: 'PURSUE', strategy: 'BUYER SIGNAL: asked to view. MOVE: ADVANCE NEXT MOVE: offer Saturday.',
     psychological_rationale: 'WHY THIS MOVE: turns interest into a visit.', based_on_hypotheses: ['H1'], next_action: { type: 'SEND_MESSAGE', text: bad } } });
   const review = { challenges: [{ id: 'C1', target: 'RECOMMENDATION', target_id: null, severity: 'HIGH',
     challenge: 'The draft asserts the car is still available and offers a time the seller never stated.', evidence: [{ type: 'MESSAGE', message_id: m2, quote: 'Can I see it on Saturday' }] }],
@@ -424,7 +424,7 @@ test('KNOWN GAP (documented, not fixed): if the AI reviewer upholds it, a draft 
   // Nothing deterministic inspects draft wording. Only the founder's review stands between this draft and the business.
   const { c, m1, m2 } = textCase();
   const bad = 'Good morning. The car is still here. Would Saturday at 10 suit you for a viewing?';
-  const answer = analystAnswer(m1, m2, { recommendation: { pursue: 'PURSUE', strategy: 'BUYER SIGNAL: asked to view. NEXT MOVE: offer Saturday.',
+  const answer = analystAnswer(m1, m2, { recommendation: { pursue: 'PURSUE', strategy: 'BUYER SIGNAL: asked to view. MOVE: ADVANCE NEXT MOVE: offer Saturday.',
     psychological_rationale: 'WHY THIS MOVE: turns interest into a visit.', based_on_hypotheses: ['H1'], next_action: { type: 'SEND_MESSAGE', text: bad } } });
   const r = await run(c, new FakeProvider({ ANALYST: ok(answer), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) }));
   expect(r).toMatchObject({ outcome: 'COMPLETED', code: 'OK' });
@@ -447,18 +447,18 @@ function fourHypotheses(m1: string, m2: string, h4Supporting: string[]) {
   });
 }
 
-test('REGRESSION v5 live failure: an evidence-free competing hypothesis is rejected by the real contract with the exact message; both calls billed; nothing kept', async () => {
+test('REGRESSION v5 live failure: an evidence-free competing hypothesis is rejected with the exact contract message — since Stage 3B before the reviewer is paid for; nothing kept', async () => {
   const { c, m1, m2 } = textCase();
   const provider = new FakeProvider({ ANALYST: ok(fourHypotheses(m1, m2, [])), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) });
   const r = await run(c, provider);
   expect(r).toMatchObject({ outcome: 'REJECTED', code: 'CONTRACT_REJECTED' });
   const a = row(r.analysisId!);
   expect(a.status).toBe('ERROR');
-  expect(a.error).toBe('REJECTED by analysis contract rre-analysis/1: hypotheses[3] rests on no observation; record it as an unknown instead');
+  expect(a.error).toBe('REJECTED by analysis contract rre-analysis/1 (checked before the review; no reviewer call): hypotheses[3] rests on no observation; record it as an unknown instead');
   expect([a.output, a.ai_proposed_message, a.ai_classification]).toEqual([null, null, null]); // validation is not weakened, nothing repaired or kept
-  expect(provider.requests.map((x) => x.role)).toEqual(['ANALYST', 'REVIEWER']); // the contract runs after both calls: two billed calls, no retry
-  expect(spend(r.analysisId!)).toBe('SETTLED:REPORTED_USAGE:0.0210'); // usage of both calls settled, nothing left reserved
-  expect([a.input_tokens, a.output_tokens]).toEqual([2000, 1000]);
+  expect(provider.requests.map((x) => x.role)).toEqual(['ANALYST']); // Stage 3B: stopped before the reviewer: one billed call, no retry
+  expect(spend(r.analysisId!)).toBe('SETTLED:REPORTED_USAGE:0.0070'); // the analyst's usage settled, nothing left reserved
+  expect([a.input_tokens, a.output_tokens]).toEqual([1000, 500]);
   expect(caseState(c)).toBe('SUBMITTED'); // the case returns to its prior state
 });
 
@@ -474,23 +474,22 @@ test('REGRESSION v5 corrected form: the same possibility recorded under unknowns
   expect(out.unknowns.map((u: { question: string }) => u.question)).toContain('Has the prospect bought a car elsewhere?');
 });
 
-test('paid-diagnose (read-only) against the real schema: the rejected analysis\'s stored metadata, two dispatched calls, settled usage, no content', async () => {
+test('paid-diagnose (read-only) against the real schema: the rejected analysis\'s stored metadata, the analyst call only (Stage 3B pre-check), settled usage, no content', async () => {
   const { c, m1, m2 } = textCase();
   sql(`update public.cases set reference = 'DASH-PAID-DIAG' || floor(random() * 1e9)::text where id = :'c'`, { c });
   await run(c, new FakeProvider({ ANALYST: ok(fourHypotheses(m1, m2, [])), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) }));
   const raw = one(`select ${DIAGNOSE_SQL}`)!;
   const d = JSON.parse(raw);
-  expect(d).toMatchObject({ status: 'ERROR', output_stored: false, input_tokens: 2000, output_tokens: 1000, case_attempts_total: 1,
-    error: 'REJECTED by analysis contract rre-analysis/1: hypotheses[3] rests on no observation; record it as an unknown instead' });
-  expect(d.ledger).toMatchObject({ status: 'SETTLED', settled_by: 'REPORTED_USAGE', analyst_dispatched: true, reviewer_dispatched: true,
-    analyst_tokens: [1000, 500], reviewer_tokens: [1000, 500] });
+  expect(d).toMatchObject({ status: 'ERROR', output_stored: false, input_tokens: 1000, output_tokens: 500, case_attempts_total: 1,
+    error: 'REJECTED by analysis contract rre-analysis/1 (checked before the review; no reviewer call): hypotheses[3] rests on no observation; record it as an unknown instead' });
+  expect(d.ledger).toMatchObject({ status: 'SETTLED', settled_by: 'REPORTED_USAGE', analyst_dispatched: true, reviewer_dispatched: false, analyst_tokens: [1000, 500] });
   for (const secret of [BODY1, BODY2, 'the price feels high', 'bought a car elsewhere', DRAFT]) expect(raw).not.toContain(secret);
 });
 
 test('v7 format: DECISION HYPOTHESIS / IF RIGHT, EXPECT / WOULD CHALLENGE IT fits psychological_rationale and passes the real contract', async () => {
   const { c, m1, m2 } = textCase();
   const answer = analystAnswer(m1, m2, { recommendation: { pursue: 'PURSUE',
-    strategy: 'BUYER SIGNAL: the prospect asked "Can I see it on Saturday" after "the price feels high". VERIFY FIRST: that the car is still available and which Saturday times the seller can offer. NEXT MOVE: answer the viewing request once confirmed.',
+    strategy: 'BUYER SIGNAL: the prospect asked "Can I see it on Saturday" after "the price feels high". MOVE: RESOLVE VERIFY FIRST: that the car is still available and which Saturday times the seller can offer. NEXT MOVE: answer the viewing request once confirmed.',
     psychological_rationale: 'DECISION HYPOTHESIS: H1: still evaluating the car in person before deciding. WHY THIS MOVE: it answers the request they made and lets them judge the price against the car. IF RIGHT, EXPECT: they suggest a viewing time or ask about a Saturday slot. WOULD CHALLENGE IT: they raise the price again without mentioning the viewing, which would point to H2.',
     based_on_hypotheses: ['H1'], next_action: { type: 'SEND_MESSAGE', text: 'Thanks for asking about Saturday. Let me confirm the car and a viewing time for you today. What time of day usually suits you best?' } } });
   const r = await run(c, new FakeProvider({ ANALYST: ok(answer), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) }));
@@ -503,7 +502,7 @@ test('v7 format: DECISION HYPOTHESIS / IF RIGHT, EXPECT / WOULD CHALLENGE IT fit
 test('WHY THE UI RULE IS NEEDED: the contract accepts UPHOLD_WITH_CONCERNS with a HIGH recommendation challenge and stores the draft as the proposed message', async () => {
   const { c, m1, m2 } = textCase();
   const bad = 'Good morning. The car is still here. Would Saturday at 10 suit you for a viewing?';
-  const answer = analystAnswer(m1, m2, { recommendation: { pursue: 'PURSUE', strategy: 'BUYER SIGNAL: asked to view. NEXT MOVE: offer Saturday.',
+  const answer = analystAnswer(m1, m2, { recommendation: { pursue: 'PURSUE', strategy: 'BUYER SIGNAL: asked to view. MOVE: ADVANCE NEXT MOVE: offer Saturday.',
     psychological_rationale: 'DECISION HYPOTHESIS: H1. WHY THIS MOVE: x. IF RIGHT, EXPECT: y. WOULD CHALLENGE IT: z.', based_on_hypotheses: ['H1'], next_action: { type: 'SEND_MESSAGE', text: bad } } });
   const review = { challenges: [{ id: 'C1', target: 'RECOMMENDATION', target_id: null, severity: 'HIGH',
     challenge: 'The draft asserts availability the seller never confirmed.', evidence: [] }], verdict: 'UPHOLD_WITH_CONCERNS', verdict_rationale: 'Concerns.' };
@@ -522,7 +521,7 @@ test('R6 two competing explanations that can both be true (partner/bank agreemen
         supporting_observations: ['O2'], contradicting_observations: [], competing_hypotheses: ['H1'], confidence: 'LOW', uncertainty: 'Both may hold at once.' },
     ],
     recommendation: { pursue: 'PURSUE',
-      strategy: 'BUYER SIGNAL: on 6 Oct the prospect asked "Can I see it on Saturday" (that Saturday has passed). VERIFY FIRST: that the car is still available and which days the seller can offer now. NEXT MOVE: reopen the viewing request without naming a day.',
+      strategy: 'BUYER SIGNAL: on 6 Oct the prospect asked "Can I see it on Saturday" (that Saturday has passed). MOVE: RESOLVE VERIFY FIRST: that the car is still available and which days the seller can offer now. NEXT MOVE: reopen the viewing request without naming a day.',
       psychological_rationale: 'DECISION HYPOTHESIS: H1: needs agreement before committing; H2 (a busy schedule) may also be true. WHY THIS MOVE: it offers the viewing on their terms and shows whether a second person is involved. IF RIGHT, EXPECT: they suggest coming with their partner or ask what the bank needs. WOULD CHALLENGE IT: they say they decide alone and need no one else\'s agreement, which contradicts H1.',
       based_on_hypotheses: ['H1'], next_action: { type: 'SEND_MESSAGE', text: 'Sorry we missed your Saturday request last month. If you would still like to see the car, which day suits you? You are welcome to bring anyone who is helping you decide.' } },
   });

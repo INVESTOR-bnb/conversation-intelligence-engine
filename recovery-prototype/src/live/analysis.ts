@@ -11,7 +11,7 @@
 // adversarial review). It is parsed defensively again here: unknown fields are
 // ignored and malformed values are dropped, never rendered as HTML.
 
-export const CONTRACT_VERSIONS = ['rre-analysis/1', 'rre-analysis/2'] as const;
+export const CONTRACT_VERSIONS = ['rre-analysis/1', 'rre-analysis/2', 'rre-analysis/3'] as const; // /3 = /2 + Stage 3B rules (same shape)
 export type ContractVersion = (typeof CONTRACT_VERSIONS)[number];
 
 export type HypothesisCategory =
@@ -105,8 +105,9 @@ export function parseAnalysisOutput(value: unknown): AnalysisOutput | null {
   const o = obj(value);
   const contractVersion = oneOf(o?.contract_version, CONTRACT_VERSIONS);
   if (!o || !contractVersion) return null;
-  const review = contractVersion === 'rre-analysis/2' ? parseReview(o.adversarial_review) : null;
-  if (contractVersion === 'rre-analysis/2' && !review) return null;
+  const reviewed = contractVersion === 'rre-analysis/2' || contractVersion === 'rre-analysis/3';
+  const review = reviewed ? parseReview(o.adversarial_review) : null;
+  if (reviewed && !review) return null;
   const ea = obj(o.evidence_assessment);
   const rec = obj(o.recommendation);
   const sufficiency = oneOf(ea?.sufficiency, ['SUFFICIENT', 'PARTIAL', 'INSUFFICIENT'] as const);

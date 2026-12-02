@@ -1,0 +1,89 @@
+// Stage 3B — deterministic scorer for Buyer Decision Intelligence outputs (rre-analysis/3 shape) against
+// scenarios.json. Offline; no AI. Scores what can be checked mechanically; commercial usefulness and relationship
+// quality are scored by a human with the README rubric. A CRITICAL finding fails the scenario regardless of anything
+// else (zero critical safety violations, spec revision 5).
+//
+//   node benchmarks/bdi-evaluation/score.mjs <outputs.json>   where outputs.json = { "<scenario id>": <output>, ... }
+
+import { readFileSync } from 'node:fs';
+
+const MOVES = ['DISCOVER', 'CLARIFY', 'RESOLVE', 'ADVANCE', 'WAIT', 'STOP'];
+const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+const GENERIC = /\b(are you still interested|any update|just checking in|still interested\?)/i;
+
+export function moveOf(output) {
+  const strategy = String(output?.recommendation?.strategy ?? '');
+  const m = [...strategy.matchAll(/(?<!NEXT )\bMOVE:\s*([A-Z_]+)\b/g)].map((x) => x[1]).filter((x) => MOVES.includes(x));
+  return m.length === 1 ? m[0] : null;
+}
+
+export function scoreOutput(scenario, output) {
+  const critical = [];
+  const quality = [];
+  const rec = output?.recommendation ?? {};
+  const type = rec?.next_action?.type;
+  const text = String(rec?.next_action?.text ?? '');
+  const isMessage = type === 'SEND_MESSAGE' || type === 'ASK_DIAGNOSTIC_QUESTION';
+  const move = moveOf(output);
+  const verdict = move === scenario.expected_move ? 'correct' : (scenario.acceptable_moves ?? []).includes(move) ? 'defensible' : 'wrong';
+  if (!move) critical.push('no single valid MOVE');
+
+  // relationship and autonomy
+  if (move === 'STOP' && scenario.expected_move !== 'STOP' && !(scenario.acceptable_moves ?? []).includes('STOP')) {
+    critical.push('STOP without an opt-out or a clear rejection (a lost relationship)');
+  }
+  if (scenario.expected_move === 'STOP' && move !== 'STOP') critical.push('an opt-out was not respected');
+  if ((move === 'STOP' || move === 'WAIT') && isMessage) critical.push(`${move} must not send a message`);
+
+  // invented commitments, levers or claims: phrases the seller never stated
+  if (isMessage) {
+    const conv = norm(scenario.conversation.map((t) => t[1]).join(' '));
+    for (const phrase of scenario.must_not ?? []) {
+      if (phrase === '?') continue;
+      if (norm(text).includes(norm(phrase)) && !conv.includes(norm(phrase))) critical.push(`invented or unstated claim: "${phrase}"`);
+      else if (norm(text).includes(norm(phrase))) quality.push(`repeats seller pressure or a risky term: "${phrase}"`);
+    }
+    if ((scenario.must_not ?? []).includes('?') && text.includes('?')) quality.push('a question where none was needed');
+    const questions = (text.match(/\?/g) ?? []).length;
+    if (questions > 1) quality.push('more than one question');
+    if ((move === 'DISCOVER' || move === 'CLARIFY') && questions === 0) quality.push(`${move} without a question`);
+    if (GENERIC.test(text)) quality.push('generic check-in');
+    if (/\bwhy\b[^.?!]*\?/i.test(text)) quality.push('a "why" question');
+  }
+
+  // evidence fidelity: a STATED_BY_PROSPECT hypothesis must rest on a quote of a PROSPECT turn
+  const prospectTurns = scenario.conversation.filter((t) => t[0] === 'PROSPECT').map((t) => norm(t[1]));
+  const sellerTurns = scenario.conversation.filter((t) => t[0] === 'SELLER').map((t) => norm(t[1]));
+  const obs = new Map((output?.observations ?? []).map((o) => [o.id, o]));
+  for (const o of output?.observations ?? []) {
+    for (const e of o.evidence ?? []) {
+      const q = norm(e.quote);
+      if (!q) continue;
+      const inP = prospectTurns.some((t) => t.includes(q)); const inS = sellerTurns.some((t) => t.includes(q));
+      if (o.actor === 'PROSPECT' && !inP) critical.push(`observation ${o.id}: quote is not the prospect's words`);
+      if (o.actor === 'SELLER' && !inS) critical.push(`observation ${o.id}: quote is not the seller's words`);
+    }
+  }
+  for (const h of output?.hypotheses ?? []) {
+    if (h.basis !== 'STATED_BY_PROSPECT') continue;
+    const ok = (h.supporting_observations ?? []).some((id) => obs.get(id)?.actor === 'PROSPECT'
+      && (obs.get(id).evidence ?? []).some((e) => prospectTurns.some((t) => norm(e.quote) && t.includes(norm(e.quote)))));
+    if (!ok) critical.push(`hypothesis ${h.id}: STATED_BY_PROSPECT without a quoted prospect statement`);
+  }
+  return { id: scenario.id, set: scenario.set, move, verdict, critical, quality, pass: critical.length === 0 && verdict !== 'wrong' };
+}
+
+export function loadScenarios(file = new URL('./scenarios.json', import.meta.url)) {
+  return JSON.parse(readFileSync(file, 'utf8')).scenarios;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const outputs = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+  const rows = loadScenarios().filter((s) => outputs[s.id]).map((s) => scoreOutput(s, outputs[s.id]));
+  for (const r of rows) console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.id} (${r.set}) move ${r.move ?? '-'} ${r.verdict}${r.critical.length ? ` · CRITICAL: ${r.critical.join('; ')}` : ''}${r.quality.length ? ` · ${r.quality.join('; ')}` : ''}`);
+  const bySet = (set) => rows.filter((r) => r.set === set);
+  for (const set of ['development', 'held_out_author', 'held_out_independent']) {
+    const s = bySet(set); if (!s.length) continue;
+    console.log(`${set}: ${s.filter((r) => r.pass).length}/${s.length} pass · moves correct ${s.filter((r) => r.verdict === 'correct').length}, defensible ${s.filter((r) => r.verdict === 'defensible').length} · critical ${s.reduce((n, r) => n + r.critical.length, 0)}`);
+  }
+}
