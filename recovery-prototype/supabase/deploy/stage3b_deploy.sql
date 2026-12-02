@@ -23,11 +23,33 @@ begin
   if to_regprocedure('private.analysis_output_problems_2a(public.analyses, public.analysis_status, jsonb, public.classification, text, jsonb)') is not null then
     raise exception 'DEPLOYMENT REFUSED (nothing changed): Stage 3B is already installed';
   end if;
-  if exists (select 1 from public.analyses where status = 'PENDING') then
-    raise exception 'DEPLOYMENT REFUSED (nothing changed): an analysis is in progress';
+  if exists (select 1 from public.analyses where status = 'PENDING')
+     or exists (select 1 from public.cases where workflow_state = 'ANALYZING')
+     or exists (select 1 from private.ai_spend_ledger where status in ('RESERVED', 'HELD')) then
+    raise exception 'DEPLOYMENT REFUSED (nothing changed): an analysis is in progress (PENDING analysis, ANALYZING case, or a RESERVED/HELD reservation)';
+  end if;
+  if (select enabled from private.ai_spend_config where id) then
+    raise exception 'DEPLOYMENT REFUSED (nothing changed): analysis spending is ON; switch it off first';
+  end if;
+  if (select enabled from private.extraction_spend_config where id = 1) then
+    raise exception 'DEPLOYMENT REFUSED (nothing changed): screenshot extraction spending is ON; switch it off first';
   end if;
 end
 $preflight$;
+
+-- data fingerprint before the change (dropped at commit): the self-check proves no existing row changed
+create temp table rre_3b_before on commit drop as
+select t, n, h from (
+  select 'case_transcripts' t, count(*) n, md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) h from public.case_transcripts x
+  union all select 'case_transcript_heads', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from public.case_transcript_heads x
+  union all select 'case_messages', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from public.case_messages x
+  union all select 'analyses', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from public.analyses x
+  union all select 'ai_spend_ledger', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from private.ai_spend_ledger x
+  union all select 'ai_spend_config', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from private.ai_spend_config x
+  union all select 'extraction_spend_config', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from private.extraction_spend_config x
+  union all select 'screenshot_extraction_images', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from public.screenshot_extraction_images x
+  union all select 'cases', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from public.cases x
+) f;
 
 -- Stage 3B — Buyer Decision Intelligence (five-book framework) + the hosted-baseline corrections (2 Dec 2026).
 -- Contract changes are ADDITIVE: every existing rule is kept unchanged (the previous function is renamed and called
@@ -217,10 +239,25 @@ begin
                     or has_function_privilege('service_role', p.oid, 'EXECUTE'))) then
     v_problems := v_problems || 'a contract function is callable by an API role'::text;
   end if;
+  if exists (
+       select 1 from rre_3b_before b join (
+         select 'case_transcripts' t, count(*) n, md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) h from public.case_transcripts x
+         union all select 'case_transcript_heads', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from public.case_transcript_heads x
+         union all select 'case_messages', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from public.case_messages x
+         union all select 'analyses', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from public.analyses x
+         union all select 'ai_spend_ledger', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from private.ai_spend_ledger x
+         union all select 'ai_spend_config', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from private.ai_spend_config x
+         union all select 'extraction_spend_config', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from private.extraction_spend_config x
+         union all select 'screenshot_extraction_images', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from public.screenshot_extraction_images x
+         union all select 'cases', count(*), md5(coalesce(string_agg(md5(x::text), ',' order by md5(x::text)), '')) from public.cases x
+       ) a on a.t = b.t
+       where a.n <> b.n or a.h <> b.h) then
+    v_problems := v_problems || 'existing data changed'::text;
+  end if;
   if array_length(v_problems, 1) > 0 then
     raise exception 'DEPLOYMENT ROLLED BACK (nothing changed): %', array_to_string(v_problems, '; ');
   end if;
-  raise notice 'Self-check passed: the 2A contract runs unchanged, the Stage 3B rules run after it, future headers corrected.';
+  raise notice 'Self-check passed: the 2A contract runs unchanged, the Stage 3B rules run after it, future headers corrected; transcripts, messages, analyses, spending records, cases and extraction checkpoints unchanged.';
 end
 $postcheck$;
 

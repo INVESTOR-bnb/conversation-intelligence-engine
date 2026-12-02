@@ -115,7 +115,10 @@ test('Stage 3B deployment file: contains the migration verbatim with its sha256,
   expect(dep).toContain(mig); // regenerated whenever the migration changes
   expect(dep.split(createHash('sha256').update(mig).digest('hex')).length - 1).toBe(2);
   for (const s of ['DEPLOYMENT REFUSED (nothing changed): Stage 3A-1 is not installed', 'DEPLOYMENT REFUSED (nothing changed): Stage 3B is already installed',
-    'DEPLOYMENT REFUSED (nothing changed): an analysis is in progress', 'DEPLOYMENT ROLLED BACK (nothing changed)']) expect(dep).toContain(s);
+    'DEPLOYMENT REFUSED (nothing changed): an analysis is in progress (PENDING analysis, ANALYZING case, or a RESERVED/HELD reservation)',
+    'DEPLOYMENT REFUSED (nothing changed): analysis spending is ON; switch it off first',
+    'DEPLOYMENT REFUSED (nothing changed): screenshot extraction spending is ON; switch it off first',
+    'DEPLOYMENT ROLLED BACK (nothing changed)', "v_problems := v_problems || 'existing data changed'::text"]) expect(dep).toContain(s);
   expect(dep.trimEnd().endsWith('-- END OF DEPLOYMENT FILE — if this line is missing, the copy is incomplete: do not run.')).toBe(true);
   const code = dep.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
   expect(code).not.toMatch(/spend_config\s+set|enabled\s*=\s*true|\b(delete from|truncate|drop table)\b/i);
