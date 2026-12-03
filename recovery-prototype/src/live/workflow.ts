@@ -107,14 +107,8 @@ export function analysisRunMessage(outcome: string, code: string): { tone: 'info
 
 export type ApprovalType = 'UNCHANGED' | 'EDITED' | 'MARKED_RED';
 
-/** What the business is told for each classification, until the founder edits it. Never analysis content. */
-export const CLIENT_TEXT_DEFAULTS: Record<Classification, { deal: string; next: string }> = {
-  GREEN: { deal: 'The prospect is worth one follow-up.', next: 'Send the message below once, then record here what happens.' },
-  YELLOW: { deal: 'The prospect may still be interested, but it is not clear.', next: 'Send the message below once, then record here what happens.' },
-  RED: { deal: 'Further contact with this prospect is not recommended.', next: 'Do not contact this prospect again about this enquiry.' },
-};
-
-export const DECISION_LIMITS = { message: 2000, deal: 500, next: 300 } as const;
+/** The message limit (the database allows 2000). The situation and the instruction are no longer written by the founder. */
+export const DECISION_LIMITS = { message: 2000 } as const;
 
 const PENDING = ' Nothing is released until you approve, so you can also leave the case pending.';
 export const DECISION_NOTICES = {
@@ -150,7 +144,7 @@ export function decisionStart(state: AnalysisState, row: AnalysisRow | null, out
  * ones (businesses.time_zone; the database records the zone with the approval). Empty strings mean "not set".
  */
 export interface Decision {
-  classification: Classification | null; message: string; deal: string; next: string;
+  classification: Classification | null; message: string;
   sendDate?: string; sendTime?: string; condition?: string;
 }
 
@@ -223,12 +217,8 @@ export function validateDecision(d: Decision, restricted: boolean, opts: { timin
     if (len(d.message) < 1) e.message = 'Write the message the business will send.';
     else if (len(d.message) > DECISION_LIMITS.message) e.message = `Use at most ${DECISION_LIMITS.message} characters.`;
   }
-  if (len(d.deal) < 1 || len(d.deal) > DECISION_LIMITS.deal) e.deal = `Write 1–${DECISION_LIMITS.deal} characters.`;
-  if (len(d.next) < 1 || len(d.next) > DECISION_LIMITS.next) e.next = `Write 1–${DECISION_LIMITS.next} characters.`;
   const slot = 'Replace the [SELLER: …] placeholder with the confirmed fact before approving.';
   if (d.classification !== 'RED' && SELLER_SLOT.test(d.message) && !e.message) e.message = slot;
-  if (SELLER_SLOT.test(d.deal) && !e.deal) e.deal = slot;
-  if (SELLER_SLOT.test(d.next) && !e.next) e.next = slot;
   return e;
 }
 

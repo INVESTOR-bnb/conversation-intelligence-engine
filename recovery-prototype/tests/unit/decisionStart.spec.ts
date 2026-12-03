@@ -57,12 +57,10 @@ test('pending human review: a VERIFY FIRST draft starts YELLOW, empty message, w
   expect(start(reviewedOutput(MID, 'UPHOLD'), { ai_classification: 'YELLOW', ai_proposed_message: MSG })).toEqual({ classification: 'YELLOW', message: MSG, notice: null });
 });
 
-test('unresolved [SELLER: …] placeholders cannot be approved from the form (message, situation or next step); RED carries no message', () => {
-  const d = (over: Record<string, string | null>) => validateDecision({ classification: 'YELLOW', message: 'Hello.', deal: 'Synthetic deal.', next: 'Send it once.', ...over } as never, false);
+test('unresolved [SELLER: …] placeholders cannot be approved from the form (message; Stage 3D: no situation or instruction field); RED carries no message', () => {
+  const d = (over: Record<string, string | null>) => validateDecision({ classification: 'YELLOW', message: 'Hello.', ...over } as never, false);
   expect(d({ message: 'The bus is at [SELLER: inspection address].' }).message).toContain('[SELLER: …]');
   expect(d({ message: 'At [ seller : address ].' }).message).toContain('[SELLER: …]');
-  expect(d({ deal: 'Confirm [SELLER: price] first.' }).deal).toContain('[SELLER: …]');
-  expect(d({ next: 'Send [SELLER: day].' }).next).toContain('[SELLER: …]');
   expect(d({ message: 'The bus is at 12 Synthetic Road.' })).toEqual({});
   expect(d({ classification: 'RED', message: '' })).toEqual({});
 });

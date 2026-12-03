@@ -7,7 +7,7 @@ import { toClientView } from '../../src/domain/clientView';
 import { adminApprove, adminRequestReanalysis, adminRunMockAnalysis } from '../../src/domain/transitions';
 
 const ALLOWED_KEYS = [
-  'id', 'reference', 'productService', 'status', 'classification', 'dealSituation', 'nextAction',
+  'id', 'reference', 'productService', 'status', 'classification', 'nextAction',
   'approvedMessage', 'recoveryAttempts', 'lastSentMessage', 'responsesAdded', 'history', 'won', 'closedAt', 'updatedAt',
 ].sort();
 
@@ -41,7 +41,8 @@ test('no private analysis content, notes or AI proposals leak into any projectio
 test('a case under review shows no classification, situation or message', () => {
   const v = toClientView(caseById(createSeedData(), 'case-001'));
   expect(v.status).toBe('UNDER_REVIEW');
-  expect([v.classification, v.dealSituation, v.nextAction, v.approvedMessage]).toEqual([null, null, null, null]);
+  expect([v.classification, v.nextAction, v.approvedMessage]).toEqual([null, null, null]);
+  expect(v).not.toHaveProperty('dealSituation');
 });
 
 test('client receives the admin-edited message, never the mock AI original', () => {

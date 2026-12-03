@@ -98,11 +98,7 @@ function Recommendation({ view }: { view: ClientCaseView }) {
   return (
     <>
       <section className={`card ${isRed ? 'card-stop' : ''}`}>
-        <h2 className="card-title">Deal Situation</h2>
-        <p>{view.dealSituation}</p>
-      </section>
-      <section className="card">
-        <h2 className="card-title">What To Do Next</h2>
+        <h2 className="card-title">What To Do</h2>
         <p className="strong">{view.nextAction}</p>
         {isRed && (
           <p className="muted">

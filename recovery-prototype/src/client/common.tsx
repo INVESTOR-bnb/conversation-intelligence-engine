@@ -1,12 +1,14 @@
-import { ClassificationBadge, StatusPill } from '../components/ui';
+import { StatusPill } from '../components/ui';
 import type { ClientCaseView } from '../domain/clientView';
 
-export function ClientStatus({ view, size = 'md' }: { view: ClientCaseView; size?: 'md' | 'lg' }) {
+export function ClientStatus({ view }: { view: ClientCaseView; size?: 'md' | 'lg' }) {
   switch (view.status) {
     case 'UNDER_REVIEW':
       return <StatusPill tone="review">Under Review</StatusPill>;
     case 'ACTION_REQUIRED':
-      return view.classification ? <ClassificationBadge value={view.classification} size={size} /> : <StatusPill tone="review">Under Review</StatusPill>;
+      // Stage 3D: no GREEN/YELLOW badge for the business; RED is shown only as the do-not-contact instruction
+      if (!view.classification) return <StatusPill tone="review">Under Review</StatusPill>;
+      return view.classification === 'RED' ? <StatusPill tone="closed">Do Not Contact</StatusPill> : <StatusPill tone="info">Action Required</StatusPill>;
     case 'WAITING':
       return <StatusPill tone="waiting">Waiting for Prospect</StatusPill>;
     case 'WON':

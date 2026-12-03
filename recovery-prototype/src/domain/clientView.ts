@@ -5,6 +5,7 @@
 // admin notes, mock AI proposals, AI/admin disagreements) can never leak into the
 // client interface by accident.
 
+import { businessInstruction } from './businessInstruction';
 import { isInReview } from './labels';
 import type { Classification, RecoveryCase, TerminalState, WonDetails } from './types';
 
@@ -15,9 +16,10 @@ export interface ClientCaseView {
   reference: string;
   productService: string;
   status: ClientStatus;
-  /** Present only after admin approval and only while the recommendation is current. */
+  /** Present only after admin approval and only while the recommendation is current. Drives the screens' logic (RED = STOP);
+   *  the business screen shows no GREEN/YELLOW badge. */
   classification: Classification | null;
-  dealSituation: string | null;
+  /** Stage 3D: the deterministic instruction (businessInstruction), never stored free text and never a situation summary. */
   nextAction: string | null;
   /** Admin-approved message only. Never the mock AI proposal. Null for RED. */
   approvedMessage: string | null;
@@ -48,8 +50,7 @@ export function toClientView(c: RecoveryCase): ClientCaseView {
     productService: c.productService,
     status,
     classification: showRecommendation ? latest.classification : null,
-    dealSituation: showRecommendation ? latest.dealSituation : null,
-    nextAction: showRecommendation ? latest.nextAction : null,
+    nextAction: showRecommendation ? businessInstruction({ classification: latest.classification }) : null,
     approvedMessage: showRecommendation && latest.classification !== 'RED' ? latest.adminApprovedMessage : null,
     recoveryAttempts: c.sentRecords.length,
     lastSentMessage: lastSent ? lastSent.actualSentMessage : null,

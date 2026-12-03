@@ -128,7 +128,7 @@ test('founder: earlier contracts and a rejected WAIT have no WAIT draft; an earl
 });
 
 test('founder: the decision needs a date or condition for a WAIT; no past date; a time needs a date; RED carries no timing', () => {
-  const base = { classification: 'YELLOW' as const, message: 'm', deal: 'd', next: 'n' };
+  const base = { classification: 'YELLOW' as const, message: 'm' };
   const opts = { timingRequired: true, today: '2026-12-08' };
   expect(validateDecision({ ...base }, false, opts).sendDate).toMatch(/This recommendation waits/);
   expect(validateDecision({ ...base, sendDate: '2026-12-11' }, false, opts)).toEqual({});

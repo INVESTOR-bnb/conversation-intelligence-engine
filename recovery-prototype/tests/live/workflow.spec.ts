@@ -57,12 +57,17 @@ test('V0 loop: run analysis → approve (edited) → business sends → prospect
   const decision = page.getByTestId('founder-decision');
   await expect(decision.getByLabel('Message the business will send')).toHaveValue(MSG);
   await decision.getByLabel('Message the business will send').fill('Hello again — would Saturday at 10 suit you to see the car?');
-  await decision.getByLabel('Situation (shown to the business)').fill('The prospect asked for a viewing that was never confirmed.');
+  // Stage 3D: no editable situation or instruction; the instruction is generated from the approved action and timing
+  await expect(decision.getByLabel(/Situation/)).toHaveCount(0);
+  await expect(decision.getByLabel(/Next step/)).toHaveCount(0);
   await decision.getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByTestId('decision-preview')).toContainText('Hello again — would Saturday at 10 suit you to see the car?');
+  await expect(page.getByTestId('decision-preview-instruction')).toHaveText('What to do: Send the recommended message only if the prospect has not already responded.');
+  await expect(page.getByTestId('decision-preview')).not.toContainText(/Situation|YELLOW|Needs Clarification/);
   await page.getByRole('button', { name: 'Release' }).click();
   await expect(page.getByTestId('released')).toContainText('Hello again');
-  expect(mock.recommendations.get(CASE)).toMatchObject({ classification: 'YELLOW', approval_type: 'EDITED', approved_message: 'Hello again — would Saturday at 10 suit you to see the car?' });
+  expect(mock.recommendations.get(CASE)).toMatchObject({ classification: 'YELLOW', approval_type: 'EDITED', approved_message: 'Hello again — would Saturday at 10 suit you to see the car?',
+    deal_situation: 'Recommendation approved by the founder.', next_action: 'Send the recommended message only if the prospect has not already responded.' });
   expect(caseState()).toBe('CLIENT_ACTION_REQUIRED');
   await noHorizontalScroll(page);
   await signOut(page);
@@ -72,8 +77,8 @@ test('V0 loop: run analysis → approve (edited) → business sends → prospect
   await page.getByTestId('client-cases').getByRole('button', { name: 'Open' }).first().click();
   await page.waitForURL(`**/app/client/case/${CASE}`);
   const rec = page.getByTestId('client-recommendation');
-  await expect(rec).toContainText('YELLOW');
-  await expect(rec).toContainText('The prospect asked for a viewing that was never confirmed.');
+  await expect(page.getByTestId('client-instruction')).toHaveText('What to do: Send the recommended message only if the prospect has not already responded.');
+  await expect(rec).not.toContainText(/YELLOW|Needs Clarification|Situation|Recommendation approved by the founder/);
   await expect(page.getByTestId('approved-message')).toHaveText('Hello again — would Saturday at 10 suit you to see the car?');
   await expect(page.getByRole('link', { name: 'Open in WhatsApp' })).toHaveAttribute('href', /^https:\/\/wa\.me\/\?text=Hello%20again/);
   const body = await page.locator('body').innerText();
@@ -153,7 +158,10 @@ test('a restricted case: only RED is possible; the business gets no message and 
   await signOut(page);
   await login(page, 'client');
   await page.goto(`/app/client/case/${CASE}`);
-  await expect(page.getByTestId('client-recommendation')).toContainText('Further contact with this prospect is not recommended.');
+  // STOP: only the do-not-contact instruction, no message, no RED badge or situation summary
+  await expect(page.getByTestId('client-instruction')).toHaveText('What to do: Do not contact this prospect.');
+  await expect(page.getByTestId('client-recommendation')).not.toContainText(/Do Not Follow Up|Situation|not recommended/);
+  expect(mock.recommendations.get(CASE)).toMatchObject({ next_action: 'Do not contact this prospect.', deal_situation: 'Recommendation approved by the founder.' });
   await expect(page.getByTestId('approved-message')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'I sent it' })).toHaveCount(0);
 });
@@ -347,12 +355,13 @@ test('a rejected draft is not a rejected prospect: YELLOW pre-selected, empty me
   await expect(decision.getByRole('radio', { name: /YELLOW/ })).toBeChecked();
   await expect(decision.getByTestId('decision-verify-notice')).toContainText('rejected the draft message, not the prospect');
   await expect(decision.getByLabel('Message the business will send')).toHaveValue('');
-  await expect(decision.getByLabel('Next step (shown to the business)')).not.toHaveValue(/Do not contact/);
+  await expect(decision).not.toContainText(/Do not contact/);
   await decision.getByRole('button', { name: 'Approve' }).click();
   await expect(decision.getByText('Write the message the business will send.')).toBeVisible(); // never sends an empty YELLOW
   expect(mock.recommendations.get(CASE)).toBeUndefined(); // nothing released: the case stays pending
   await decision.getByRole('radio', { name: /RED/ }).check(); // RED remains a deliberate choice
-  await expect(decision.getByLabel('Next step (shown to the business)')).toHaveValue(/Do not contact/);
+  await decision.getByRole('button', { name: 'Mark RED' }).click();
+  await expect(page.getByTestId('decision-preview-instruction')).toHaveText('What to do: Do not contact this prospect.');
 });
 
 test('a previously stored rejected analysis (old "No contact" wording) opens YELLOW with the new wording; no new analysis needed', async ({ page }) => {
@@ -506,7 +515,8 @@ test('3D WAIT: the founder reviews the prepared message AND its timing; the busi
   await expect(page.getByTestId('decision-preview-timing')).toContainText('only if the prospect has not replied');
   await page.getByRole('button', { name: 'Release' }).click();
   await expect(page.getByTestId('released')).toContainText(WAIT_MSG);
-  expect(mock.recommendations.get(CASE)).toMatchObject({ approved_message: WAIT_MSG, send_date: '2099-12-15', send_time: '10:00', send_condition: null, send_time_zone: 'Africa/Lagos' });
+  expect(mock.recommendations.get(CASE)).toMatchObject({ approved_message: WAIT_MSG, send_date: '2099-12-15', send_time: '10:00', send_condition: null, send_time_zone: 'Africa/Lagos',
+    next_action: 'Send the recommended message at the approved time or when the approved condition occurs, only if the prospect has not already responded.' });
   await signOut(page);
 
   await login(page, 'client');
@@ -514,7 +524,11 @@ test('3D WAIT: the founder reviews the prepared message AND its timing; the busi
   await expect(page.getByTestId('approved-message')).toHaveText(WAIT_MSG);
   await expect(page.getByTestId('approved-timing')).toContainText('On Tuesday, 15 December 2099 at 10:00 (Africa/Lagos)');
   await expect(page.getByTestId('approved-timing')).toContainText('Send this only if the prospect has not replied by then');
+  await expect(page.getByTestId('client-instruction')).toHaveText('What to do: Send the recommended message at the approved time or when the approved condition occurs, only if the prospect has not already responded.');
+  await expect(page.getByTestId('client-recommendation')).not.toContainText(/GREEN|YELLOW|Worth Following Up|Needs Clarification|Situation/);
   await expect(page.getByRole('button', { name: 'Copy' }).first()).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open in WhatsApp' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'I sent it' })).toBeVisible();
   const body = await page.locator('body').innerText();
   for (const secret of ['SECRET-BASIS', 'BUYER SIGNAL', 'DECISION HYPOTHESIS', 'Is the Camry available?', 'timing', 'Hypothes', 'review']) {
     expect(body, `the business must not see: ${secret}`).not.toContain(secret);
@@ -548,6 +562,8 @@ test('3D WAIT with FOUNDER_CONFIRM timing: no date is pre-filled; the founder ch
   await page.goto(`/app/client/case/${CASE}`);
   await expect(page.getByTestId('approved-timing')).toContainText('When: after the prospect is back from Port Harcourt');
   await expect(page.getByTestId('approved-timing')).not.toContainText(/20\d\d/);
+  await expect(page.getByTestId('client-instruction')).toHaveText('What to do: Send the recommended message at the approved time or when the approved condition occurs, only if the prospect has not already responded.');
+  expect(mock.recommendations.get(CASE)).toMatchObject({ next_action: 'Send the recommended message at the approved time or when the approved condition occurs, only if the prospect has not already responded.' });
 });
 
 test('3D: an immediate (non-WAIT) recommendation is unchanged — no timing is required and the business sees no sending time', async ({ page }) => {
@@ -565,4 +581,19 @@ test('3D: an immediate (non-WAIT) recommendation is unchanged — no timing is r
   await page.goto(`/app/client/case/${CASE}`);
   await expect(page.getByTestId('approved-message')).toBeVisible();
   await expect(page.getByTestId('approved-timing')).toHaveCount(0);
+  await expect(page.getByTestId('client-instruction')).toHaveText('What to do: Send the recommended message only if the prospect has not already responded.');
+});
+
+test('3D historical compatibility: a recommendation released before this change (legacy free-text situation and next step, GREEN) shows neither text nor the badge; the instruction is derived', async ({ page }) => {
+  awaitingReview();
+  mock.cases.find((x) => x.id === CASE)!.workflow_state = 'CLIENT_ACTION_REQUIRED';
+  mock.recommendations.set(CASE, { classification: 'GREEN', deal_situation: 'LEGACY-SITUATION: the prospect seemed keen on the price.', next_action: 'LEGACY-NEXT: push for Saturday.',
+    approved_message: MSG, published_at: '2026-10-12T10:00:00Z', approval_type: 'UNCHANGED' });
+  await login(page, 'client');
+  await page.goto(`/app/client/case/${CASE}`);
+  await expect(page.getByTestId('approved-message')).toHaveText(MSG);
+  await expect(page.getByTestId('client-instruction')).toHaveText('What to do: Send the recommended message only if the prospect has not already responded.');
+  const body = await page.locator('body').innerText();
+  for (const hidden of ['LEGACY-SITUATION', 'LEGACY-NEXT', 'GREEN', 'Worth Following Up', 'Situation']) expect(body, `the business must not see: ${hidden}`).not.toContain(hidden);
+  await expect(page.getByRole('button', { name: 'Copy' }).first()).toBeVisible();
 });

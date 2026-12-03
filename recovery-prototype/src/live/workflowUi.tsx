@@ -7,11 +7,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Card, ClassificationBadge, ConfirmBox, CopyButton, EmptyState, ErrorBanner, Field, formatDate, formatMoney, Notice, ScreenHeader } from '../components/ui';
 import type { Classification } from '../domain/types';
 import { analysisState, parseAnalysisOutput, type AnalysisRow, type AnalysisState, type RestrictionRow } from './analysis';
+import { businessInstruction, NEUTRAL_DEAL_SITUATION } from '../domain/businessInstruction';
 import { useAuth } from './auth';
 import { clientStatusLabel } from './cases';
 import { navigate } from './router';
 import {
-  actionErrorMessage, analysisRunMessage, SCREENSHOT_TEXT, approvalType, canRunAnalysis, CLIENT_TEXT_DEFAULTS, DECISION_LIMITS, decisionStart, JOB_ACTIVE, jobStatusText, latestJob, OUTCOME_LABELS, OUTCOME_STATES,
+  actionErrorMessage, analysisRunMessage, SCREENSHOT_TEXT, approvalType, canRunAnalysis, DECISION_LIMITS, decisionStart, JOB_ACTIVE, jobStatusText, latestJob, OUTCOME_LABELS, OUTCOME_STATES,
   SEND_ONLY_IF_NO_REPLY, SPEND_GATE_TEXT, spendGate, TIMING_LIMITS, timingStart, timingText, validateDecision, validateOutcome, whatsappLink, type AnalysisJob, type TimingStart, type Decision, type DecisionErrors, type OutcomeErrors, type OutcomeInput, type OutcomeState, type SpendGate,
 } from './workflow';
 
@@ -221,7 +222,7 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
       // Stage 3D: a WAIT's proposed sending time (founder reviews and approves it with the message)
       const timing = timingStart(start.classification === 'RED' ? null : output, today());
       setData({ latest, state, restrictions, verifyNotice: start.notice, draft: start.message || null, timing });
-      setForm({ classification: start.classification, message: start.message, deal: CLIENT_TEXT_DEFAULTS[start.classification].deal, next: CLIENT_TEXT_DEFAULTS[start.classification].next,
+      setForm({ classification: start.classification, message: start.message,
         sendDate: timing.sendDate, sendTime: timing.sendTime, condition: timing.condition });
     })();
     return () => { active = false; };
@@ -232,7 +233,7 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
   const decidable = data.latest && (data.state === 'READY' || data.state === 'INSUFFICIENT');
   const restricted = data.restrictions.some((x) => x.status === 'ACTIVE');
 
-  const setCls = (c: Classification) => setForm((f) => f && ({ ...f, classification: c, deal: CLIENT_TEXT_DEFAULTS[c].deal, next: CLIENT_TEXT_DEFAULTS[c].next,
+  const setCls = (c: Classification) => setForm((f) => f && ({ ...f, classification: c,
     message: c === 'RED' ? '' : f.message || (data.draft ?? '') }));
 
   const review = () => {
@@ -249,7 +250,10 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
     const red = form.classification === 'RED';
     const { error: err } = await supabase.rpc('founder_approve', {
       p_case_id: caseId, p_analysis_id: data.latest.id, p_expected_evidence_version: evidenceVersion,
-      p_classification: form.classification, p_deal_situation: form.deal.trim(), p_next_action: form.next.trim(), p_approved_message: message,
+      // Stage 3D: the legacy mandatory texts get a fixed neutral situation and the deterministic instruction (never analysis)
+      p_classification: form.classification, p_deal_situation: NEUTRAL_DEAL_SITUATION,
+      p_next_action: businessInstruction({ classification: form.classification, send_date: form.sendDate, send_condition: form.condition }),
+      p_approved_message: message,
       p_approval_type: approvalType(form.classification, message, data.latest.ai_classification, data.latest.ai_proposed_message),
       // Stage 3D: the approved sending time (business time zone); RED carries none
       p_send_date: red ? null : form.sendDate?.trim() || null, p_send_time: red ? null : form.sendTime?.trim() || null,
@@ -280,7 +284,7 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
           </>
         ) : (
           <>
-            <p className="muted small">Only what you approve here reaches the business: the classification, the two short texts and the message. Never the analysis.</p>
+            <p className="muted small">The business sees only the approved message, its sending time and a fixed instruction generated from your decision. Never the analysis. The classification is for your decision; the business screen does not show GREEN or YELLOW.</p>
             <fieldset className="field">
               <legend className="field-label">Classification</legend>
               <div className="btn-row" role="radiogroup" aria-label="Classification">
@@ -329,12 +333,6 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
                 </Field>
               </fieldset>
             )}
-            <Field label="Situation (shown to the business)" error={errors.deal}>
-              {(id, d) => <textarea id={id} aria-describedby={d} rows={2} value={form.deal} onChange={(e) => setForm({ ...form, deal: e.target.value })} />}
-            </Field>
-            <Field label="Next step (shown to the business)" error={errors.next}>
-              {(id, d) => <textarea id={id} aria-describedby={d} rows={2} value={form.next} onChange={(e) => setForm({ ...form, next: e.target.value })} />}
-            </Field>
             {!confirming && (
               <div className="btn-row">
                 <Button disabled={busy} onClick={review}>{form.classification === 'RED' ? 'Mark RED' : 'Approve'}</Button>
@@ -346,9 +344,7 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
                 body={(
                   <div data-testid="decision-preview">
                     <p className="muted small">The business will see exactly this:</p>
-                    <ClassificationBadge value={form.classification} />
-                    <p><strong>Situation:</strong> {form.deal.trim()}</p>
-                    <p><strong>Next step:</strong> {form.next.trim()}</p>
+                    <p data-testid="decision-preview-instruction"><strong>What to do:</strong> {businessInstruction({ classification: form.classification, send_date: form.sendDate, send_condition: form.condition })}</p>
                     {form.classification !== 'RED' && <pre className="message-card">{form.message.trim()}</pre>}
                     {form.classification !== 'RED' && timingText({ send_date: form.sendDate, send_time: form.sendTime, send_condition: form.condition?.trim() }) && (
                       <p data-testid="decision-preview-timing"><strong>Send:</strong> {timingText({ send_date: form.sendDate, send_time: form.sendTime, send_condition: form.condition?.trim() })}. {SEND_ONLY_IF_NO_REPLY}</p>
@@ -517,9 +513,9 @@ export function ClientCasePage({ caseId }: { caseId: string }) {
           {row.status === 'ACTION_REQUIRED' && row.classification && (
             <Card title="Our recommendation">
               <div data-testid="client-recommendation">
-                <ClassificationBadge value={row.classification} />
-                <p><strong>Situation:</strong> {row.deal_situation}</p>
-                <p><strong>Next step:</strong> {row.next_action}</p>
+                {/* Stage 3D: no situation summary and no GREEN/YELLOW badge; the instruction is derived from the approved
+                    action and timing (the stored legacy texts are not rendered, so earlier free-text never reappears) */}
+                <p data-testid="client-instruction" className={row.classification === 'RED' ? 'strong' : undefined}><strong>What to do:</strong> {businessInstruction(row)}</p>
                 {row.approved_message && timingText(row) && (
                   <div data-testid="approved-timing">
                     <p><strong>When to send:</strong> {timingText(row)}</p>

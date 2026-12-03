@@ -2,29 +2,15 @@
 
 import { useState } from 'react';
 import { Button, Card, ClassificationBadge, ConfirmBox, ErrorBanner, Field, Notice } from '../components/ui';
+import { businessInstruction, NEUTRAL_DEAL_SITUATION } from '../domain/businessInstruction';
 import { CLASSIFICATION_LABEL } from '../domain/labels';
 import { adminApprove, adminRequestReanalysis, recordOutcome, type ApprovalInput } from '../domain/transitions';
 import type { Classification, RecoveryCase } from '../domain/types';
 import { useStore } from '../state/store';
 
-/** Standard client-facing wording per classification (from the Stage-1 spec). */
-export const CLIENT_COPY: Record<Classification, { situation: string; next: string }> = {
-  GREEN: {
-    situation: 'This prospect previously showed meaningful buying interest and another conversation is justified.',
-    next: 'Send the approved message below.',
-  },
-  YELLOW: {
-    situation: "There isn't enough information yet to determine whether this opportunity is still active.",
-    next: "Send this short message to clarify the prospect's current position.",
-  },
-  RED: {
-    situation: 'This prospect is not currently recommended for further recovery attempts.',
-    next: 'No further contact is recommended.',
-  },
-};
-
-const STANDARD_SITUATIONS = Object.values(CLIENT_COPY).map((c) => c.situation);
-const STANDARD_NEXT = Object.values(CLIENT_COPY).map((c) => c.next);
+/** Stage 3D: the client-facing texts are no longer written here. The legacy mandatory fields get a fixed neutral
+ *  situation and the deterministic instruction (businessInstruction), never analysis content. */
+const clientTexts = (k: Classification) => ({ dealSituation: NEUTRAL_DEAL_SITUATION, nextAction: businessInstruction({ classification: k }) });
 
 type Pending = null | 'red' | 'pause';
 
@@ -32,8 +18,6 @@ export function AdminDecision({ c, onDone }: { c: RecoveryCase; onDone: (msg: st
   const { apply } = useStore();
   const a = c.analysis!;
   const [classification, setClassification] = useState<Classification>(a.classification);
-  const [situation, setSituation] = useState(a.proposedDealSituation);
-  const [nextAction, setNextAction] = useState(a.proposedNextAction);
   const [message, setMessage] = useState(a.mockAiProposedMessage ?? '');
   const [notes, setNotes] = useState(c.adminNotes);
   const [pending, setPending] = useState<Pending>(null);
@@ -41,17 +25,10 @@ export function AdminDecision({ c, onDone }: { c: RecoveryCase; onDone: (msg: st
 
   const isRed = classification === 'RED';
   const messageEdited = !isRed && message.trim() !== (a.mockAiProposedMessage ?? '').trim();
-  const edited =
-    classification !== a.classification ||
-    situation.trim() !== a.proposedDealSituation.trim() ||
-    nextAction.trim() !== a.proposedNextAction.trim() ||
-    messageEdited;
+  const edited = classification !== a.classification || messageEdited;
   const canApproveUnchanged = !edited && (a.classification === 'RED' || !!a.mockAiProposedMessage);
 
   const changeClassification = (next: Classification) => {
-    // Swap in standard wording only where the admin hasn't written their own.
-    if (situation === a.proposedDealSituation || STANDARD_SITUATIONS.includes(situation)) setSituation(CLIENT_COPY[next].situation);
-    if (nextAction === a.proposedNextAction || STANDARD_NEXT.includes(nextAction)) setNextAction(CLIENT_COPY[next].next);
     setClassification(next);
     setError(null);
   };
@@ -64,15 +41,14 @@ export function AdminDecision({ c, onDone }: { c: RecoveryCase; onDone: (msg: st
 
   const approveUnchanged = () =>
     approve(
-      { approvalType: 'UNCHANGED', classification: a.classification, dealSituation: a.proposedDealSituation, nextAction: a.proposedNextAction, approvedMessage: a.mockAiProposedMessage, adminNotes: notes },
+      { approvalType: 'UNCHANGED', classification: a.classification, ...clientTexts(a.classification), approvedMessage: a.mockAiProposedMessage, adminNotes: notes },
       'Approved unchanged. The client now sees the recommendation.',
     );
 
   const editAndApprove = () => {
-    if (!situation.trim() || !nextAction.trim()) return setError('Client Deal Situation and Next Action are required.');
     if (!isRed && !message.trim()) return setError('Write the approved message, or select RED if no message should be sent.');
     approve(
-      { approvalType: 'EDITED', classification, dealSituation: situation, nextAction, approvedMessage: isRed ? null : message, adminNotes: notes },
+      { approvalType: 'EDITED', classification, ...clientTexts(classification), approvedMessage: isRed ? null : message, adminNotes: notes },
       'Edited recommendation approved. The client sees your version only.',
     );
   };
@@ -82,8 +58,7 @@ export function AdminDecision({ c, onDone }: { c: RecoveryCase; onDone: (msg: st
       {
         approvalType: 'MARKED_RED',
         classification: 'RED',
-        dealSituation: isRed ? situation : CLIENT_COPY.RED.situation,
-        nextAction: isRed ? nextAction : CLIENT_COPY.RED.next,
+        ...clientTexts('RED'),
         approvedMessage: null,
         adminNotes: notes,
       },
@@ -118,12 +93,7 @@ export function AdminDecision({ c, onDone }: { c: RecoveryCase; onDone: (msg: st
         </div>
       </fieldset>
 
-      <Field label="Client Deal Situation" hint="Client-visible. Keep it short and free of private analysis.">
-        {(id, d) => <textarea id={id} aria-describedby={d} rows={3} value={situation} onChange={(e) => setSituation(e.target.value)} />}
-      </Field>
-      <Field label="Next Action" hint="Client-visible.">
-        {(id, d) => <textarea id={id} aria-describedby={d} rows={2} value={nextAction} onChange={(e) => setNextAction(e.target.value)} />}
-      </Field>
+      <p className="muted small" data-testid="admin-client-instruction">The client sees: {businessInstruction({ classification })}</p>
 
       {isRed ? (
         <Notice tone="info">RED selected: the client will not receive a recovery message and will not see “I Sent It”.</Notice>

@@ -221,11 +221,14 @@ test('T3 approval gate: client sees only the admin-edited message', async () => 
   expect(body).not.toContain('PRIVATE-NOTE-XYZ');
 });
 
-test('T4 GREEN result with working Copy Message', async () => {
-  await expectText('GREEN');
-  await expectText('Worth Following Up');
-  await expectText('Deal Situation');
-  await expectText('What To Do Next');
+test('T4 GREEN result with working Copy Message (Stage 3D: no badge, no situation summary, deterministic instruction)', async () => {
+  await expectText('Action Required');
+  await expectNoText('GREEN');
+  await expectNoText('Worth Following Up');
+  await expectNoText('Deal Situation');
+  await expectNoText('previously showed meaningful buying interest');
+  await expectText('What To Do');
+  await expectText('Send the recommended message only if the prospect has not already responded.');
   await expectText('Recommended Message');
   await page.getByRole('button', { name: 'Copy Message' }).click();
   await expectText('Copied');
@@ -288,10 +291,10 @@ test('T6 response loop: typed response returns to review, next action reaches cl
 test('T7 YELLOW result shows clarification without unsupported objections', async () => {
   await asClient('Fineez Designs Academy');
   await page.goto('./#/client/case/case-002');
-  await expectText('YELLOW');
-  await expectText('Needs Clarification');
-  await expectText("There isn't enough information yet");
-  await expectText('Send this short message to clarify');
+  await expectNoText('YELLOW');
+  await expectNoText('Needs Clarification');
+  await expectNoText("There isn't enough information yet");
+  await expectText('Send the recommended message only if the prospect has not already responded.');
   const body = (await mainText()).toLowerCase();
   for (const bad of ['afford', 'price objection', 'too expensive', 'overload']) expect(body).not.toContain(bad);
 });
@@ -299,9 +302,9 @@ test('T7 YELLOW result shows clarification without unsupported objections', asyn
 test('T8 RED result has no message and no I Sent It (seeded and admin Mark Red)', async () => {
   await asClient('Pasom Autos');
   await page.goto('./#/client/case/case-003');
-  await expectText('RED');
-  await expectText('Do Not Follow Up');
-  await expectText('No further contact is recommended.');
+  await expectText('Do Not Contact');
+  await expectText('Do not contact this prospect.');
+  await expectNoText('not currently recommended for further recovery');
   await expect(page.getByRole('button', { name: 'I Sent It' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Copy Message' })).toHaveCount(0);
   await expect(page.locator('.message-card')).toHaveCount(0);
@@ -313,7 +316,7 @@ test('T8 RED result has no message and no I Sent It (seeded and admin Mark Red)'
   await expectText('Marked RED');
   await asClient('Pasom Autos');
   await page.goto('./' + newCaseHash);
-  await expectText('Do Not Follow Up');
+  await expectText('Do not contact this prospect.');
   await expect(page.getByRole('button', { name: 'I Sent It' })).toHaveCount(0);
 });
 
