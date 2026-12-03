@@ -237,3 +237,153 @@ select a.version, a.status, a.ai_classification, a.ai_proposed_message, a.output
 from public.analyses a join public.cases c on c.id = a.case_id
 where c.reference = 'HOSTED-P1-P4-001' order by a.version desc limit 1;
 ```
+
+## V3 controlled analysis (3 Dec 2026): R2 applied (UNVERIFIED UPPER BOUND, USD 0.4407; committed USD 1.5873)
+Block A (V3) limits the founder to ONE new paid reservation in 24 h (existing limit column); Block B restores 10.
+Rehearsed: a second paid analysis of another case is refused (RATE_LIMITED).
+
+### N
+```sql
+-- N (read-only): the v2 reconciliation is recorded as an UNVERIFIED UPPER BOUND, in the ledger and the audit trail
+select l.status, l.settled_by, l.actual_usd, l.reconciliation_note,
+  (select al.details ->> 'note' from public.audit_log al where al.action = 'AI_SPEND_RECONCILED'
+     and al.details ->> 'analysis_id' = l.analysis_id::text order by al.at desc limit 1) as audit_note
+from private.ai_spend_ledger l join public.analyses a on a.id = l.analysis_id join public.cases c on c.id = a.case_id
+where c.reference = 'HOSTED-P1-P4-001' and a.version = 2;
+```
+
+### A2
+```sql
+-- BLOCK A (Stage 3C, V3): enable exactly ONE new paid reservation for the controlled analysis of HOSTED-P1-P4-001
+-- (kimi-k3, USD 1 per-analysis cap, USD 3 cumulative stop). The existing founder rate limit is set to "one more reservation
+-- in 24 hours", so a second paid analysis — of any case, including a reviewer-only retry — is refused by the database.
+-- Refuses and changes nothing unless every check holds. Block B restores the limit to 10.
+do $rre$
+declare
+  v_cfg private.ai_spend_config;
+  v_price private.ai_model_prices;
+  v_case public.cases;
+  v_v2 public.analyses;
+  v_v2_actual numeric;
+  v_n integer;
+  v_committed numeric;
+  v_stop numeric;
+  v_budget numeric;
+  v_used integer;
+  v_other integer;
+begin
+  if to_regprocedure('private.bdi_output_problems(public.analyses, public.analysis_status, jsonb)') is null then
+    raise exception 'RRE_ACTIVATE: Stage 3B is not installed';
+  end if;
+  if to_regclass('private.analysis_jobs') is null then raise exception 'RRE_ACTIVATE: Stage 3C is not installed'; end if;
+  if not exists (select 1 from private.analysis_worker_config where id and kick_enabled
+                   and worker_url = 'https://aqwdwswpmbnzmkvyuqil.supabase.co/functions/v1/analysis-worker')
+     or not exists (select 1 from cron.job where jobname = 'rre-analysis-tick' and active) then
+    raise exception 'RRE_ACTIVATE: the staged-analysis scheduler is not active';
+  end if;
+  -- the evaluation case: confirmed transcript, unchanged evidence, exactly the two preserved failed analyses
+  select * into v_case from public.cases where reference = 'HOSTED-P1-P4-001';
+  get diagnostics v_n = row_count;
+  if v_n <> 1 then raise exception 'RRE_ACTIVATE: expected exactly one case HOSTED-P1-P4-001 (found %)', v_n; end if;
+  if v_case.workflow_state <> 'SUBMITTED' then raise exception 'RRE_ACTIVATE: the case is %, not SUBMITTED', v_case.workflow_state; end if;
+  if not exists (select 1 from public.case_transcript_heads where case_id = v_case.id) then
+    raise exception 'RRE_ACTIVATE: HOSTED-P1-P4-001 has no confirmed transcript';
+  end if;
+  if (select count(*) from public.analyses where case_id = v_case.id) <> 2
+     or not exists (select 1 from public.analyses where case_id = v_case.id and version = 1 and status = 'ERROR' and error like 'REJECTED by analysis contract%') then
+    raise exception 'RRE_ACTIVATE: HOSTED-P1-P4-001 does not hold exactly the two preserved failed analyses';
+  end if;
+  select * into v_v2 from public.analyses where case_id = v_case.id and version = 2;
+  if v_v2.status <> 'ERROR' or v_v2.error <> 'PIPELINE_ERROR: PROVIDER_TIMEOUT_ANALYST' then
+    raise exception 'RRE_ACTIVATE: analysis v2 is not the preserved analyst timeout';
+  end if;
+  if v_case.evidence_version <> v_v2.evidence_version then raise exception 'RRE_ACTIVATE: the evidence changed since v2'; end if;
+  select actual_usd into v_v2_actual from private.ai_spend_ledger where analysis_id = v_v2.id and status = 'RECONCILED';
+  if v_v2_actual is null then raise exception 'RRE_ACTIVATE: reconcile the v2 reservation first (R1, or R2 if approved)'; end if;
+  -- nothing in flight
+  if exists (select 1 from public.analyses where status = 'PENDING') or exists (select 1 from public.cases where workflow_state = 'ANALYZING')
+     or exists (select 1 from private.analysis_jobs where state in ('QUEUED', 'RUNNING')) then
+    raise exception 'RRE_ACTIVATE: an analysis is in progress';
+  end if;
+  if exists (select 1 from private.ai_spend_ledger where status in ('RESERVED', 'HELD')) then
+    raise exception 'RRE_ACTIVATE: a spending reservation is RESERVED or HELD; reconcile it first';
+  end if;
+  if (select enabled from private.extraction_spend_config where id = 1) is distinct from false then
+    raise exception 'RRE_ACTIVATE: screenshot extraction spending is not OFF';
+  end if;
+  -- spending configuration: one row, USD 1 cap, currently OFF
+  if (select count(*) from private.ai_spend_config) <> 1 then raise exception 'RRE_ACTIVATE: expected exactly one spending configuration row'; end if;
+  select * into v_cfg from private.ai_spend_config where id = true for update;
+  if not found then raise exception 'RRE_ACTIVATE: no spending configuration row'; end if;
+  if v_cfg.enabled then raise exception 'RRE_ACTIVATE: analysis spending is already ON'; end if;
+  if v_cfg.max_reservation_usd <> 1 then raise exception 'RRE_ACTIVATE: the per-analysis cap is not USD 1 (found %)', v_cfg.max_reservation_usd; end if;
+  if v_cfg.founder_attempts_24h <> 10 then raise exception 'RRE_ACTIVATE: the founder limit is % (expected the standing 10)', v_cfg.founder_attempts_24h; end if;
+  -- reservations already made by this founder in the last 24 hours: the limit becomes that number + 1
+  select count(*) into v_used from private.ai_spend_ledger where founder_id = v_v2.requested_by and created_at > now() - interval '24 hours';
+  -- prices: kimi-k3 as reviewed; the zero-cost fake row may stay active; nothing else active
+  select * into v_price from private.ai_model_prices where model = 'kimi-k3' for update;
+  if not found or v_price.input_usd_per_mtok <> 3 or v_price.output_usd_per_mtok <> 15 or v_price.max_output_tokens <> 8000 then
+    raise exception 'RRE_ACTIVATE: the kimi-k3 price row is not the reviewed USD 3 / 15 per million tokens with an output cap of 8000';
+  end if;
+  if exists (select 1 from private.ai_model_prices where model = 'FAKE-PROVIDER-NOT-AI' and (input_usd_per_mtok <> 0 or output_usd_per_mtok <> 0)) then
+    raise exception 'RRE_ACTIVATE: the FAKE-PROVIDER-NOT-AI row is not zero-priced';
+  end if;
+  if exists (select 1 from private.ai_model_prices where active and model not in ('kimi-k3', 'FAKE-PROVIDER-NOT-AI')) then
+    raise exception 'RRE_ACTIVATE: another paid model is active';
+  end if;
+  -- allowance: committed must be exactly USD 1.1466 + the reconciled v2 amount; the stop is lowered to USD 3, never raised
+  v_committed := private.ai_committed_usd();
+  if v_committed <> 1.1466 + v_v2_actual then
+    raise exception 'RRE_ACTIVATE: committed is USD %, expected USD % (1.1466 + v2 %)', v_committed, 1.1466 + v_v2_actual, v_v2_actual;
+  end if;
+  v_stop := least(v_cfg.stop_at_usd, 3);
+  v_budget := least(v_cfg.budget_usd, 3);
+  if v_committed + v_cfg.max_reservation_usd > v_stop then
+    raise exception 'RRE_ACTIVATE: committed USD % leaves no room for a USD 1 analysis under the USD % stop', v_committed, v_stop;
+  end if;
+  update private.ai_model_prices set active = true where model = 'kimi-k3';
+  get diagnostics v_n = row_count;
+  if v_n <> 1 then raise exception 'RRE_ACTIVATE: activating kimi-k3 changed % rows', v_n; end if;
+  update private.ai_spend_config set budget_usd = v_budget, stop_at_usd = v_stop, founder_attempts_24h = v_used + 1, enabled = true, updated_at = now() where id = true;
+  get diagnostics v_n = row_count;
+  if v_n <> 1 then raise exception 'RRE_ACTIVATE: the configuration update changed % rows', v_n; end if;
+  select count(*) into v_other from public.cases where workflow_state in ('SUBMITTED', 'PROSPECT_REPLIED', 'REANALYZING') and id <> v_case.id;
+  raise notice 'RRE_ACTIVATE: ON for ONE reservation (founder limit % in 24 h, % already used; cap USD 1, stop USD %, committed USD %). % other case(s) are analysable: start only HOSTED-P1-P4-001.',
+    v_used + 1, v_used, v_stop, v_committed, v_other;
+end $rre$;
+select enabled as analysis_spending_on, stop_at_usd as stop, private.ai_committed_usd() as committed,
+       founder_attempts_24h as founder_limit_24h,
+       (select active from private.ai_model_prices where model = 'kimi-k3') as kimi_active,
+       (select enabled from private.extraction_spend_config where id = 1) as extraction_spending_on
+from private.ai_spend_config where id = true;
+```
+
+### B2
+```sql
+-- BLOCK B: everything OFF (paid analysis, screenshot extraction, queued stages). Safe any time, repeatable.
+-- Normal use: after the analysis shows Completed, Failed or Interrupted. Emergency: at once (a request already sent
+-- finishes and is recorded; no new request is sent).
+do $rre$
+declare v_n integer;
+begin
+  update private.ai_spend_config set enabled = false, founder_attempts_24h = 10, updated_at = now() where id = true;
+  get diagnostics v_n = row_count;
+  if v_n <> 1 then raise exception 'RRE_DEACTIVATE: the analysis configuration update changed % rows', v_n; end if;
+  update private.ai_model_prices set active = false where model = 'kimi-k3';
+  update private.extraction_spend_config set enabled = false, updated_at = now() where id = 1;
+  perform private.analysis_queue_cleanup(); -- queued stages stop now (recorded as ERROR; nothing dispatched)
+end $rre$;
+select (select enabled from private.ai_spend_config where id = true) as analysis_spending_on,
+       (select founder_attempts_24h from private.ai_spend_config where id = true) as founder_limit_24h,
+       (select active from private.ai_model_prices where model = 'kimi-k3') as kimi_active,
+       (select enabled from private.extraction_spend_config where id = 1) as extraction_spending_on,
+       (select count(*) from private.analysis_jobs where state in ('QUEUED', 'RUNNING')) as stages_queued_or_running;
+```
+
+### X
+```sql
+-- X (read-only): the confirmed transcript the analysis read (for checking every quote and its speaker)
+select m.created_at, m.body
+from public.case_transcript_heads h join public.case_messages m on m.id = h.message_id join public.cases c on c.id = h.case_id
+where c.reference = 'HOSTED-P1-P4-001';
+```
