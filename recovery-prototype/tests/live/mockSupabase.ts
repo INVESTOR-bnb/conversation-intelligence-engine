@@ -354,7 +354,10 @@ export class MockSupabase {
       } else {
         if (['WON', 'LOST', 'PAUSED', 'DISQUALIFIED'].includes(c.workflow_state)) return fail('INVALID_STATE: case is closed');
         this.restrictions.push({ id: `r${++this.n}`, case_id: c.id, kind: 'EXPLICIT_OPT_OUT', source: 'CLIENT', status: 'ACTIVE', note: body.p_note ?? null, created_at: new Date().toISOString() });
+        // as private.add_restriction: the evidence changes, an open recommendation goes back to review, a client label is kept
         if (['AWAITING_ADMIN_REVIEW', 'CLIENT_ACTION_REQUIRED', 'WAITING_FOR_PROSPECT'].includes(c.workflow_state)) c.workflow_state = 'REANALYZING';
+        c.evidence_version += 1;
+        label('Opt-out recorded — under review');
       }
       return route.fulfill({ status: 204, headers: cors });
     }

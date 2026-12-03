@@ -294,16 +294,90 @@ test('request re-analysis from the decision card', async ({ page }) => {
   expect(caseState()).toBe('REANALYZING');
 });
 
-test('the business can report an opt-out; no further message is offered', async ({ page }) => {
+const OLD_OPTOUT_STATEMENT = 'The prospect asked not to be contacted';
+const OPTOUT_HEADING = 'Did the prospect ask you to stop contacting them?';
+const OPTOUT_HINT = 'Only report this if the prospect explicitly requested no further contact.';
+const OPTOUT_BUTTON = 'Report a request to stop contact';
+
+/** The opt-out control is a reporting action worded as a question, never a statement of fact. */
+async function expectOptOutAction(page: Page) {
+  const box = page.getByTestId('client-optout');
+  await expect(page.getByRole('heading', { name: OPTOUT_HEADING })).toBeVisible();
+  await expect(box).toContainText(OPTOUT_HINT);
+  await expect(box.getByRole('button', { name: OPTOUT_BUTTON })).toHaveClass(/btn-secondary/);
+  expect(await page.locator('body').innerText()).not.toContain(OLD_OPTOUT_STATEMENT);
+  expect(await page.locator('body').innerText()).not.toContain('Nothing has been reported');
+}
+
+test('the business can report an opt-out (explicit action, confirmation kept); no further message is offered', async ({ page }) => {
   mock.cases.find((x) => x.id === CASE)!.workflow_state = 'CLIENT_ACTION_REQUIRED';
   mock.recommendations.set(CASE, { classification: 'GREEN', deal_situation: 'Worth one follow-up.', next_action: 'Send it once.', approved_message: MSG, published_at: '2026-10-12T10:00:00Z', approval_type: 'UNCHANGED' });
   await login(page, 'client');
   await page.goto(`/app/client/case/${CASE}`);
-  await page.getByRole('button', { name: 'The prospect asked not to be contacted' }).click();
+  await expectOptOutAction(page);
+  await page.getByRole('button', { name: OPTOUT_BUTTON }).click();
+  await expect(page.getByText('Report that the prospect asked you to stop contacting them?')).toBeVisible();
+  expect(mock.restrictions.some((r) => r.case_id === CASE)).toBe(false); // nothing is recorded before the confirmation
   await page.getByRole('button', { name: 'Record', exact: true }).click();
   await expect(page.getByTestId('client-notice')).toContainText('No further messages will be recommended');
-  expect(mock.restrictions.some((r) => r.case_id === CASE && r.source === 'CLIENT' && r.status === 'ACTIVE')).toBe(true);
+  expect(mock.restrictions.some((r) => r.case_id === CASE && r.source === 'CLIENT' && r.status === 'ACTIVE' && r.kind === 'EXPLICIT_OPT_OUT')).toBe(true);
+  expect(caseState()).toBe('REANALYZING');
   await expect(page.getByTestId('approved-message')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'I sent it' })).toHaveCount(0);
+  await expect(page.getByTestId('client-history')).toContainText('Opt-out recorded — under review');
+});
+
+test('opt-out wording: an action under a question in every open state (under review, immediate, WAIT, STOP, waiting); never a statement of fact', async ({ page }) => {
+  awaitingReview();
+  await login(page, 'client');
+  const c = mock.cases.find((x) => x.id === CASE)!;
+  const rec = (over: Record<string, unknown>) => mock.recommendations.set(CASE, { classification: 'GREEN', deal_situation: 'Recommendation approved by the founder.',
+    next_action: 'x', approved_message: MSG, published_at: '2026-10-12T10:00:00Z', approval_type: 'UNCHANGED', ...over } as never);
+  const states: [string, () => void, RegExp | null][] = [
+    ['under review', () => { c.workflow_state = 'AWAITING_ADMIN_REVIEW'; }, /We are reviewing this conversation/],
+    ['immediate', () => { c.workflow_state = 'CLIENT_ACTION_REQUIRED'; rec({}); }, /What to do: Send the recommended message only if/],
+    ['WAIT', () => { c.workflow_state = 'CLIENT_ACTION_REQUIRED'; rec({ send_date: '2099-12-15', send_time: '10:00', send_time_zone: 'Africa/Lagos' }); }, /at the approved time or when the approved condition occurs/],
+    ['STOP', () => { c.workflow_state = 'CLIENT_ACTION_REQUIRED'; rec({ classification: 'RED', approved_message: null }); }, /What to do: Do not contact this prospect\./],
+    ['waiting', () => { c.workflow_state = 'WAITING_FOR_PROSPECT'; }, /Waiting for the prospect/],
+  ];
+  for (const [name, set, shows] of states) {
+    set();
+    await page.goto(`/app/client/case/${CASE}`);
+    await expect(page.getByTestId('client-case'), name).toBeVisible();
+    if (shows) await expect(page.locator('body'), name).toContainText(shows);
+    await expectOptOutAction(page);
+    // the states stay distinct: only STOP tells the business not to contact; under review never carries an instruction
+    const body = await page.locator('body').innerText();
+    if (name !== 'STOP') expect(body, name).not.toContain('Do not contact this prospect.');
+    if (name === 'under review') expect(body, name).not.toContain('What to do:');
+  }
+  expect(mock.restrictions).toHaveLength(0); // viewing never reports anything
+});
+
+test('an opt-out can be reported while the case is under review; it is recorded and the case stays under review', async ({ page }) => {
+  awaitingReview();
+  await login(page, 'client');
+  await page.goto(`/app/client/case/${CASE}`);
+  await expect(page.getByText('We are reviewing this conversation')).toBeVisible();
+  await page.getByRole('button', { name: OPTOUT_BUTTON }).click();
+  await page.getByLabel('What did they say?').fill('Please stop messaging me.');
+  await page.getByRole('button', { name: 'Record', exact: true }).click();
+  await expect(page.getByTestId('client-notice')).toContainText('No further messages will be recommended');
+  expect(mock.restrictions).toMatchObject([{ case_id: CASE, kind: 'EXPLICIT_OPT_OUT', source: 'CLIENT', status: 'ACTIVE', note: 'Please stop messaging me.' }]);
+  expect(caseState()).toBe('REANALYZING');
+  await expect(page.getByText('We are reviewing this conversation')).toBeVisible();
+  await expect(page.getByTestId('client-history')).toContainText('Opt-out recorded — under review');
+});
+
+test('a reviewer rejection is never shown to the business as an opt-out or a stop instruction', async ({ page }) => {
+  awaitingReview({ output: reviewedOutput(messageId(CASE), 'REJECT_RECOMMENDATION'), ai_classification: null, ai_proposed_message: null });
+  await login(page, 'client');
+  await page.goto(`/app/client/case/${CASE}`);
+  await expect(page.getByText('We are reviewing this conversation')).toBeVisible();
+  const body = await page.locator('body').innerText();
+  for (const t of [OLD_OPTOUT_STATEMENT, 'Do not contact', 'rejected', 'REJECT', 'opted out', 'Opt-out recorded']) expect(body, `the business must not see: ${t}`).not.toContain(t);
+  await expectOptOutAction(page);
+  expect(mock.restrictions).toHaveLength(0);
 });
 
 test('access: a business cannot open another business’s case, nor the founder page; the founder actions are founder-only', async ({ page }) => {

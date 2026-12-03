@@ -597,13 +597,18 @@ export function ClientCasePage({ caseId }: { caseId: string }) {
           )}
 
           {!terminal && row.status !== 'DRAFT' && (
-            <Card>
-              {panel !== 'optout' && <Button variant="ghost" block onClick={() => setPanel('optout')}>The prospect asked not to be contacted</Button>}
-              {panel === 'optout' && (
-                <ConfirmBox danger title="Record that the prospect asked not to be contacted?" confirmLabel={busy ? 'Saving…' : 'Record'} onCancel={() => setPanel(null)}
-                  onConfirm={() => void act('client_report_opt_out', { p_note: optNote.trim() || null }, 'Recorded. No further messages will be recommended for this prospect.')}
-                  body={<Field label="What did they say?" optional>{(id) => <textarea id={id} rows={2} value={optNote} onChange={(e) => setOptNote(e.target.value)} />}</Field>} />
-              )}
+            // Stage 3D: a reporting ACTION, worded as a question, never as a statement of fact (the business screen receives
+            // no restriction data, so it cannot say whether anything was reported)
+            <Card title="Did the prospect ask you to stop contacting them?">
+              <div data-testid="client-optout">
+                <p className="muted small">Only report this if the prospect explicitly requested no further contact.</p>
+                {panel !== 'optout' && <Button variant="secondary" block onClick={() => setPanel('optout')}>Report a request to stop contact</Button>}
+                {panel === 'optout' && (
+                  <ConfirmBox danger title="Report that the prospect asked you to stop contacting them?" confirmLabel={busy ? 'Saving…' : 'Record'} onCancel={() => setPanel(null)}
+                    onConfirm={() => void act('client_report_opt_out', { p_note: optNote.trim() || null }, 'Recorded. No further messages will be recommended for this prospect.')}
+                    body={<Field label="What did they say?" optional>{(id) => <textarea id={id} rows={2} value={optNote} onChange={(e) => setOptNote(e.target.value)} />}</Field>} />
+                )}
+              </div>
             </Card>
           )}
 
