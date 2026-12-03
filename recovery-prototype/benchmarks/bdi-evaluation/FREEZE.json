@@ -1,12 +1,17 @@
 {
   "schema": "rre-bdi-freeze/1",
-  "prompt_version": "rre-7b-cdd-analyst-v10+reviewer-v9",
+  "prompt_version": "rre-7c-eval-analyst-v11+reviewer-v10",
   "frozen_at": "2026-12-03",
-  "note": "Frozen before any independent held-out pack was received. Changing a listed file invalidates held-out scoring until a reviewed commit records a new freeze (and the pack, having been seen, can no longer serve as held-out for the new prompt).",
+  "note": "Stage 3D evaluation candidate, frozen before the independent 12-conversation pack was received. Changing a listed file invalidates held-out scoring until a reviewed commit records a new freeze; a pack already seen cannot serve as held-out for a changed prompt.",
   "files": {
-    "supabase/functions/_shared/analysis-pipeline/prompts.ts": "0dcabb9c48e33bbab6ee379d539fa9a8b8cec4d9582679f5834b82e7ecbdfbb2",
+    "supabase/functions/_shared/analysis-pipeline/prompts.ts": "357d86eee63b4bedb37a71c6ba73bb2923e0424fc276791eb37cb21180ab46fa",
     "supabase/functions/_shared/analysis-pipeline/schemas.ts": "9789978ff0bf0355534bd3d5db42ece427a1f500e10b4a703de038eb6e6ea954",
     "supabase/functions/_shared/analysis-pipeline/deliveryRules.ts": "eb1f28eac82c21a9ea74b8258b5f6c53deefc88bf749ad58d0811d25c1d18d52",
-    "benchmarks/bdi-evaluation/score.mjs": "3f84a5f163777fd54028b70f1cf92534f993aa16be4ec0231963a752b5450745"
+    "benchmarks/bdi-evaluation/score.mjs": "3f84a5f163777fd54028b70f1cf92534f993aa16be4ec0231963a752b5450745",
+    "supabase/functions/_shared/analysis-pipeline/analystChecks.ts": "1adb739462327fce1717838f2337b6f2a023df025e0084f73bec92ee7b92252c",
+    "supabase/functions/_shared/analysis-pipeline/pipeline.ts": "9d0e7a66777bcfeb8b8d979dbdf4a682d3826b6521fc17f577149aa217c4f74d",
+    "supabase/functions/_shared/analysis-pipeline/stages.ts": "a2c8325bdab95a79d741b67f09dd10270fc1d6acb02f1dcc5e2263f3d9454380",
+    "supabase/functions/_shared/edge/kimiProvider.ts": "4dc6f1bd04f36725ffb1f0910424bad0cc3a6bf5e8b325bfdd58b34ff6163304",
+    "supabase/migrations/20261206120000_stage3d_commercial_decision_delivery.sql": "b21920d9aa73620648952125f0a319282500b50deef0481889c81347f268594c"
   }
 }

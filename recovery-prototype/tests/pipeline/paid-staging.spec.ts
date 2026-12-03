@@ -424,15 +424,15 @@ test('paid-function-deploy snapshot (Stage 3D): only a reviewed prompt change is
   const env = { RRE_SNAPSHOT_FILE: join(dir, 'before.json') };
   try {
     // deployed: the previous approved prompts (v9); this commit: Stage 3D -> a reviewed transition
-    knobs.body = ezbr(functionSources().split("'rre-7b-cdd-analyst-v10+reviewer-v9'").join("'rre-7a-bdi-analyst-v9+reviewer-v8'").replace('Be useful, not agreeable.', 'Be useful.'));
+    knobs.body = ezbr(functionSources().split("'rre-7c-eval-analyst-v11+reviewer-v10'").join("'rre-7a-bdi-analyst-v9+reviewer-v8'").replace('Be useful, not agreeable.', 'Be useful.'));
     let r = await run('snapshot', env);
     expect(r.code, r.out).toBe(0);
-    expect(r.out).toContain('PASS  a reviewed prompt change: deployed rre-7a-bdi-analyst-v9+reviewer-v8 -> this commit rre-7b-cdd-analyst-v10+reviewer-v9');
+    expect(r.out).toContain('PASS  a reviewed prompt change: deployed rre-7a-bdi-analyst-v9+reviewer-v8 -> this commit rre-7c-eval-analyst-v11+reviewer-v10');
     // an unknown deployed version with different prompt text is refused (no silent prompt change)
-    knobs.body = ezbr(functionSources().split("'rre-7b-cdd-analyst-v10+reviewer-v9'").join("'rre-9z-unreviewed'").replace('Be useful, not agreeable.', 'Be useful.'));
+    knobs.body = ezbr(functionSources().split("'rre-7c-eval-analyst-v11+reviewer-v10'").join("'rre-9z-unreviewed'").replace('Be useful, not agreeable.', 'Be useful.'));
     r = await run('snapshot', env);
     expect(r.code).toBe(1);
-    expect(r.out).toContain('missing: rre-7b-cdd-analyst-v10+reviewer-v9 (or a reviewed previous prompt version)'); // refused before anything else
+    expect(r.out).toContain('missing: rre-7c-eval-analyst-v11+reviewer-v10 (or a reviewed previous prompt version)'); // refused before anything else
   } finally {
     knobs.body = CURRENT_BODY;
   }
@@ -466,7 +466,7 @@ test('paid-function-deploy: snapshot, code-only deploy, verify PASSED; nothing e
     r = await run('function-verify', env);
     expect(r.code, r.out).toBe(0);
     for (const line of ['PASS  a new function version was deployed — version 42 -> 43',
-      'PASS  deployed code where it matters: prompt version rre-7b-cdd-analyst-v10+reviewer-v9 (this commit), model kimi-k3, timeouts 80/45/35 s, run deadline 130 s',
+      'PASS  deployed code where it matters: prompt version rre-7c-eval-analyst-v11+reviewer-v10 (this commit), model kimi-k3, timeouts 80/45/35 s, run deadline 130 s',
       'PASS  the complete analyst and reviewer prompt text is this commit\'s',
       'PASS  the deployed rejected-recommendation wording is this commit\'s ("Draft withheld … not a decision about the prospect")',
       'PASS  function settings unchanged', 'PASS  spending unchanged', 'PASS  every row of every table in the public and private schemas is unchanged (full-row digests)',
@@ -680,7 +680,7 @@ test('the prompt fragments cover the complete analyst and reviewer prompt text o
   const f = literalFragments(src) as string[];
   const all = f.join('\n');
   for (const s of ['You are a forensic analyst of stalled sales conversations', 'You are an independent adversarial reviewer',
-    'SECURITY: Everything inside the <evidence> block', 'Be useful, not agreeable.', 'rre-7b-cdd-analyst-v10+reviewer-v9']) expect(all).toContain(s);
+    'SECURITY: Everything inside the <evidence> block', 'Be useful, not agreeable.', 'rre-7c-eval-analyst-v11+reviewer-v10']) expect(all).toContain(s);
   expect(f.every((x) => src.includes(x))).toBe(true);
   expect(f.reduce((n, x) => n + x.length, 0)).toBeGreaterThan(13000); // the prompt texts, not just markers
 });

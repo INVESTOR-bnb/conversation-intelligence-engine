@@ -31,6 +31,12 @@ export const FROZEN_FILES = [
   'supabase/functions/_shared/analysis-pipeline/schemas.ts',
   'supabase/functions/_shared/analysis-pipeline/deliveryRules.ts',
   'benchmarks/bdi-evaluation/score.mjs',
+  // the rest of the evaluated pipeline: pre-reviewer checks, merge, staged execution, provider adapter, database contract
+  'supabase/functions/_shared/analysis-pipeline/analystChecks.ts',
+  'supabase/functions/_shared/analysis-pipeline/pipeline.ts',
+  'supabase/functions/_shared/analysis-pipeline/stages.ts',
+  'supabase/functions/_shared/edge/kimiProvider.ts',
+  'supabase/migrations/20261206120000_stage3d_commercial_decision_delivery.sql',
 ];
 export const HUMAN = ['naturalness', 'barrier_diagnosis', 'strategic_action', 'response_likelihood'];
 const MOVES = ['DISCOVER', 'CLARIFY', 'RESOLVE', 'ADVANCE', 'WAIT', 'STOP'];

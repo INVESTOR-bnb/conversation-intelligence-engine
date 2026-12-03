@@ -14,8 +14,8 @@ committed code and the verified V3/V4 usage (V4-BASELINE.md). Estimates are labe
 | REVIEWER_SCHEMA (JSON) | 1,451 | 1,451 | |
 | **Reviewer fixed text** | **5,878** | **7,996** | **1.3603** |
 
-Prompt version stays `rre-7b-cdd-analyst-v10+reviewer-v9`: it has never been run (Stage 3D is undeployed) and the 3D-2 text was
-amended before first use; the prompts.ts SHA-256 pin (`0dcabb9c…fbb2`) fixes the exact text.
+Prompt version: now `rre-7c-eval-analyst-v11+reviewer-v10` (STAGE-3D-EVALUATION-CANDIDATE.md); the text below was measured under the earlier label, and the 3D-2 text was
+amended before first use; the file is now pinned at `357d86ee…46fa` (same prompt text, new identifier).
 
 ## 2. Conservative input-token estimates (upper estimates, not measurements)
 

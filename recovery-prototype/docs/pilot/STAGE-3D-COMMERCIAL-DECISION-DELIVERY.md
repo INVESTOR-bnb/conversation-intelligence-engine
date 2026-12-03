@@ -67,7 +67,7 @@ send-only-if-no-reply rule.
 - `client_add_response` now also works in `CLIENT_ACTION_REQUIRED`. A reply before the scheduled time is submitted instead of
   sending; the case goes back to the founder (PROSPECT_REPLIED, evidence version + 1), and the old message is no longer actionable.
 
-## 6. Prompts `rre-7b-cdd-analyst-v10+reviewer-v9`
+## 6. Prompts `rre-7c-eval-analyst-v11+reviewer-v10` (evaluation candidate; the earlier `v10/v9` label was never deployed)
 Analyst: WAIT prepares the message and its timing (GROUNDED or FOUNDER_CONFIRM, with the rules above); STOP has no message now or
 later; commercial authority stays with the seller; the five-book framework is used only where the conversation calls for it.
 Reviewer: the follow-up is checked separately for timing accuracy, evidence grounding, unauthorised commitments, psychological and

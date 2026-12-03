@@ -26,7 +26,7 @@ const outputs = {
 
 test('freeze: the committed FREEZE.json matches the prompt, schema, delivery rules and scorer (a change needs a deliberate re-freeze)', () => {
   const freeze = JSON.parse(readFileSync(new URL('../../benchmarks/bdi-evaluation/FREEZE.json', import.meta.url), 'utf8'));
-  expect(freeze.prompt_version).toBe('rre-7b-cdd-analyst-v10+reviewer-v9');
+  expect(freeze.prompt_version).toBe('rre-7c-eval-analyst-v11+reviewer-v10');
   expect(freezeProblems(freeze, currentHashes())).toBeNull();
   const tampered = { ...freeze, files: { ...freeze.files, 'supabase/functions/_shared/analysis-pipeline/prompts.ts': '0'.repeat(64) } };
   expect(freezeProblems(tampered, currentHashes())).toEqual(['supabase/functions/_shared/analysis-pipeline/prompts.ts']);
@@ -74,7 +74,7 @@ test('CLI: refuses a pack inside the repository; scores a pack outside it and re
   expect(() => execFileSync('node', [SCRIPT, 'score', '--pack', SCRIPT, '--outputs', join(dir, 'out.json')], { stdio: 'pipe' })).toThrow(/outside this repository/);
   const rep = JSON.parse(execFileSync('node', [SCRIPT, 'score', '--pack', join(dir, 'pack.json'), '--outputs', join(dir, 'out.json')], { encoding: 'utf8' }));
   expect(rep.pack_sha256).toMatch(/^[0-9a-f]{64}$/);
-  expect(rep.prompt_version).toBe('rre-7b-cdd-analyst-v10+reviewer-v9');
-  expect(Object.keys(rep.frozen_files)).toHaveLength(4);
+  expect(rep.prompt_version).toBe('rre-7c-eval-analyst-v11+reviewer-v10');
+  expect(Object.keys(rep.frozen_files)).toHaveLength(9);
   expect(rep.summary.pass).toBe(1);
 });

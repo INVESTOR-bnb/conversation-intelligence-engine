@@ -82,7 +82,7 @@ test('time zone: the analysis context uses the business time zone for both stage
 });
 
 test('prompts v10/v9: WAIT never withholds the message; timing from the words and the day they were written; founder confirms uncertainty; no concessions', () => {
-  expect(PROMPT_VERSION).toBe('rre-7b-cdd-analyst-v10+reviewer-v9');
+  expect(PROMPT_VERSION).toBe('rre-7c-eval-analyst-v11+reviewer-v10');
   const a = flat(ANALYST_SYSTEM);
   for (const rule of ['WAIT never withholds the message: it times it', 'only to send if the prospect has not replied by then',
     'is counted from the day those words were WRITTEN', 'never from today\'s analysis date', 'timing_status GROUNDED: the conversation itself fixes when',
