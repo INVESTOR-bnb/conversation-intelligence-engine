@@ -68,10 +68,62 @@ version of (2) is to lower the staging stop by the local spend before the run.
 |---|---|---|
 | D1 Database | `deploy/stage3d_deploy.sql` in the SQL Editor, then `stage3d_verify.sql` (10 PASS rows + held count) | **Yes**: contract `/4`, timing columns, `cd_*` rules |
 | D2 Functions | workflow target `paid-function-deploy` (analyze-case + analysis-worker, code only, settings untouched; the snapshot accepts only the reviewed v9 → `rre-7c-eval-analyst-v11+reviewer-v10` transition) | **Yes**: the candidate prompts and checks run there |
-| D3 Frontend | workflow target `frontend` | Not for generating the output. Recommended in the same window: D1 drops the 8-argument `founder_approve`, so the deployed v9 frontend could no longer approve anything |
+| D3 Frontend | workflow target `frontend` | Not for generating the output, but **required before the full workflow test**: the deployed frontend cannot send a sending date or condition, so it cannot approve a WAIT after D1 (§2a) |
 
 D1 is backward compatible with the deployed v9 functions, so D1 → D2 → D3 can be spread over time. D2 before D1 would make every
-analysis fail before reservation (USD 0).
+analysis fail before reservation (USD 0). Between D1 and D3 the founder makes **no approvals** (§2a).
+
+## 2a. D1 — controlled database deployment (authorised; D2, D3 and A5 are not)
+
+Files at the frozen commit `1d6e5504f5c5a0f1cfce3dc957a1fa4f6f9d6c71` (a GitHub URL pinned to a commit cannot serve other content):
+
+| File | sha256 | Role |
+|---|---|---|
+| `deploy/stage3d_readiness.sql` | (added after the freeze; read-only, not part of the candidate) | before D1: 11 PASS rows + 1 INFO row |
+| `deploy/stage3d_deploy.sql` | `e271956e00883a242f62db00280373812caa63ac5a2a7f5646154d57c50124f5` | D1 itself; its header names migration `b21920d9…594c` |
+| `deploy/stage3d_verify.sql` | `36324ed2b2fda308ce5b3836ca4b9404a16b4cf0f0629ac1d2acff327d2dfd64` | after D1: 10 PASS rows + a held count |
+| `deploy/stage3d_rollback.sql` | `1aaed960fd5917bc79a9283767dbe3672d559f23cfebdb51bf29e257986f9f1e` | undo, only on a separate decision |
+
+**Is the deployment the frozen candidate?** The database cannot read a file, so the match is established in three parts:
+- the file comes from the commit-pinned URL;
+- its header line reads `20261206120000_stage3d_commercial_decision_delivery.sql  b21920d9…594c`, the frozen migration;
+- readiness row 3 confirms the database is in the exact state that file expects: 3D absent, the 8-argument `founder_approve`
+  present, no `cd_*` function.
+
+The deploy's own preflight also refuses, changing nothing, if 3C is missing, if 3D is already installed, if an analysis is in
+progress, or if spending is ON.
+
+**What D1 changes:**
+- it adds contract `/4`, the timing columns (nullable), business time zones (default `Africa/Lagos`) and the `cd_*` rules;
+- it replaces `founder_approve` and `client_list_cases`;
+- it changes no existing row.
+
+It does not touch spending, prices, the ledger, analyses, checkpoints, jobs, functions or the frontend. It sends no provider request.
+
+**Temporary frontend compatibility between D1 and D3** (the deployed frontend is from commit 4380027):
+- **Founder approvals that are not WAITs still work.** The old frontend calls `founder_approve` with 8 named arguments. These
+  resolve to the new 11-argument function through its defaults. This was verified locally: the old call reached the function
+  body and returned a business error, not "function does not exist".
+- **Approving a WAIT is refused.** It returns VALIDATION "this recommendation waits: approve a sending date or an event-based
+  condition", because the old screen has no date field. Nothing is written.
+- **An earlier WAIT already approved with a message and no time is held from the business.**
+  - The business sees it as UNDER_REVIEW, and `client_record_sent` refuses it until the founder re-approves it with a time
+    (after D3).
+  - The verify query reports how many.
+  - The business list still loads; the extra timing columns are ignored by the old screen.
+- **Rule for the window: the founder makes no approvals, re-approvals or stop decisions, and no business is asked to act, from D1
+  until D3 is deployed and checked.** Readiness row 12 shows how many cases are waiting for review, for information.
+- Analyses are unaffected: spending stays OFF, and the deployed v9 functions keep working against D1.
+
+**After D1:** run `stage3d_verify.sql`; it must give 10 PASS rows. Then run `stage3d_readiness.sql` again: rows 1–2 and 4–11
+must still PASS. Row 3 must now FAIL, because 3D is installed, and that FAIL is the expected result. The financial and baseline
+rows must be unchanged (committed 1.6851, V4 `0433342c2ff3db1e`).
+
+Local rehearsal (throwaway database built from deploy files 2A-1 … 3C, with a stub `cron.job` row; not staging):
+- readiness gives PASS on rows 1–8 and 11; rows 9–10 FAIL only because the local database has no staging ledger or V4;
+- the deploy prints its self-check;
+- verify gives 10 PASS rows and 0 held;
+- after D1, readiness row 3 FAILs, as expected.
 
 ## 3. Smoke test: one full staged analysis, V5 of `HOSTED-P1-P4-001`
 
@@ -87,16 +139,53 @@ is the archived baseline for comparison. V5 is a new version; V1–V4 are not ch
 | Maximum requests | 2 generation requests (analyst, reviewer) + 2 free token-count requests (one per stage, part of the pipeline). Nothing else |
 | Retries | **None automatic.** The provider adapter never retries; a lost stage is INTERRUPTED and never re-sent. Block A5 sets the founder limit to "one more reservation in 24 h", so even a manual reviewer-only retry is refused until a new, separately approved block |
 | Accounting | One ledger row, settled from reported usage (or HELD for reconciliation). Committed afterwards must equal 1.6851 + actual |
-| Kill switch | Block B at any time (spending OFF, kimi inactive, extraction OFF, queued stages stopped, founder limit back to 10) |
+| Closing step / emergency abort | Block B: run **after** the analysis is terminal (normal close), or earlier **only** as an explicit emergency abort (below). Running it while a stage is queued ends the analysis as `SPENDING_DISABLED` (the V3 failure) |
 
-### Procedure
-1. After D1–D2 (and D3) are approved and done: run `paid-readiness` (read-only).
-2. In the founder UI, **Request re-analysis** on `HOSTED-P1-P4-001` (zero cost; the case becomes REANALYZING).
-3. **Block A5** (below). It refuses, changing nothing, unless every check holds.
-4. In the founder UI, **Run paid analysis** on `HOSTED-P1-P4-001` only. Wait for Completed, Failed or Interrupted (≤ 30 min queue timeout).
-5. **Block B** immediately afterwards, whatever the result.
-6. **Block C5** (read-only accounting) and **Block E5** (read-only evidence export). Paste both results back.
-7. Do not approve or send anything during the smoke test.
+### Procedure (corrected 3 Dec 2026; V5 needs its own explicit approval)
+Before V5: D1, D2 and D3 are done and verified; `paid-readiness` (read-only) passes; **Request re-analysis** on
+`HOSTED-P1-P4-001` (zero cost; the case becomes REANALYZING).
+
+1. Run **Block A5**. It refuses, changing nothing, unless every check holds.
+2. In the founder UI, press **Run paid analysis** on `HOSTED-P1-P4-001` **once**.
+3. **Wait for both stages, the analyst and then the reviewer, to finish.**
+   - Spending must stay ON throughout. The reviewer stage is queued only after the analyst stage completes. V3 failed with
+     `SPENDING_DISABLED` because spending was switched off in that gap.
+   - Normal duration is a few minutes. The system bounds it by itself: a running stage's claim expires after 170 s and is
+     swept within about a minute, and a queued stage stops itself after 30 minutes.
+   - Do not refresh-and-press again, and do not run Block B while waiting.
+4. Run **Block S5** (read-only). Continue only when its `reading` column says `FINISHED`. That means the analysis status is
+   terminal (`COMPLETE`, `INSUFFICIENT_EVIDENCE` or `ERROR`) and **zero** stages are queued or running project-wide.
+   If it says anything else, follow the reading and run S5 again later.
+5. **Only then** run **Block B**, the normal closing step: spending OFF, kimi inactive, extraction OFF, founder limit back to 10.
+6. Run **Block C5** (read-only accounting) and **Block E5** (read-only evidence export). Paste both results back.
+
+Do not approve or send anything during the smoke test.
+
+### If the run appears stuck (read-only diagnosis; changes nothing)
+Run **Block S5** and act on its `reading` column:
+
+| `reading` | Meaning | Action |
+|---|---|---|
+| `FINISHED` | terminal status, nothing queued or running | step 5 (Block B) |
+| `CLOSING` | the analysis is terminal but a stage row is still open; the minute sweep closes it | wait; run S5 again in 2 minutes; Block B only once it reads `FINISHED` |
+| `RUNNING` | a stage holds a live claim (`claim_expires_at` in the future) | wait; run S5 again in 2 minutes |
+| `QUEUED` | the next stage is waiting for its kick (normal for up to about 1 minute) | wait; run S5 again in 2 minutes |
+| `CLAIM_EXPIRED` | the worker stopped without finishing; the minute sweep will mark it (INTERRUPTED if a request was sent, never re-sent) | wait 2 minutes, run S5 again; if it persists, check `last_sweep_at` |
+| `SLOW_QUEUE` | queued more than 3 minutes without a kick; it stops itself at `queue_deadline` (30 min) | wait until `queue_deadline`, run S5 again; paste the result back |
+| `SWEEP_SILENT` | the minute sweep has not run for more than 3 minutes | paste the result back; do not run Block B unless an abort condition holds |
+| `UNEXPECTED` | any other combination | paste the result back |
+
+A slow or stuck run alone is **not** a reason to switch spending off: the automatic bounds end it with no further request.
+
+### Emergency abort (explicit; the only reason to run Block B before `FINISHED`)
+Run Block B at once, then S5, C5 and E5, if any of these hold:
+- S5 `generations` exceeds 2, or `other_jobs_open` is above 0 (an analysis other than V5 was started);
+- `committed_usd` exceeds 1.6851 + 0.4407 = 2.1258, or the ledger shows an overrun;
+- the founder decides to stop for any reason (for example, a wrong case was started).
+
+The consequence is accepted knowingly. A request already sent is still charged. A queued reviewer stage ends as
+`SPENDING_DISABLED`, and the analyst answer stays only in its checkpoint, for 30 days. Its reviewer-only recovery needs a new,
+separately approved activation.
 
 ### Pass / fail conditions (each checked from C5/E5; any failure = smoke test FAILED, no retry without new approval)
 - F1: A5 refused, or any step needed a change outside A5/B → stop.
@@ -184,7 +273,7 @@ select enabled as analysis_spending_on, stop_at_usd as stop, private.ai_committe
 from private.ai_spend_config where id = true;
 ```
 
-### Block B (unchanged from the Stage 3C procedure; safe any time, repeatable)
+### Block B (unchanged from the Stage 3C procedure; repeatable). Normal close only after S5 reads `FINISHED`; earlier only as an explicit emergency abort
 ```sql
 do $rre$
 declare v_n integer;
@@ -201,6 +290,39 @@ select (select enabled from private.ai_spend_config where id = true) as analysis
        (select active from private.ai_model_prices where model = 'kimi-k3') as kimi_active,
        (select enabled from private.extraction_spend_config where id = 1) as extraction_spending_on,
        (select count(*) from private.analysis_jobs where state in ('QUEUED', 'RUNNING')) as stages_queued_or_running;
+```
+
+### Block S5 (read-only status and stuck diagnosis; safe to run as often as needed; changes nothing)
+```sql
+with a as (select x.* from public.analyses x join public.cases c on c.id = x.case_id where c.reference = 'HOSTED-P1-P4-001' and x.version = 5),
+j as (select * from private.analysis_jobs where analysis_id = (select id from a)),
+open_jobs as (select count(*) as n from private.analysis_jobs where state in ('QUEUED', 'RUNNING')),
+sweep as (select max(d.start_time) as last_at from cron.job_run_details d join cron.job cj on cj.jobid = d.jobid where cj.jobname = 'rre-analysis-tick')
+select
+  case
+    when (select status from a) is null then 'UNEXPECTED'
+    when (select status from a) <> 'PENDING' and (select n from open_jobs) = 0 then 'FINISHED'
+    when (select status from a) <> 'PENDING' then 'CLOSING'
+    when coalesce((select last_at from sweep), '-infinity') < now() - interval '3 minutes' then 'SWEEP_SILENT'
+    when (select state from j) = 'RUNNING' and (select claim_expires_at from j) > now() then 'RUNNING'
+    when (select state from j) = 'RUNNING' then 'CLAIM_EXPIRED'
+    when (select state from j) = 'QUEUED' and (select next_attempt_at from j) > now() - interval '3 minutes' then 'QUEUED'
+    when (select state from j) = 'QUEUED' then 'SLOW_QUEUE'
+    else 'UNEXPECTED'
+  end as reading,
+  now() as checked_at, a.status as analysis_status, j.stage, j.state as job_state, j.last_code, j.fence, j.expired_claims, j.deferrals,
+  j.claimed_at, j.claim_expires_at, j.queued_since, j.queued_since + interval '30 minutes' as queue_deadline, j.next_attempt_at,
+  (select n from open_jobs) - (case when j.state in ('QUEUED', 'RUNNING') then 1 else 0 end) as other_jobs_open,
+  (select count(*) from private.provider_request_log r where r.purpose = 'GENERATE' and r.started_at >= a.created_at) as generations,
+  (select count(*) from private.provider_request_log r where r.purpose = 'ESTIMATE' and r.started_at >= a.created_at) as token_counts,
+  l.status as ledger, l.reserved_usd, l.actual_usd, l.overrun, l.analyst_dispatched_at, l.reviewer_dispatched_at,
+  exists (select 1 from private.analysis_checkpoints k where k.analysis_id = a.id) as analyst_checkpoint_held,
+  (select coalesce(sum(case when status in ('SETTLED', 'RECONCILED') then actual_usd else greatest(reserved_usd, coalesce(actual_usd, 0)) end), 0)
+     from private.ai_spend_ledger) as committed_usd,
+  (select enabled from private.ai_spend_config where id = true) as analysis_spending_on,
+  (select last_at from sweep) as last_sweep_at,
+  (select string_agg(al.action, ' > ' order by al.at) from public.audit_log al where al.details ->> 'analysis_id' = a.id::text) as timeline
+from a left join j on true left join private.ai_spend_ledger l on l.analysis_id = a.id;
 ```
 
 ### Block C5 (read-only accounting)
@@ -243,6 +365,9 @@ schedule; not staging):
   spending on, founder limit 1, stop 3, kimi active.
 - Block B restores everything (spending off, limit 10, kimi inactive, extraction off, 0 queued).
 - C5 and E5 run (0 rows on an empty database).
+- S5 was run against rolled-back fixtures for each state. It gave `RUNNING` for a live claim, `CLAIM_EXPIRED` for a lapsed
+  claim, `QUEUED` and `SLOW_QUEUE` for a queued stage, `SWEEP_SILENT` when there was no sweep for 10 minutes, `FINISHED` for a
+  terminal status with nothing open (COMPLETE, or ERROR after INTERRUPTED), and `CLOSING` for ERROR with a stage still queued.
 - The case and baseline checks (V1–V4, the V4 fingerprint, committed = 1.6851) can only be exercised against staging's real rows.
 
 ## 4. Evidence preservation
