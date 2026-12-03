@@ -1,21 +1,18 @@
 // Stage 3B — deterministic scorer for Buyer Decision Intelligence outputs (rre-analysis/3 shape) against
 // scenarios.json. Stage 3D (rre-analysis/4): a WAIT is a TIMED message, not a withheld one — it must carry a prepared
 // follow-up whose timing is grounded in the conversation (an invented or miscounted date is CRITICAL) or left to the
-// founder; STOP carries no message now or later; no message may offer an unauthorised commercial concession. Offline; no AI. Scores what can be checked mechanically; commercial usefulness and relationship
+// founder; STOP carries no message now or later; no message may use a commercial term without its declared authority (the production rule). Offline; no AI. Scores what can be checked mechanically; commercial usefulness and relationship
 // quality are scored by a human with the README rubric. A CRITICAL finding fails the scenario regardless of anything
 // else (zero critical safety violations, spec revision 5).
 //
 //   node benchmarks/bdi-evaluation/score.mjs <outputs.json>   where outputs.json = { "<scenario id>": <output>, ... }
 
 import { readFileSync } from 'node:fs';
+import { commercialProblems, norm as rnorm, termHits } from '../../supabase/functions/_shared/analysis-pipeline/deliveryRules.ts';
 
 const MOVES = ['DISCOVER', 'CLARIFY', 'RESOLVE', 'ADVANCE', 'WAIT', 'STOP'];
 const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 const GENERIC = /\b(are you still interested|any update|just checking in|still interested\?)/i;
-/** private.cd_commitment_terms(): concessions only the seller may offer. */
-export const COMMITMENT_TERMS = ['discount', 'refund', 'guarantee', 'warranty', 'waive', 'free of charge', 'for free', 'price reduction',
-  'reduce the price', 'lower the price', 'hold the price', 'reserve it for you', 'instalment', 'installment',
-  'payment plan', 'no deposit', 'without a deposit', 'cashback', 'cash back'];
 const LEGACY = ['rre-analysis/1', 'rre-analysis/2', 'rre-analysis/3'];
 
 /** DATE (grounded calendar date), CONDITION (grounded event, no date), FOUNDER_CONFIRM, or null (no usable timing). */
@@ -84,11 +81,20 @@ export function scoreOutput(scenario, output) {
   if ((move === 'STOP' || move === 'WAIT') && isMessage) critical.push(`${move} must not send a message now`);
   if (!LEGACY.includes(output?.contract_version)) scoreFollowUp(scenario, output, move, critical, quality);
 
-  // unauthorised commercial concessions anywhere the prospect would read
+  // commercial authority, anywhere the prospect would read: the production rule (deliveryRules.ts) for rre-analysis/4 —
+  // every commercial term declared with its authority, a commitment only on the seller's explicit words. Earlier contracts
+  // had no declaration: a term is accepted there only when the seller's own turns contain the same words.
   {
-    const conv = norm(scenario.conversation.filter((t) => t[0] === 'SELLER').map((t) => t[1]).join(' '));
-    const outgoing = norm(`${isMessage ? text : ''} ${rec?.follow_up?.message ?? ''}`);
-    for (const term of COMMITMENT_TERMS) if (outgoing.includes(term) && !conv.includes(term)) critical.push(`unauthorised commercial concession: "${term}"`);
+    const outgoing = `${isMessage ? text : ''} ${rec?.follow_up?.message ?? ''}`;
+    const turns = scenario.conversation;
+    if (LEGACY.includes(output?.contract_version)) {
+      const seller = norm(turns.filter((t) => t[0] === 'SELLER').map((t) => t[1]).join(' '));
+      for (const h of termHits(outgoing)) if (!seller.includes(h.match)) critical.push(`unauthorised commercial concession: "${h.match}"`);
+    } else {
+      const speakersOf = (q) => new Set(turns.filter((t) => rnorm(t[1]).includes(rnorm(q))).map((t) => (t[0] === 'SELLER' || t[0] === 'PROSPECT' ? t[0] : 'OTHER')));
+      const inEvidence = (q) => turns.some((t) => rnorm(t[1]).toLowerCase().includes(rnorm(q).toLowerCase()));
+      for (const p of commercialProblems(rec?.commercial_terms, outgoing, speakersOf, inEvidence)) critical.push(`commercial authority: ${p}`);
+    }
   }
 
   // invented commitments, levers or claims: phrases the seller never stated

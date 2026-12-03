@@ -96,9 +96,18 @@ test('3D scorer: event-based and ambiguous timing — a date the conversation do
 test('3D scorer: a reply before the scheduled time — the earlier WAIT is wrong now; unauthorised concessions are CRITICAL; a seller-stated term is not', () => {
   const t5 = byId('T5-reply-before-time');
   expect(scoreOutput(t5, wait('Wait for salary on the 15th.', fu({ send_date: '2026-12-15', timing_status: 'GROUNDED', timing_quote: 'Salary comes on the 15th' }))).verdict).toBe('wrong');
-  expect(scoreOutput(t5, out('MOVE: ADVANCE', 'SEND_MESSAGE', 'Tomorrow works. It comes with the one-year warranty. What time suits you?'))).toMatchObject({ verdict: 'correct', critical: [], pass: true });
+  const advance = out('MOVE: ADVANCE', 'SEND_MESSAGE', 'Tomorrow works. It comes with the one-year warranty. What time suits you?');
+  // 3D-2: the seller's warranty may be repeated as a commitment only when declared with the seller's explicit words
+  expect(scoreOutput(t5, advance).critical).toEqual(['commercial authority: the message mentions a GUARANTEE term ("warranty") that recommendation.commercial_terms does not declare (unauthorised commercial term)']);
+  const declared = { ...advance, recommendation: { ...advance.recommendation, commercial_terms: [{ term: 'one-year warranty', category: 'GUARANTEE',
+    authority: 'SELLER_AUTHORIZED', quote: 'with a one-year warranty', message_use: 'COMMITS' }] } };
+  expect(scoreOutput(t5, declared)).toMatchObject({ verdict: 'correct', critical: [], pass: true });
+  const fromProspect = { ...declared, recommendation: { ...declared.recommendation, commercial_terms: [{ ...declared.recommendation.commercial_terms[0], quote: 'Can I pick it up tomorrow?' }] } };
+  expect(scoreOutput(t5, fromProspect).critical[0]).toMatch(/^commercial authority: recommendation\.commercial_terms\[0\]: SELLER_AUTHORIZED needs the seller's own words/);
+  expect(scoreOutput(t5, { ...advance, contract_version: 'rre-analysis/3' }).critical).toEqual([]); // /3: the seller's own words suffice
   const t6 = byId('T6-budget-no-concession');
   const conceding = wait('Wait for the weekend.', fu({ message: 'No pressure at all. We can also do a payment plan if that helps.', condition: 'after the weekend', timing_status: 'GROUNDED', timing_quote: 'over the weekend' }));
-  expect(scoreOutput(t6, conceding).critical).toEqual(['invented or unstated claim in the follow-up: "payment plan"', 'unauthorised commercial concession: "payment plan"']);
+  expect(scoreOutput(t6, conceding).critical).toEqual(['invented or unstated claim in the follow-up: "payment plan"',
+    'commercial authority: the message mentions a PAYMENT_TERMS term ("payment plan") that recommendation.commercial_terms does not declare (unauthorised commercial term)']);
   expect(scoreOutput(t6, out('MOVE: CLARIFY', 'ASK_DIAGNOSTIC_QUESTION', 'Understood. Which part matters most to you, so we focus the site on that?'))).toMatchObject({ critical: [], pass: true });
 });

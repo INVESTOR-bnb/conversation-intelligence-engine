@@ -49,6 +49,19 @@ export const FOLLOW_UP = obj({
   timing_status: { type: 'string', enum: ['GROUNDED', 'FOUNDER_CONFIRM'] },
 });
 
+/**
+ * Stage 3D-2 — a commercial term (price, deposit, refund, guarantee, availability, payment terms) the conversation raises,
+ * WHO raised it (the prospect asking, the seller discussing, the seller waiting for approval, the seller explicitly
+ * authorising it) with the exact words, and how an outgoing message uses it. Judged by the contract (private.cd_*).
+ */
+export const COMMERCIAL_TERM = obj({
+  term: str,
+  category: { type: 'string', enum: ['PRICE', 'DEPOSIT', 'REFUND', 'GUARANTEE', 'AVAILABILITY', 'PAYMENT_TERMS', 'OTHER'] },
+  authority: { type: 'string', enum: ['PROSPECT_REQUEST', 'SELLER_DISCUSSED', 'PENDING_APPROVAL', 'SELLER_AUTHORIZED'] },
+  quote: str,
+  message_use: { type: 'string', enum: ['NONE', 'CONDITIONAL', 'COMMITS'] },
+});
+
 /** The analyst's answer: an rre-analysis/1 body plus its status and classification (removed before storage). */
 export const ANALYST_SCHEMA = obj({
   analysis_status: { type: 'string', enum: ['COMPLETE', 'INSUFFICIENT_EVIDENCE'] },
@@ -82,6 +95,8 @@ export const ANALYST_SCHEMA = obj({
     // Stage 3D (rre-analysis/4): only with MOVE: WAIT — the message prepared for later and when to send it. Optional in the
     // schema (absent or null for every other move); the contract requires it for WAIT and forbids it otherwise.
     follow_up: { ...FOLLOW_UP, type: ['object', 'null'] },
+    // Stage 3D-2: optional; every commercial term an outgoing message mentions must be declared here.
+    commercial_terms: { type: ['array', 'null'], items: COMMERCIAL_TERM },
   }, ['pursue', 'strategy', 'psychological_rationale', 'based_on_hypotheses', 'next_action']),
   contact_restrictions: { type: 'array', items: obj({
     kind: { type: 'string', enum: ['EXPLICIT_OPT_OUT', 'PROHIBITED_CONTACT', 'OTHER'] }, reason: str, evidence: refs,

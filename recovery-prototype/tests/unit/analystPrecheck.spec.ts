@@ -117,15 +117,24 @@ test('3D: WAIT needs a prepared follow-up; STOP and every other move carry none;
 });
 
 test('3D: grounded calendar timing — a real date, the quote verbatim from the conversation, never before the analysis date (business time zone)', () => {
-  const dated = { ...FU, condition: null, send_date: '2026-12-07', send_time: '10:00', timing_quote: 'Let me speak with my wife first' };
+  // the prospect states the day in full; the date-only checks are judged against a quote that fixes 2 Dec / 7 Dec
+  const ev = (day: string) => ({ messages: [{ id: T, kind: 'PASTED_CONVERSATION', body: `${TRANSCRIPT}\n[6] CUSTOMER · Today 09:20 · "I am back on ${day}."` }], screenshots: [] });
+  const p2 = (b: Record<string, unknown>, day: string, ctx?: { nowMs: number; timeZone?: string }) => analystContractProblems('COMPLETE', b, ev(day), ctx);
+  const dated = { ...FU, condition: null, send_date: '2026-12-07', send_time: '10:00', timing_quote: 'I am back on 7 December 2026' };
+  const early = { ...dated, send_date: '2026-12-02', timing_quote: 'I am back on 2 December 2026' };
   const now = Date.UTC(2026, 11, 3, 12); // 2026-12-03 in Lagos
-  expect(problems(waitBody(dated), 'COMPLETE', { nowMs: now })).toEqual([]);
-  expect(problems(waitBody({ ...dated, send_date: '2026-12-02' }), 'COMPLETE', { nowMs: now }))
+  expect(p2(waitBody(dated), '7 December 2026', { nowMs: now })).toEqual([]);
+  expect(p2(waitBody(early), '2 December 2026', { nowMs: now }))
     .toEqual(['recommendation.follow_up.send_date 2026-12-02 is before the analysis date in the business time zone (Africa/Lagos)']);
   // the time zone decides "today": 23:30 UTC on 2 Dec is already 3 Dec in Lagos, still 2 Dec in UTC
   const late = Date.UTC(2026, 11, 2, 23, 30);
-  expect(problems(waitBody({ ...dated, send_date: '2026-12-02' }), 'COMPLETE', { nowMs: late, timeZone: 'Africa/Lagos' })).toHaveLength(1);
-  expect(problems(waitBody({ ...dated, send_date: '2026-12-02' }), 'COMPLETE', { nowMs: late, timeZone: 'UTC' })).toEqual([]);
+  expect(p2(waitBody(early), '2 December 2026', { nowMs: late, timeZone: 'Africa/Lagos' })).toHaveLength(1);
+  expect(p2(waitBody(early), '2 December 2026', { nowMs: late, timeZone: 'UTC' })).toEqual([]);
+  // 3D-2: the date must be the one the quoted words fix; words with no day never ground a date
+  expect(p2(waitBody({ ...dated, send_date: '2026-12-08' }), '7 December 2026'))
+    .toEqual(['recommendation.follow_up.send_date 2026-12-08 does not match the date "7 december 2026" stated in timing_quote']);
+  expect(problems(waitBody({ ...dated, timing_quote: 'Let me speak with my wife first' })))
+    .toEqual(['recommendation.follow_up.send_date: timing_quote states no day or date; a date the conversation does not state is not GROUNDED (use FOUNDER_CONFIRM or an event condition)']);
   expect(problems(waitBody({ ...dated, send_date: '2026-02-30' }))).toContain('recommendation.follow_up.send_date must be a real date YYYY-MM-DD or null');
   expect(problems(waitBody({ ...dated, send_time: '25:00' }))).toContain('recommendation.follow_up.send_time must be HH:MM (24 h) or null');
   expect(problems(waitBody({ ...dated, send_date: null, condition: 'x' }))).toContain('recommendation.follow_up.send_time needs a send_date');
@@ -151,13 +160,29 @@ test('3D: the prepared message — required, at most one question, no unexpected
   expect(problems(waitBody({ ...FU, send_reminder: true }))).toEqual(['recommendation.follow_up: unexpected keys send_reminder']);
 });
 
-test('3D: unauthorised commercial concessions are refused in the follow-up and in an immediate draft, unless the seller stated them', () => {
+test('3D: unauthorised commercial concessions are refused in the follow-up and in an immediate draft, unless declared with their authority', () => {
   expect(problems(waitBody({ ...FU, message: 'Hope the search went well. We can offer a discount if you decide this week.' })))
-    .toEqual(['the message offers "discount", which the seller never stated (unauthorised commercial term)']);
+    .toEqual(['the message mentions a PRICE term ("discount") that recommendation.commercial_terms does not declare (unauthorised commercial term)']);
   expect(problems(waitBody({ ...FU, message: 'Take your time, sir. We can even arrange a payment plan.' })))
-    .toEqual(['the message offers "payment plan", which the seller never stated (unauthorised commercial term)']);
+    .toEqual(['the message mentions a PAYMENT_TERMS term ("payment plan") that recommendation.commercial_terms does not declare (unauthorised commercial term)']);
   expect(problems(body([], [], 'BUYER SIGNAL: x MOVE: RESOLVE NEXT MOVE: y', 'SEND_MESSAGE', 'No problem, and there is no deposit needed now.')))
-    .toEqual(['the message offers "no deposit", which the seller never stated (unauthorised commercial term)']);
-  // the seller wrote "hold the price" in the transcript: repeating the seller's own offer is not a new concession
-  expect(problems(waitBody({ ...FU, message: 'The owner can still hold the price while your lawyer finishes the search.' }))).toEqual([]);
+    .toEqual(['the message mentions a DEPOSIT term ("no deposit") that recommendation.commercial_terms does not declare (unauthorised commercial term)']);
+  // 3D-2: the seller's "I can ask the owner to hold the price" awaits approval: it is never an authorised commitment
+  const hold = 'The owner can still hold the price while your lawyer finishes the search.';
+  expect(problems(waitBody({ ...FU, message: hold }))).toHaveLength(1);
+  const term = (authority: string, message_use: string) => ({ term: 'hold the price', category: 'PRICE', authority, message_use,
+    quote: 'I can ask the owner to hold the price' });
+  const withTerms = (message: string, terms: unknown[]) => {
+    const b = waitBody({ ...FU, message });
+    return { ...b, recommendation: { ...b.recommendation, commercial_terms: terms } };
+  };
+  expect(problems(withTerms(hold, [term('SELLER_AUTHORIZED', 'COMMITS')])))
+    .toEqual(['recommendation.commercial_terms[0]: the seller\'s words are tentative, refused or await approval; label it SELLER_DISCUSSED or PENDING_APPROVAL, never SELLER_AUTHORIZED']);
+  expect(problems(withTerms(hold, [term('PENDING_APPROVAL', 'COMMITS')])))
+    .toEqual(['recommendation.commercial_terms[0]: a message may commit to a term only when the seller explicitly authorised it (authority PENDING_APPROVAL); write a clarifying or conditional message instead']);
+  const ask = 'Hope the search went well, sir. Shall I check with the owner whether he can still hold the price?';
+  expect(problems(withTerms(ask, [term('PENDING_APPROVAL', 'CONDITIONAL')]))).toEqual([]);
+  // the prospect asking is never the seller's authority
+  expect(problems(withTerms(ask, [{ ...term('SELLER_DISCUSSED', 'CONDITIONAL'), quote: 'I won\'t pay any deposit' }])))
+    .toEqual(['recommendation.commercial_terms[0]: SELLER_DISCUSSED needs words written by the seller']);
 });

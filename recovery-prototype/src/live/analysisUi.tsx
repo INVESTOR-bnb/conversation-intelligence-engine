@@ -17,6 +17,9 @@ import {
 const ACTOR = { PROSPECT: 'Prospect', SELLER: 'Seller', UNCLEAR: 'Unclear who' } as const;
 const PURSUE = { PURSUE: 'Pursue recovery', DO_NOT_PURSUE: 'Do not pursue', UNKNOWN: 'Unknown — not enough to decide' } as const;
 const NEXT = { SEND_MESSAGE: 'Message (draft)', ASK_DIAGNOSTIC_QUESTION: 'Diagnostic question', WAIT: 'Wait', STOP_CONTACT: 'Stop contact' } as const;
+const AUTHORITY = { PROSPECT_REQUEST: 'requested by the prospect', SELLER_DISCUSSED: 'discussed by the seller (not offered)',
+  PENDING_APPROVAL: 'waiting for the seller’s approval', SELLER_AUTHORIZED: 'explicitly authorised by the seller' } as const;
+const USE = { NONE: 'not in the message', CONDITIONAL: 'the message only asks or makes it conditional', COMMITS: 'the message commits to it — check the seller really offered it' } as const;
 const VERDICT = {
   UPHOLD: { label: 'Recommendation upheld', cls: 'pill-won' },
   UPHOLD_WITH_CONCERNS: { label: 'Upheld with concerns', cls: 'pill-info' },
@@ -249,6 +252,13 @@ export function FounderAnalysis({ caseId, evidenceVersion }: { caseId: string; e
                   </dd></div>
                 );
               })()}
+              {output.recommendation.commercialTerms.length > 0 && (
+                <div data-testid="commercial-terms"><dt>Commercial terms (founder only)</dt><dd><ul>
+                  {output.recommendation.commercialTerms.map((t, i) => (
+                    <li key={i}>{t.term} ({t.category.toLowerCase().replace('_', ' ')}): {AUTHORITY[t.authority]}; {USE[t.messageUse]}. Quoted: “{t.quote}”</li>
+                  ))}
+                </ul></dd></div>
+              )}
             </dl>
             {output.reasonsNotToPursue.length > 0 && (
               <ul data-testid="reasons-not-to-pursue">{output.reasonsNotToPursue.map((r, i) => <li key={i}>Reason not to pursue: {r.reason}</li>)}</ul>

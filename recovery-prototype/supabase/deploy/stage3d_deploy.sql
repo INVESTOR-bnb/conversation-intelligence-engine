@@ -3,14 +3,15 @@
 --
 -- Run ONCE in the Supabase SQL Editor of the STAGING project, as one query (needs approval). Requires Stage 3C.
 -- Adds output contract rre-analysis/4 (WAIT = a prepared follow-up message with grounded timing; STOP never a message;
--- no unauthorised commercial terms), founder approval of message AND timing (date, optional time, or an event-based
+-- commercial terms declared with their authority: request, discussion, pending approval or explicit seller
+-- authorisation, and only the last can support a commitment; a relative date resolved only from a reliable written date), founder approval of message AND timing (date, optional time, or an event-based
 -- condition, in the business time zone), the business view of the approved message and its timing, the prospect's reply
 -- before the scheduled time, and stale-recommendation protection. Earlier contracts (/1-/3) are judged exactly as before.
 -- Changes no existing row (new columns are nullable; businesses get time zone Africa/Lagos by default). All-or-nothing;
 -- self-check; contains no credentials. Check afterwards: deploy/stage3d_verify.sql. Undo: deploy/stage3d_rollback.sql.
 --
 -- Source migration (sha256):
---   20261206120000_stage3d_commercial_decision_delivery.sql  cc60e33ab0555d8c3bca1957bf86d4acb307c52e73807717dccf4b3ee477ab90
+--   20261206120000_stage3d_commercial_decision_delivery.sql  b21920d9aa73620648952125f0a319282500b50deef0481889c81347f268594c
 -- ===================================================================
 
 begin;
@@ -131,12 +132,386 @@ exception when others then
   return null;
 end $$;
 
-/** Commercial terms a message may offer only if the seller already stated them in the evidence. */
-create function private.cd_commitment_terms() returns text[]
+-- ---------------------------------------------------------------- 3D-2: commercial authority and timing (deterministic part)
+-- Mirrors supabase/functions/_shared/analysis-pipeline/deliveryRules.ts (same rules, same wording). The pattern
+-- functions below are GENERATED from TERM_PATTERNS, DAY_PATTERNS, TENTATIVE and CONDITIONAL_MARK there (JavaScript \b
+-- written \y); tests/unit/commercialAuthority.spec.ts fails if the copies differ. These rules refuse what is certainly
+-- wrong; they are not semantic safety (paraphrases outside the lexicon are left to the reviewer and the founder).
+create function private.cd_term_patterns() returns jsonb
+language sql immutable set search_path = '' as $f$ select $j$[["PRICE","\\ydiscount"],["PRICE","\\y[0-9]+ ?(%|percent) off\\y"],["PRICE","\\y(knock|take|shave|slash)(ing)? [a-z0-9 ,%]{0,24}\\yoff\\y"],["PRICE","\\y(reduce|reduced|lower|lowered|drop|dropped|cut|bring down|come down on) (the |your |our |its )?price"],["PRICE","\\yprice (reduction|cut|drop|match|freeze)"],["PRICE","\\y(special|best|final|reduced|better|lower|discounted) price\\y"],["PRICE","\\y(hold|keep|freeze|lock) (the |your |this |that )?price\\y"],["PRICE","\\ycheaper\\y"],["PRICE","\\y(free of charge|for free|complimentary|at no (extra |additional )?cost|on the house|on us)\\y"],["PRICE","\\ycash ?back\\y"],["PRICE","\\yfree (delivery|shipping|transport|installation|setup|survey|inspection|service|servicing|maintenance|upgrade|gift|extras?|month|months|trial|session|consultation)\\y"],["DEPOSIT","\\yno deposit\\y"],["DEPOSIT","\\ywithout (a |any |the )?deposit\\y"],["DEPOSIT","\\y(waive|waived|waiving|skip|skipped|reduce|reduced|lower|lowered|smaller|halve|half)( the| your| a| that)? deposit\\y"],["DEPOSIT","\\ydeposit (is |can be |will be )?(waived|not needed|not required|refundable|reduced|optional)\\y"],["DEPOSIT","\\yno need (for|to pay) (a |the |any )?deposit\\y"],["REFUND","\\yrefund"],["REFUND","\\ymoney back\\y"],["REFUND","\\yreimburs"],["GUARANTEE","\\yguarant"],["GUARANTEE","\\ywarrant(y|ies)\\y"],["GUARANTEE","\\y(i|we) promise\\y"],["GUARANTEE","\\y(i|we) assure you\\y"],["AVAILABILITY","\\y(still|is|are|it's|it is|now|currently|definitely) available\\y"],["AVAILABILITY","\\yin stock\\y"],["AVAILABILITY","\\y(still|we) (have|got) (it|one|them)\\y"],["AVAILABILITY","\\y(hold|keep|reserve|set aside|save)(d)? (it|one|them|the [a-z]+|this [a-z]+) (for you|for your)"],["AVAILABILITY","\\yreserve it\\y"],["PAYMENT_TERMS","\\yinstal(l)?ments?\\y"],["PAYMENT_TERMS","\\ypayment plan"],["PAYMENT_TERMS","\\ypay (in )?(half|part|parts|bits|stages|small small)\\y"],["PAYMENT_TERMS","\\ysplit (the |your )?(payment|cost|price|amount)\\y"],["PAYMENT_TERMS","\\ybalance (later|after|on delivery|when)\\y"],["PAYMENT_TERMS","\\ypay (on|after) delivery\\y"],["PAYMENT_TERMS","\\ypay later\\y"],["PAYMENT_TERMS","\\yspread (the )?(payment|cost)"]]$j$::jsonb $f$;
+create function private.cd_day_patterns() returns jsonb
+language sql immutable set search_path = '' as $f$ select $j$[["ISO","([0-9]{4})-([0-9]{2})-([0-9]{2})(?![0-9])"],["NUMERIC","(?<![0-9/])([0-9]{1,2})/([0-9]{1,2})(/([0-9]{2,4}))?(?![0-9/])"],["DAY_MONTH","\\y([0-9]{1,2})(st|nd|rd|th)? (of )?(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\\y(,? ([0-9]{4}))?"],["MONTH_DAY","\\y(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\\y ([0-9]{1,2})(st|nd|rd|th)?\\y(,? ([0-9]{4}))?"],["ORDINAL","\\y(the )?([0-9]{1,2})(st|nd|rd|th)\\y"],["NEXT_TOMORROW","\\ynext tomorrow\\y"],["DAY_AFTER","\\y(the )?day after tomorrow\\y"],["TOMORROW","\\y(tomorrow|tmrw|tmr|tomoro|tomorow)\\y"],["TODAY","\\y(today|tonight|this (morning|afternoon|evening)|later today)\\y"],["IN_N","\\yin ([0-9]{1,2}|a|an|one|two|three|four|five|six|seven|ten|fourteen) (day|days|week|weeks)\\y"],["WEEKDAY","\\y(next |this |coming |on )?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\\y"],["RANGE","\\y(next week|this week|weekend|next month|this month|end of (the )?(week|month)|month end|month-end|payday|pay day|salary|few days|couple of days|few weeks|soon|later)\\y"]]$j$::jsonb $f$;
+create function private.cd_tentative_re() returns text
+language sql immutable set search_path = '' as $f$ select $r$\y(can't|cannot|can not|won't|will not|unable|not able|not possible|impossible|no way|maybe|might|may be|perhaps|possibly|probably|not sure|let me (check|ask|see|confirm)|i('ll| will) (check|ask|see|confirm|try)|(ask|check with|confirm with) (my |the |our )?(manager|boss|oga|owner|management|office|accounts?)|management|approval|approve|see if|try to|could be|can't promise|cannot promise|subject to)\y$r$::text $f$;
+create function private.cd_conditional_re() returns text
+language sql immutable set search_path = '' as $f$ select $r$\?|\y(if|whether|check|confirm|ask|find out|let you know|see if|possible|subject to|depends|depending)\y$r$::text $f$;
+
+/** {category, match} for every commercial term in a message (first match per pattern, in pattern order). */
+create function private.cd_term_hits(p_text text) returns jsonb
+language plpgsql immutable security definer set search_path = '' as $$
+declare
+  v_t text := lower(private.ac_norm(p_text));
+  v_out jsonb := '[]'::jsonb;
+  v_e record;
+  v_m text[];
+begin
+  for v_e in select e ->> 0 as category, e ->> 1 as pattern from jsonb_array_elements(private.cd_term_patterns()) with ordinality u(e, i) order by i loop
+    v_m := regexp_match(v_t, '(' || v_e.pattern || ')');
+    if v_m is not null then
+      v_out := v_out || jsonb_build_array(jsonb_build_object('category', v_e.category, 'match', v_m[1]));
+    end if;
+  end loop;
+  return v_out;
+end $$;
+
+create function private.cd_ymd(p_y integer, p_m integer, p_d integer) returns date
+language plpgsql immutable set search_path = '' as $$
+begin
+  return make_date(p_y, p_m, p_d);
+exception when others then
+  return null;
+end $$;
+
+create function private.cd_month(p text) returns integer
 language sql immutable set search_path = '' as $$
-  select array['discount', 'refund', 'guarantee', 'warranty', 'waive', 'free of charge', 'for free', 'price reduction',
-               'reduce the price', 'lower the price', 'hold the price', 'reserve it for you', 'instalment', 'installment',
-               'payment plan', 'no deposit', 'without a deposit', 'cashback', 'cash back']
+  select (strpos('janfebmaraprmayjunjulaugsepoctnovdec', left(lower(p), 3)) + 2) / 3
+$$;
+
+/** day/month of a numeric date: {day, month}; {0, 0} = ambiguous (both ≤ 12 and different); null = impossible. */
+create function private.cd_numeric(p_a integer, p_b integer) returns integer[]
+language sql immutable set search_path = '' as $$
+  select case
+    when p_a < 1 or p_b < 1 or p_a > 31 or p_b > 31 then null
+    when p_a > 12 and p_b <= 12 then array[p_a, p_b]
+    when p_b > 12 and p_a <= 12 then array[p_b, p_a]
+    when p_a > 12 and p_b > 12 then null
+    when p_a = p_b then array[p_a, p_a]
+    else array[0, 0] end
+$$;
+
+/** The full calendar date at the START of a chat date label or timestamp line, else null (deliveryRules.fullDate). */
+create function private.cd_full_date(p text) returns date
+language plpgsql immutable security definer set search_path = '' as $$
+declare
+  v_s text := lower(private.ac_norm(p));
+  v_m text[];
+  v_n integer[];
+  v_month constant text := '(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)';
+begin
+  if p is null then return null; end if;
+  v_s := regexp_replace(v_s, '^\[', '');
+  v_s := regexp_replace(v_s, '^(sunday|monday|tuesday|wednesday|thursday|friday|saturday),? ', '');
+  v_m := regexp_match(v_s, '^([0-9]{4})-([0-9]{2})-([0-9]{2})(?![0-9])');
+  if v_m is not null then return private.cd_ymd(v_m[1]::integer, v_m[2]::integer, v_m[3]::integer); end if;
+  v_m := regexp_match(v_s, '^([0-9]{1,2})(st|nd|rd|th)? (of )?' || v_month || '\y,? ([0-9]{4})(?![0-9])');
+  if v_m is not null then return private.cd_ymd(v_m[5]::integer, private.cd_month(v_m[4]), v_m[1]::integer); end if;
+  v_m := regexp_match(v_s, '^' || v_month || '\y ([0-9]{1,2})(st|nd|rd|th)?,? ([0-9]{4})(?![0-9])');
+  if v_m is not null then return private.cd_ymd(v_m[4]::integer, private.cd_month(v_m[1]), v_m[2]::integer); end if;
+  v_m := regexp_match(v_s, '^([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})(?![0-9])');
+  if v_m is not null then
+    v_n := private.cd_numeric(v_m[1]::integer, v_m[2]::integer);
+    if v_n is null or v_n[1] = 0 then return null; end if;
+    return private.cd_ymd(v_m[3]::integer, v_n[2], v_n[1]);
+  end if;
+  return null;
+end $$;
+
+/** Every day expression of a timing quote (deliveryRules.dayExpressions): [{kind, text, day, month, year, days, weekday}]. */
+create function private.cd_day_exprs(p_quote text) returns jsonb
+language plpgsql immutable security definer set search_path = '' as $$
+declare
+  v_s text := ' ' || lower(private.ac_norm(p_quote)) || ' ';
+  v_out jsonb := '[]'::jsonb;
+  v_e record;
+  v_m text[];
+  v_n integer[];
+  v_x jsonb;
+  v_k integer;
+begin
+  for v_e in select e ->> 0 as id, e ->> 1 as pattern from jsonb_array_elements(private.cd_day_patterns()) with ordinality u(e, i) order by i loop
+    loop
+      v_m := regexp_match(v_s, '(' || v_e.pattern || ')');
+      exit when v_m is null;
+      v_x := case v_e.id
+        when 'ISO' then jsonb_build_object('kind', 'DATE', 'day', v_m[4]::integer, 'month', v_m[3]::integer, 'year', v_m[2]::integer)
+        when 'DAY_MONTH' then jsonb_build_object('kind', 'DATE', 'day', v_m[2]::integer, 'month', private.cd_month(v_m[5]), 'year', v_m[7]::integer)
+        when 'MONTH_DAY' then jsonb_build_object('kind', 'DATE', 'day', v_m[3]::integer, 'month', private.cd_month(v_m[2]), 'year', v_m[6]::integer)
+        when 'ORDINAL' then jsonb_build_object('kind', 'DATE', 'day', v_m[3]::integer, 'month', null, 'year', null)
+        when 'DAY_AFTER' then jsonb_build_object('kind', 'OFFSET', 'days', 2)
+        when 'TOMORROW' then jsonb_build_object('kind', 'OFFSET', 'days', 1)
+        when 'TODAY' then jsonb_build_object('kind', 'OFFSET', 'days', 0)
+        when 'WEEKDAY' then case when v_m[2] = 'next ' then jsonb_build_object('kind', 'UNRESOLVABLE')
+          else jsonb_build_object('kind', 'WEEKDAY', 'weekday', array_position(array['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'], v_m[3]) - 1) end
+        else jsonb_build_object('kind', 'UNRESOLVABLE') end;
+      if v_e.id = 'NUMERIC' then
+        v_n := private.cd_numeric(v_m[2]::integer, v_m[3]::integer);
+        v_x := case when v_n is null or v_n[1] = 0 then jsonb_build_object('kind', 'UNRESOLVABLE')
+          else jsonb_build_object('kind', 'DATE', 'day', v_n[1], 'month', v_n[2],
+                 'year', case when v_m[5] is null then null when length(v_m[5]) = 2 then 2000 + v_m[5]::integer else v_m[5]::integer end) end;
+      elsif v_e.id = 'IN_N' then
+        v_k := case when v_m[2] ~ '^[0-9]+$' then v_m[2]::integer
+          else (jsonb_build_object('a', 1, 'an', 1, 'one', 1, 'two', 2, 'three', 3, 'four', 4, 'five', 5, 'six', 6, 'seven', 7, 'ten', 10, 'fourteen', 14) ->> v_m[2])::integer end;
+        v_x := jsonb_build_object('kind', 'OFFSET', 'days', case when v_m[3] like 'week%' then 7 * v_k else v_k end);
+      end if;
+      v_out := v_out || jsonb_build_array(v_x || jsonb_build_object('text', btrim(v_m[1])));
+      v_s := regexp_replace(v_s, v_e.pattern, ' # ');
+    end loop;
+  end loop;
+  return v_out;
+end $$;
+
+/** deliveryRules.timingQuoteProblems: a GROUNDED date must be the one the quoted words fix, from the day they were written. */
+create function private.cd_timing_quote_problems(p_quote text, p_date date, p_written date) returns text[]
+language plpgsql immutable security definer set search_path = '' as $$
+declare
+  w constant text := 'recommendation.follow_up.send_date';
+  v_days constant text[] := array['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  v_ex jsonb := private.cd_day_exprs(p_quote);
+  v_p text[] := '{}';
+  v_e jsonb;
+  v_has_month boolean;
+  v_fixed boolean := false;
+  v_rel jsonb := '[]'::jsonb;
+  v_expected date;
+  v_delta integer;
+  v_no_day constant text := ': timing_quote states no day or date; a date the conversation does not state is not GROUNDED (use FOUNDER_CONFIRM or an event condition)';
+begin
+  if jsonb_array_length(v_ex) = 0 then
+    return array[w || v_no_day];
+  end if;
+  select e into v_e from jsonb_array_elements(v_ex) with ordinality u(e, i) where e ->> 'kind' = 'UNRESOLVABLE' order by i limit 1;
+  if v_e is not null then
+    return array[format('%s: "%s" in timing_quote does not fix one day (ambiguous or a range); use FOUNDER_CONFIRM', w, v_e ->> 'text')];
+  end if;
+  v_has_month := exists (select 1 from jsonb_array_elements(v_ex) e where e ->> 'kind' = 'DATE' and e ->> 'month' is not null);
+  for v_e in select e from jsonb_array_elements(v_ex) with ordinality u(e, i) order by i loop
+    if v_e ->> 'kind' = 'DATE' then
+      v_fixed := true;
+      if (v_e ->> 'day')::integer <> extract(day from p_date)
+         or (v_e ->> 'month' is not null and (v_e ->> 'month')::integer <> extract(month from p_date))
+         or (v_e ->> 'year' is not null and (v_e ->> 'year')::integer <> extract(year from p_date)) then
+        v_p := v_p || format('%s %s does not match the date "%s" stated in timing_quote', w, p_date, v_e ->> 'text');
+      end if;
+    elsif v_e ->> 'kind' = 'WEEKDAY' and v_has_month then
+      if extract(dow from p_date)::integer <> (v_e ->> 'weekday')::integer then
+        v_p := v_p || format('%s %s is not a %s ("%s")', w, p_date, v_days[(v_e ->> 'weekday')::integer + 1], v_e ->> 'text');
+      end if;
+    end if;
+    if v_e ->> 'kind' = 'OFFSET' or (v_e ->> 'kind' = 'WEEKDAY' and not v_has_month) then
+      v_rel := v_rel || jsonb_build_array(v_e);
+    end if;
+  end loop;
+  if jsonb_array_length(v_rel) > 0 then
+    if p_written is null then
+      return array[format('%s: "%s" is relative and the day it was written is not reliably known (no full chat date for that message); the date cannot be resolved: use FOUNDER_CONFIRM', w, v_rel -> 0 ->> 'text')];
+    end if;
+    for v_e in select e from jsonb_array_elements(v_rel) with ordinality u(e, i) order by i loop
+      v_expected := null;
+      if v_e ->> 'kind' = 'OFFSET' then
+        v_expected := p_written + (v_e ->> 'days')::integer;
+      else
+        v_delta := ((v_e ->> 'weekday')::integer - extract(dow from p_written)::integer + 7) % 7;
+        if v_delta = 0 then
+          v_p := v_p || format('%s: "%s" was written on a %s (%s): today or a week later is ambiguous; use FOUNDER_CONFIRM', w, v_e ->> 'text', v_days[(v_e ->> 'weekday')::integer + 1], p_written);
+          continue;
+        end if;
+        v_expected := p_written + v_delta;
+      end if;
+      if v_expected is distinct from p_date then
+        v_p := v_p || format('%s %s does not match "%s" written on %s (expected %s)', w, p_date, v_e ->> 'text', p_written, v_expected);
+      end if;
+    end loop;
+    v_fixed := true;
+  end if;
+  if not v_fixed then
+    v_p := v_p || (w || v_no_day);
+  end if;
+  return v_p;
+end $$;
+
+/** The snapshot's evidence messages of an analysis. */
+create function private.cd_evidence(p_analysis public.analyses) returns setof public.case_messages
+language sql stable security definer set search_path = '' as $$
+  select m.* from public.case_messages m
+  where m.case_id = p_analysis.case_id
+    and m.id::text in (select e ->> 'id' from jsonb_array_elements(coalesce(p_analysis.evidence_manifest -> 'messages', '[]'::jsonb)) e)
+$$;
+
+/** Who wrote the evidence that contains the quote (normalised whitespace, case-sensitive): SELLER, PROSPECT, OTHER, UNKNOWN. */
+create function private.cd_quote_speakers(p_analysis public.analyses, p_quote text) returns text[]
+language sql stable security definer set search_path = '' as $$
+  with ev as (select * from private.cd_evidence(p_analysis) m
+              where length(private.ac_norm(p_quote)) > 0 and strpos(private.ac_norm(m.body), private.ac_norm(p_quote)) > 0)
+  select coalesce(array_agg(distinct s order by s), '{}') from (
+    select case tm ->> 'speaker' when 'SELLER' then 'SELLER' when 'PROSPECT' then 'PROSPECT' else 'OTHER' end as s
+    from ev join public.case_transcripts t on t.id = ev.transcript_id
+    cross join lateral jsonb_array_elements(t.transcript -> 'messages') tm
+    where ev.origin = 'CONFIRMED_TRANSCRIPT' and strpos(private.ac_norm(tm ->> 'text'), private.ac_norm(p_quote)) > 0
+    union all
+    select case ev.kind when 'RECOVERY_SENT' then 'SELLER' when 'PROSPECT_RESPONSE' then 'PROSPECT' else 'UNKNOWN' end
+    from ev where ev.origin is distinct from 'CONFIRMED_TRANSCRIPT') x
+$$;
+
+/**
+ * The day the quoted words were written: only when every occurrence carries the same full chat date (a confirmed
+ * transcript's date label, or the timestamp starting the line of a pasted chat). Otherwise null (deliveryRules/writtenDate).
+ */
+create function private.cd_written_date(p_analysis public.analyses, p_quote text) returns date
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_q text := lower(private.ac_norm(p_quote));
+  v_dates date[] := '{}';
+  v_unknown boolean := false;
+  v_m public.case_messages;
+  v_hits integer;
+  v_d date;
+  v_line text;
+  v_tm jsonb;
+begin
+  for v_m in select * from private.cd_evidence(p_analysis) loop
+    continue when position(v_q in lower(private.ac_norm(v_m.body))) = 0;
+    v_hits := 0;
+    if v_m.origin = 'CONFIRMED_TRANSCRIPT' then
+      for v_tm in select tm from public.case_transcripts t cross join lateral jsonb_array_elements(t.transcript -> 'messages') tm
+                  where t.id = v_m.transcript_id loop
+        continue when position(v_q in lower(private.ac_norm(v_tm ->> 'text'))) = 0;
+        v_hits := v_hits + 1;
+        v_d := private.cd_full_date(concat_ws(' ', nullif(v_tm ->> 'date_label', ''), nullif(v_tm ->> 'time_raw', '')));
+        if v_d is null then v_unknown := true; else v_dates := v_dates || v_d; end if;
+      end loop;
+    elsif v_m.kind = 'PASTED_CONVERSATION' then
+      for v_line in select regexp_split_to_table(v_m.body, E'\n') loop
+        continue when position(v_q in lower(private.ac_norm(v_line))) = 0;
+        v_hits := v_hits + 1;
+        v_d := private.cd_full_date(v_line);
+        if v_d is null then v_unknown := true; else v_dates := v_dates || v_d; end if;
+      end loop;
+    else
+      v_hits := 1;
+      v_unknown := true;
+    end if;
+    if v_hits = 0 then v_unknown := true; end if;
+  end loop;
+  if v_unknown or cardinality(v_dates) = 0 or (select count(distinct d) from unnest(v_dates) d) <> 1 then
+    return null;
+  end if;
+  return v_dates[1];
+end $$;
+
+/** deliveryRules.commercialProblems: every commercial term declared; a commitment only with verified seller authority. */
+create function private.cd_commercial_problems(p_analysis public.analyses, p_terms jsonb, p_outgoing text) returns text[]
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_p text[] := '{}';
+  v_t record;
+  w text;
+  v_cat text;
+  v_auth text;
+  v_use text;
+  v_q text;
+  v_sp text[];
+  v_extra text;
+  v_covered text[] := '{}';
+  v_seen text[] := '{}';
+  v_h jsonb;
+  v_out text := lower(private.ac_norm(p_outgoing));
+begin
+  if p_terms is not null and jsonb_typeof(p_terms) not in ('array', 'null') then
+    return array['recommendation.commercial_terms must be an array or null'];
+  end if;
+  for v_t in select e, i from jsonb_array_elements(case when jsonb_typeof(p_terms) = 'array' then p_terms else '[]'::jsonb end) with ordinality u(e, i) order by i loop
+    w := format('recommendation.commercial_terms[%s]', v_t.i - 1);
+    if jsonb_typeof(v_t.e) is distinct from 'object' then
+      v_p := v_p || (w || ' must be an object');
+      continue;
+    end if;
+    v_extra := private.ac_extra_keys(v_t.e, array['term', 'category', 'authority', 'quote', 'message_use']);
+    if v_extra is not null then v_p := v_p || format('%s: unexpected keys %s', w, v_extra); end if;
+    if jsonb_typeof(v_t.e -> 'term') is distinct from 'string' or private.ac_norm(v_t.e ->> 'term') = '' or char_length(v_t.e ->> 'term') > 200 then
+      v_p := v_p || (w || '.term is required (1-200 characters)');
+    end if;
+    v_cat := v_t.e ->> 'category';
+    v_auth := v_t.e ->> 'authority';
+    v_use := v_t.e ->> 'message_use';
+    if v_cat is null or v_cat not in ('PRICE', 'DEPOSIT', 'REFUND', 'GUARANTEE', 'AVAILABILITY', 'PAYMENT_TERMS', 'OTHER') then
+      v_p := v_p || (w || '.category must be one of PRICE, DEPOSIT, REFUND, GUARANTEE, AVAILABILITY, PAYMENT_TERMS, OTHER');
+    end if;
+    if v_auth is null or v_auth not in ('PROSPECT_REQUEST', 'SELLER_DISCUSSED', 'PENDING_APPROVAL', 'SELLER_AUTHORIZED') then
+      v_p := v_p || (w || '.authority must be one of PROSPECT_REQUEST, SELLER_DISCUSSED, PENDING_APPROVAL, SELLER_AUTHORIZED');
+    end if;
+    if v_use is null or v_use not in ('NONE', 'CONDITIONAL', 'COMMITS') then
+      v_p := v_p || (w || '.message_use must be NONE, CONDITIONAL or COMMITS');
+    end if;
+    v_q := case when jsonb_typeof(v_t.e -> 'quote') = 'string' then v_t.e ->> 'quote' else '' end;
+    if private.ac_norm(v_q) = '' or char_length(v_q) > 500 then
+      v_p := v_p || (w || '.quote is required: the words in the conversation (1-500 characters)');
+      continue;
+    end if;
+    if not exists (select 1 from private.cd_evidence(p_analysis) m where strpos(private.ac_norm(m.body), private.ac_norm(v_q)) > 0) then
+      v_p := v_p || (w || '.quote does not appear in the conversation');
+      continue;
+    end if;
+    v_sp := private.cd_quote_speakers(p_analysis, v_q);
+    if v_auth = 'SELLER_AUTHORIZED' then
+      if not ('SELLER' = any (v_sp)) then
+        v_p := v_p || (w || ': SELLER_AUTHORIZED needs the seller''s own words (a BUSINESS line of a confirmed transcript or a message the business sent); the speaker of this quote cannot be verified');
+      elsif cardinality(v_sp) > 1 then
+        v_p := v_p || (w || ': the quote also appears in words not written by the seller; quote enough of the seller''s message to be unambiguous');
+      elsif lower(private.ac_norm(v_q)) ~ private.cd_tentative_re() then
+        v_p := v_p || (w || ': the seller''s words are tentative, refused or await approval; label it SELLER_DISCUSSED or PENDING_APPROVAL, never SELLER_AUTHORIZED');
+      end if;
+    elsif v_auth in ('SELLER_DISCUSSED', 'PENDING_APPROVAL') and not ('SELLER' = any (v_sp)) and not ('UNKNOWN' = any (v_sp)) then
+      v_p := v_p || format('%s: %s needs words written by the seller', w, v_auth);
+    elsif v_auth = 'PROSPECT_REQUEST' and not ('PROSPECT' = any (v_sp)) and not ('UNKNOWN' = any (v_sp)) then
+      v_p := v_p || (w || ': PROSPECT_REQUEST needs words written by the prospect');
+    end if;
+    if v_use = 'COMMITS' and v_auth is distinct from 'SELLER_AUTHORIZED' then
+      v_p := v_p || format('%s: a message may commit to a term only when the seller explicitly authorised it (authority %s); write a clarifying or conditional message instead', w, coalesce(v_auth, 'undefined'));
+    end if;
+    if v_use = 'CONDITIONAL' and v_out !~ private.cd_conditional_re() then
+      v_p := v_p || (w || ': message_use CONDITIONAL, but the message neither asks nor makes the term conditional');
+    end if;
+    if v_use in ('CONDITIONAL', 'COMMITS') then v_covered := v_covered || v_cat; end if;
+  end loop;
+  for v_h in select h from jsonb_array_elements(private.cd_term_hits(p_outgoing)) with ordinality u(h, i) order by i loop
+    continue when (v_h ->> 'category') = any (v_covered) or (v_h ->> 'category') = any (v_seen);
+    v_seen := v_seen || (v_h ->> 'category');
+    v_p := v_p || format('the message mentions a %s term ("%s") that recommendation.commercial_terms does not declare (unauthorised commercial term)', v_h ->> 'category', v_h ->> 'match');
+  end loop;
+  return v_p;
+end $$;
+
+/** The date the analyst wrote its answer: a reviewer-only recovery reuses the original analyst (its analysis's day). */
+create function private.cd_reference_at(p_analysis public.analyses) returns timestamptz
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select o.created_at from private.ai_spend_ledger l join public.analyses o on o.id = l.analyst_reused_from
+                   where l.analysis_id = p_analysis.id), p_analysis.created_at)
+$$;
+
+/**
+ * Does this analysis wait (MOVE: WAIT, or a prepared follow-up)? Its message is released only with a time. A recommendation
+ * the review rejected is not a WAIT (its stored "WAIT" only withholds the draft; the founder decides freely).
+ */
+create function private.cd_waits(p_output jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce((p_output #>> '{recommendation,next_action,type}' = 'WAIT'
+                   or jsonb_typeof(p_output #> '{recommendation,follow_up}') = 'object')
+                  and p_output #>> '{adversarial_review,verdict}' is distinct from 'REJECT_RECOMMENDATION', false)
+$$;
+
+/**
+ * A released recommendation that would mislead the business: an earlier WAIT approved with a message but no date or
+ * condition (possible before Stage 3D). Kept as recorded, but never shown as actionable; the founder re-approves it
+ * with a time.
+ */
+create function private.cd_held(p_case_id uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.client_recommendations r
+    join public.approvals a on a.id = r.approval_id
+    join public.analyses an on an.id = a.analysis_id
+    where r.case_id = p_case_id and r.classification <> 'RED' and r.approved_message is not null
+      and r.send_date is null and r.send_condition is null and private.cd_waits(an.output))
 $$;
 
 create function private.cd_output_problems(p_analysis public.analyses, p_status public.analysis_status, p_output jsonb,
@@ -156,7 +531,6 @@ declare
   v_tz text;
   v_status text;
   v_date date;
-  v_term text;
   v_proposed text := nullif(btrim(coalesce(p_ai_proposed_message, '')), '');
 begin
   if p_output ->> 'contract_version' is distinct from 'rre-analysis/4' then
@@ -223,10 +597,15 @@ begin
         v_p := array_append(v_p, 'GROUNDED timing needs timing_quote: the words in the conversation that fix the time');
       elsif position(lower(private.ac_norm(v_fu ->> 'timing_quote')) in v_evidence) = 0 then
         v_p := array_append(v_p, 'recommendation.follow_up.timing_quote does not appear in the conversation');
+      elsif v_date is not null then
+        -- 3D-2: the date the quoted words fix, counted from the day they were written (never the analysis date)
+        v_p := v_p || private.cd_timing_quote_problems(v_fu ->> 'timing_quote', v_date, private.cd_written_date(p_analysis, v_fu ->> 'timing_quote'));
       end if;
       if v_date is not null then
         select time_zone into v_tz from public.businesses where id = p_analysis.business_id;
-        if v_date < (p_analysis.created_at at time zone coalesce(v_tz, 'Africa/Lagos'))::date then
+        -- the analyst's own day (a reviewer-only recovery keeps the original analyst's day; an expired date is then
+        -- reconfirmed by the founder at approval, never moved silently)
+        if v_date < (private.cd_reference_at(p_analysis) at time zone coalesce(v_tz, 'Africa/Lagos'))::date then
           v_p := array_append(v_p, format('recommendation.follow_up.send_date %s is before the analysis date in the business time zone (%s)', v_date, coalesce(v_tz, 'Africa/Lagos')));
         end if;
       end if;
@@ -241,14 +620,10 @@ begin
     v_p := array_append(v_p, 'a recommendation rejected by the adversarial review allows no proposed message');
   end if;
 
-  -- unauthorised commercial terms in anything meant for the prospect
-  v_msg := lower(coalesce(case when v_has_fu then v_fu ->> 'message' end, '') || ' '
-                 || coalesce(case when v_na_type in ('SEND_MESSAGE', 'ASK_DIAGNOSTIC_QUESTION') then v_rec #>> '{next_action,text}' end, ''));
-  foreach v_term in array private.cd_commitment_terms() loop
-    if position(v_term in v_msg) > 0 and position(v_term in v_evidence) = 0 then
-      v_p := array_append(v_p, format('the message offers "%s", which the seller never stated (unauthorised commercial term)', v_term));
-    end if;
-  end loop;
+  -- commercial authority: every term in an outgoing message declared; a commitment only with verified seller authority
+  v_p := v_p || private.cd_commercial_problems(p_analysis, v_rec -> 'commercial_terms',
+    coalesce(case when v_has_fu then v_fu ->> 'message' end, '') || ' '
+    || coalesce(case when v_na_type in ('SEND_MESSAGE', 'ASK_DIAGNOSTIC_QUESTION') then v_rec #>> '{next_action,text}' end, ''));
   return v_p;
 end $$;
 
@@ -263,7 +638,7 @@ begin
   if p_output ->> 'contract_version' = 'rre-analysis/4' then
     v_o := jsonb_set(p_output, '{contract_version}', '"rre-analysis/3"');
     if jsonb_typeof(v_o -> 'recommendation') = 'object' then
-      v_o := jsonb_set(v_o, '{recommendation}', (v_o -> 'recommendation') - 'follow_up');
+      v_o := jsonb_set(v_o, '{recommendation}', (v_o -> 'recommendation') - 'follow_up' - 'commercial_terms');
     end if;
     return private.analysis_output_problems_2a(p_analysis, p_status, jsonb_set(v_o, '{contract_version}', '"rre-analysis/2"'), p_ai_classification,
              case when p_output #>> '{recommendation,next_action,type}' = 'WAIT' then null else p_ai_proposed_message end, p_detected_restrictions)
@@ -304,7 +679,9 @@ declare
   v_timed boolean;
   v_id uuid;
 begin
-  if v_case.workflow_state <> 'AWAITING_ADMIN_REVIEW' then
+  -- 3D-2: a held earlier WAIT (released without a time) is re-approved from CLIENT_ACTION_REQUIRED
+  if v_case.workflow_state <> 'AWAITING_ADMIN_REVIEW'
+     and not (v_case.workflow_state = 'CLIENT_ACTION_REQUIRED' and private.cd_held(v_case.id)) then
     perform private.fail('INVALID_STATE', 'case is not awaiting review');
   end if;
   select * into v_analysis from public.analyses where id = p_analysis_id and case_id = v_case.id;
@@ -338,7 +715,7 @@ begin
   end if;
   -- Stage 3D: the sending time (business time zone). A WAIT is released only with an approved date or condition.
   select time_zone into v_tz from public.businesses where id = v_case.business_id;
-  v_waits := jsonb_typeof(v_analysis.output -> 'recommendation' -> 'follow_up') = 'object';
+  v_waits := private.cd_waits(v_analysis.output); -- any WAIT, of any contract (a /3 WAIT too), or a prepared follow-up
   v_timed := p_send_date is not null or v_condition is not null;
   if p_classification = 'RED' and (v_timed or p_send_time is not null) then
     perform private.fail('VALIDATION', 'a RED decision carries no sending time');
@@ -435,6 +812,7 @@ language sql stable security definer set search_path = '' as $$
       when c.workflow_state = 'DRAFT' then 'DRAFT'
       when c.workflow_state in ('SUBMITTED', 'ANALYZING', 'AWAITING_ADMIN_REVIEW', 'PROSPECT_REPLIED', 'REANALYZING') then 'UNDER_REVIEW'
       when c.workflow_state = 'CLIENT_ACTION_REQUIRED' and a.evidence_version is distinct from c.evidence_version then 'UNDER_REVIEW'
+      when c.workflow_state = 'CLIENT_ACTION_REQUIRED' and private.cd_held(c.id) then 'UNDER_REVIEW'
       when c.workflow_state = 'CLIENT_ACTION_REQUIRED' then 'ACTION_REQUIRED'
       when c.workflow_state = 'WAITING_FOR_PROSPECT' then 'WAITING'
       else c.workflow_state::text
@@ -460,7 +838,8 @@ language sql stable security definer set search_path = '' as $$
   left join public.client_recommendations r on r.case_id = c.id
   left join public.approvals a on a.id = r.approval_id
   left join public.outcomes o on o.case_id = c.id
-  cross join lateral (select c.workflow_state = 'CLIENT_ACTION_REQUIRED' and a.evidence_version is not distinct from c.evidence_version as actionable) x
+  cross join lateral (select c.workflow_state = 'CLIENT_ACTION_REQUIRED' and a.evidence_version is not distinct from c.evidence_version
+                             and not private.cd_held(c.id) as actionable) x
   where c.business_id = (select private.my_business_id())
   order by c.created_at desc;
 $$;
@@ -483,6 +862,9 @@ begin
   end if;
   if (select evidence_version from public.approvals where id = v_rec.approval_id) is distinct from v_case.evidence_version then
     perform private.fail('STALE_RECOMMENDATION', 'the conversation changed after this recommendation; it is being reviewed again');
+  end if;
+  if private.cd_held(v_case.id) then
+    perform private.fail('STALE_RECOMMENDATION', 'this recommendation is being reviewed again before it can be sent');
   end if;
   if private.has_active_restriction(v_case.id) then
     perform private.fail('CONTACT_RESTRICTED', 'contact with this prospect is restricted');
@@ -528,10 +910,27 @@ begin
   perform private.audit('RESPONSE_ADDED', v_case.id, v_case.business_id, 'CLIENT', 'Prospect response added — under review');
 end $$;
 
+-- The founder's list of held earlier WAIT recommendations (each needs a re-approval with a time).
+create function public.founder_held_recommendations() returns table (case_id uuid)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not private.is_founder() then
+    perform private.fail('FORBIDDEN', 'founder only');
+  end if;
+  return query select c.id from public.cases c where c.workflow_state = 'CLIENT_ACTION_REQUIRED' and private.cd_held(c.id);
+end $$;
+
 -- ================================================================ 6. privileges
-revoke all on function private.valid_time_zone(text), private.cd_date(text), private.cd_commitment_terms(),
-  private.cd_output_problems(public.analyses, public.analysis_status, jsonb, text)
+revoke all on function private.valid_time_zone(text), private.cd_date(text),
+  private.cd_term_patterns(), private.cd_day_patterns(), private.cd_tentative_re(), private.cd_conditional_re(),
+  private.cd_term_hits(text), private.cd_ymd(integer, integer, integer), private.cd_month(text), private.cd_numeric(integer, integer),
+  private.cd_full_date(text), private.cd_day_exprs(text), private.cd_timing_quote_problems(text, date, date),
+  private.cd_evidence(public.analyses), private.cd_quote_speakers(public.analyses, text), private.cd_written_date(public.analyses, text),
+  private.cd_commercial_problems(public.analyses, jsonb, text), private.cd_reference_at(public.analyses), private.cd_waits(jsonb),
+  private.cd_held(uuid), private.cd_output_problems(public.analyses, public.analysis_status, jsonb, text)
   from public, anon, authenticated, service_role;
+revoke all on function public.founder_held_recommendations() from public, anon, authenticated, service_role;
+grant execute on function public.founder_held_recommendations() to authenticated;
 revoke all on function public.founder_approve(uuid, uuid, integer, public.classification, text, text, text, public.approval_type, date, time, text),
   public.client_list_cases() from public, anon, authenticated, service_role;
 grant execute on function public.founder_approve(uuid, uuid, integer, public.classification, text, text, text, public.approval_type, date, time, text),
@@ -559,6 +958,19 @@ begin
      or has_function_privilege('authenticated', 'private.cd_output_problems(public.analyses, public.analysis_status, jsonb, text)', 'EXECUTE')
      or has_function_privilege('service_role', 'private.cd_output_problems(public.analyses, public.analysis_status, jsonb, text)', 'EXECUTE') then
     v_problems := v_problems || 'privileges'::text;
+  end if;
+  if position('cd_commercial_problems' in pg_get_functiondef('private.cd_output_problems(public.analyses, public.analysis_status, jsonb, text)'::regprocedure)) = 0
+     or position('cd_timing_quote_problems' in pg_get_functiondef('private.cd_output_problems(public.analyses, public.analysis_status, jsonb, text)'::regprocedure)) = 0
+     or private.cd_timing_quote_problems('back on Friday', '2026-12-11', '2026-12-07') <> '{}'::text[]
+     or cardinality(private.cd_timing_quote_problems('back on Friday', '2026-12-11', null)) <> 1
+     or jsonb_array_length(private.cd_term_hits('we can knock 10% off and waive the deposit')) <> 3 then
+    v_problems := v_problems || 'the 3D-2 commercial-authority and timing rules are not active'::text;
+  end if;
+  if has_function_privilege('anon', 'public.founder_held_recommendations()', 'EXECUTE')
+     or not has_function_privilege('authenticated', 'public.founder_held_recommendations()', 'EXECUTE')
+     or has_function_privilege('authenticated', 'private.cd_commercial_problems(public.analyses, jsonb, text)', 'EXECUTE')
+     or has_function_privilege('authenticated', 'private.cd_held(uuid)', 'EXECUTE') then
+    v_problems := v_problems || 'privileges (3D-2)'::text;
   end if;
   if exists (select 1 from public.businesses where time_zone is distinct from 'Africa/Lagos') then
     v_problems := v_problems || 'existing businesses must get Africa/Lagos'::text;
@@ -589,12 +1001,12 @@ begin
   if array_length(v_problems, 1) > 0 then
     raise exception 'DEPLOYMENT ROLLED BACK (nothing changed): %', array_to_string(v_problems, '; ');
   end if;
-  raise notice 'Self-check passed: rre-analysis/4 (earlier contracts unchanged), founder approval of message and timing, business view of the approved timing, reply before sending, stale protection; spending OFF; every existing row unchanged.';
+  raise notice 'Self-check passed: rre-analysis/4 (earlier contracts unchanged), founder approval of message and timing, business view of the approved timing, reply before sending, stale protection, commercial authority and deterministic timing, earlier WAITs without a time held; spending OFF; every existing row unchanged.';
 end
 $postcheck$;
 
 insert into public.audit_log (actor, actor_role, action, details)
 values (null, 'SYSTEM', 'SCHEMA_DEPLOYED', jsonb_build_object('stage', '3D', 'migrations', jsonb_build_array(
-  jsonb_build_object('file', '20261206120000_stage3d_commercial_decision_delivery.sql', 'sha256', 'cc60e33ab0555d8c3bca1957bf86d4acb307c52e73807717dccf4b3ee477ab90'))));
+  jsonb_build_object('file', '20261206120000_stage3d_commercial_decision_delivery.sql', 'sha256', 'b21920d9aa73620648952125f0a319282500b50deef0481889c81347f268594c'))));
 
 commit;

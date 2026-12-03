@@ -219,7 +219,7 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
       // A missing or withheld draft is not a rejected prospect (decisionStart, workflow.ts).
       const start = decisionStart(state, latest, output, restrictions);
       // Stage 3D: a WAIT's proposed sending time (founder reviews and approves it with the message)
-      const timing = timingStart(start.classification === 'RED' ? null : output);
+      const timing = timingStart(start.classification === 'RED' ? null : output, today());
       setData({ latest, state, restrictions, verifyNotice: start.notice, draft: start.message || null, timing });
       setForm({ classification: start.classification, message: start.message, deal: CLIENT_TEXT_DEFAULTS[start.classification].deal, next: CLIENT_TEXT_DEFAULTS[start.classification].next,
         sendDate: timing.sendDate, sendTime: timing.sendTime, condition: timing.condition });
@@ -303,6 +303,12 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
             {form.classification !== 'RED' && (
               <fieldset className="field" data-testid="decision-timing">
                 <legend className="field-label">When to send{data.timing.required ? ' (required: this recommendation waits)' : ' (optional)'}</legend>
+                {data.timing.expired && (
+                  <Notice tone="warn"><span data-testid="decision-timing-expired">The proposed date ({data.timing.expired}) has passed. Confirm a new sending time; nothing was changed for you.</span></Notice>
+                )}
+                {data.timing.required && !data.timing.basis && !data.timing.expired && (
+                  <Notice tone="warn"><span data-testid="decision-timing-basis">This recommendation waits, but no sending time was prepared: you decide when (a date or the event to wait for).</span></Notice>
+                )}
                 {data.timing.basis && (
                   <Notice tone={data.timing.founderMustChoose ? 'warn' : 'info'}>
                     <span data-testid="decision-timing-basis">

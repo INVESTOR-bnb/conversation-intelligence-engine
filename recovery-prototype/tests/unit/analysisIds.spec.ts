@@ -99,7 +99,7 @@ test('strategic next move (Stage 3B): one MOVE from the prospect\'s own words, i
   // ~+730 input tokens, ~USD 0.002 per analysis); the bound keeps further growth deliberate
   // Stage 3D adds the prepared follow-up, timing and commercial-authority rules (~+4,700 characters, ~+1,200 input tokens
   // per call, ~USD 0.007 per analysis at kimi-k3 prices)
-  expect(ANALYST_SYSTEM.length + REVIEWER_SYSTEM.length).toBeLessThan(22_500);
+  expect(ANALYST_SYSTEM.length + REVIEWER_SYSTEM.length).toBeLessThan(24_000);
 });
 
 test('Stage 3B: the six moves in priority order, mapped to the existing fields; five sources as one method; no forced questions or invented levers', () => {

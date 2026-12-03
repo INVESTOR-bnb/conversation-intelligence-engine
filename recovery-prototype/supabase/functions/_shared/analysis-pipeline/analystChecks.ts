@@ -6,6 +6,7 @@
 // flags only what is certainly wrong and leaves ambiguous cases to the database.
 
 import type { LoadedEvidence } from './evidence.ts';
+import { commercialProblems, fullDate, timingQuoteProblems, type Speaker } from './deliveryRules.ts';
 
 type J = Record<string, unknown>;
 const obj = (v: unknown): J | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as J) : null);
@@ -32,10 +33,64 @@ export function transcriptEntries(body: string): { speaker: 'PROSPECT' | 'SELLER
   });
 }
 
-/** private.cd_commitment_terms(): commercial terms only the seller may offer (refused unless stated in the evidence). */
-export const COMMITMENT_TERMS = ['discount', 'refund', 'guarantee', 'warranty', 'waive', 'free of charge', 'for free', 'price reduction',
-  'reduce the price', 'lower the price', 'hold the price', 'reserve it for you', 'instalment', 'installment',
-  'payment plan', 'no deposit', 'without a deposit', 'cashback', 'cash back'] as const;
+/**
+ * Stage 3D-2 — a confirmed transcript entry as the database stores it: speaker, the chat date/time shown with it
+ * (date_label + time_raw) and its text, recovered from the rendered line. Mirrors what private.cd_quote_speakers and
+ * private.cd_written_date read from case_transcripts.
+ */
+export function transcriptDetail(body: string): { speaker: Speaker; when: string; text: string }[] | null {
+  if (!TRANSCRIPT_HEAD.test(body)) return null;
+  const starts = [...body.matchAll(ENTRY)];
+  return starts.map((m, i) => {
+    const end = i + 1 < starts.length ? starts[i + 1].index! : body.length;
+    const seg = body.slice(m.index! + m[0].length, end).replace(/ · replying to [^:\n]*: "[^"]*"/, '');
+    const when = /^ · (.*?)(?= · |$)/m.exec(seg)?.[1] ?? '';
+    let text = '';
+    const q = seg.indexOf(' · "');
+    if (q >= 0) text = seg.slice(q + 4).replace(/ · reactions: [^\n]*\s*$/, '').replace(/\s+$/, '').replace(/"$/, '');
+    else text = /screenshot shows: "([\s\S]*)"\)/.exec(seg)?.[1] ?? /unreadable screenshot \(([\s\S]*)\)/.exec(seg)?.[1] ?? '';
+    return { speaker: (m[2] === 'CUSTOMER' ? 'PROSPECT' : m[2] === 'BUSINESS' ? 'SELLER' : 'OTHER') as Speaker, when, text };
+  });
+}
+
+/** private.cd_quote_speakers: who wrote the evidence containing the quote (normalised whitespace, case-sensitive). */
+export function quoteSpeakers(evidence: LoadedEvidence, quote: string): Set<Speaker> {
+  const q = norm(quote);
+  const out = new Set<Speaker>();
+  if (!q) return out;
+  for (const m of evidence.messages) {
+    if (!norm(m.body).includes(q)) continue;
+    const entries = transcriptDetail(m.body);
+    if (entries) { for (const e of entries) if (norm(e.text).includes(q)) out.add(e.speaker); }
+    else if (m.kind === 'RECOVERY_SENT') out.add('SELLER');
+    else if (m.kind === 'PROSPECT_RESPONSE') out.add('PROSPECT');
+    else out.add('UNKNOWN');
+  }
+  return out;
+}
+
+/**
+ * private.cd_written_date: the day the quoted words were written, only when every occurrence carries the same full chat
+ * date (a confirmed-transcript date label, or the timestamp that starts the line of a pasted chat). Otherwise null.
+ */
+export function writtenDate(evidence: LoadedEvidence, quote: string): string | null {
+  const q = norm(quote).toLowerCase();
+  const dates: string[] = [];
+  let unknown = false;
+  for (const m of evidence.messages) {
+    if (!norm(m.body).toLowerCase().includes(q)) continue;
+    const entries = transcriptDetail(m.body);
+    const hits = entries
+      ? entries.filter((e) => norm(e.text).toLowerCase().includes(q)).map((e) => fullDate(e.when))
+      : m.kind === 'PASTED_CONVERSATION'
+        ? m.body.split('\n').filter((l) => norm(l).toLowerCase().includes(q)).map((l) => fullDate(l))
+        : [null];
+    if (hits.length === 0) unknown = true;
+    for (const d of hits) { if (d) dates.push(d); else unknown = true; }
+  }
+  return unknown || dates.length === 0 || new Set(dates).size !== 1 ? null : dates[0];
+}
+
 const FOLLOW_UP_KEYS = ['message', 'send_date', 'send_time', 'condition', 'timing_basis', 'timing_quote', 'timing_status'];
 
 /** private.cd_date: a real calendar date written YYYY-MM-DD, else null. */
@@ -88,6 +143,9 @@ export function followUpProblems(status: string, body: J, evidence: LoadedEviden
       if (typeof fu.send_date !== 'string' && !text(fu.condition, 300)) p.push('GROUNDED timing needs a send_date or an event-based condition');
       if (!text(fu.timing_quote, 500)) p.push('GROUNDED timing needs timing_quote: the words in the conversation that fix the time');
       else if (!corpus.includes(norm(fu.timing_quote as string).toLowerCase())) p.push('recommendation.follow_up.timing_quote does not appear in the conversation');
+      if (date && text(fu.timing_quote, 500) && corpus.includes(norm(fu.timing_quote as string).toLowerCase())) {
+        p.push(...timingQuoteProblems(fu.timing_quote as string, date, writtenDate(evidence, fu.timing_quote as string)));
+      }
       if (date && ctx) {
         const tz = ctx.timeZone ?? 'Africa/Lagos';
         const today = localDate(ctx.nowMs, tz);
@@ -97,10 +155,10 @@ export function followUpProblems(status: string, body: J, evidence: LoadedEviden
   }
   const na = obj(rec?.next_action);
   const outgoing = `${fu && typeof fu.message === 'string' ? fu.message : ''} ${
-    (type === 'SEND_MESSAGE' || type === 'ASK_DIAGNOSTIC_QUESTION') && typeof na?.text === 'string' ? na.text : ''}`.toLowerCase();
-  for (const t of COMMITMENT_TERMS) {
-    if (outgoing.includes(t) && !corpus.includes(t)) p.push(`the message offers "${t}", which the seller never stated (unauthorised commercial term)`);
-  }
+    (type === 'SEND_MESSAGE' || type === 'ASK_DIAGNOSTIC_QUESTION') && typeof na?.text === 'string' ? na.text : ''}`;
+  // commercial authority: every term in an outgoing message declared, and committed to only with verified seller authority
+  p.push(...commercialProblems(rec?.commercial_terms, outgoing, (q) => quoteSpeakers(evidence, q),
+    (q) => { const n = norm(q); return n.length > 0 && evidence.messages.some((m) => norm(m.body).includes(n)); }));
   return p;
 }
 

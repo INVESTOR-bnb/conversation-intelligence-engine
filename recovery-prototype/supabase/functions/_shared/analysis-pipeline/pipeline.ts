@@ -438,6 +438,7 @@ export function merge(analyst: AnalystResult, review: Record<string, unknown>): 
   const nextAction = obj(rec.next_action)!;
   const followUp = obj(rec.follow_up);
   if (!followUp) delete rec.follow_up; // null or absent: stored as absent
+  if (!Array.isArray(rec.commercial_terms)) delete rec.commercial_terms; // Stage 3D-2: null or absent: stored as absent
   let classification = analyst.classification;
   let proposedMessage = nextAction.type === 'SEND_MESSAGE' && typeof nextAction.text === 'string' ? nextAction.text : null;
   if (nextAction.type === 'WAIT') proposedMessage = followUp && typeof followUp.message === 'string' ? followUp.message : null;

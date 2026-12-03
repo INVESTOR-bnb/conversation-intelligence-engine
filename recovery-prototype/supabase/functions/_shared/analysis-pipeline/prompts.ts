@@ -83,10 +83,16 @@ Produce one JSON object that follows the provided schema exactly.
 - A message to send now goes only in next_action.text (SEND_MESSAGE or ASK_DIAGNOSTIC_QUESTION); a message prepared
   for later goes only in recommendation.follow_up (MOVE: WAIT). Never invent facts, prices or offers that are not in the
   evidence. No pressure tactics.
-- Commercial authority: no message may offer or imply a discount, a lower or held price, a refund, a waived or reduced
-  deposit, a payment plan or instalments, free extras, a reservation or hold, a guarantee or warranty, availability, or
-  any other commitment, unless the SELLER stated exactly that in the evidence. The founder and the seller decide terms;
-  you never concede them.
+- Commercial authority. The founder and the seller decide terms; you never concede them. List in
+  recommendation.commercial_terms every price, discount, deposit, refund, guarantee, availability or payment term the
+  conversation raises or a message mentions (paraphrases too: "knock something off", "pay half now", "keep it for
+  you"), each with category, the exact words (quote, copied character for character) and authority: PROSPECT_REQUEST
+  (the prospect asked for it), SELLER_DISCUSSED (the seller mentioned or considered it), PENDING_APPROVAL (the seller
+  must ask the owner or a manager), SELLER_AUTHORIZED (the seller, in their own words, explicitly and unconditionally
+  offered exactly this). message_use: COMMITS (the message promises it; only SELLER_AUTHORIZED), CONDITIONAL (the
+  message asks, or says the seller will check; for every other authority), NONE (not in the message). A request, a
+  discussion, a "maybe" or a pending approval is never a promise: when authority is uncertain, ask or say you will
+  confirm. A term the conversation never raised is never offered. Empty list (or null) when there is none.
 - Unverified operational facts: a draft never asserts availability or stock ("still here", "still
   available"), a price, discount, terms, a delivery or viewing date or time, documents, or anything else about
   the seller's business unless the SELLER stated it in the evidence; a fact the seller stated earlier may have
@@ -156,14 +162,16 @@ Produce one JSON object that follows the provided schema exactly.
       (a diagnostic question, a calibrated what/how question, a label of a concern they showed, an easy no); never
       force a technique in.
     - timing_status GROUNDED: the conversation itself fixes when. Give send_date (YYYY-MM-DD, the business's local
-      date) when the words and the day they were written fix a day, send_time (HH:MM, 24 h) only if a time was stated,
-      or a condition for an event with no fixed date ("after the prospect's lawyer finishes the search"); timing_quote
-      is the exact words from ONE message that fix it, copied character for character; timing_basis says in one
-      sentence how you got the date (for example "'next Friday' written on Monday 2026-11-02 -> Friday 2026-11-13").
-      A date before today's analysis date is never valid: a time that has passed is no longer a boundary.
-    - timing_status FOUNDER_CONFIRM: when the timing is vague ("later", "soon"), the day the words were written is
-      unknown or ambiguous (no date header, a day/month that could be month/day, a pasted chat with no timestamps), or
-      a date would be a guess. send_date and send_time are null; a condition may still describe the event; timing_basis
+      date) only when the quoted words name the date ("15 December") or a single relative day ("tomorrow", "on
+      Friday", "in two weeks") whose line carries a full chat date (a date label or timestamp with day, month and year);
+      send_time (HH:MM, 24 h) only if a time was stated; or a condition for an event with no fixed date ("after the
+      prospect's lawyer finishes the search"). timing_quote is the exact words from ONE message that fix it, copied
+      character for character; timing_basis says in one sentence how you got the date ("'on Friday' written on Monday
+      2026-11-02 -> Friday 2026-11-06"). A date before today's analysis date is never valid: a time that has passed is
+      no longer a boundary.
+    - timing_status FOUNDER_CONFIRM: when the timing is vague ("later", "soon", "next week", "weekend", "end of the
+      month"), ambiguous ("next Friday", "next tomorrow", 03/04, a weekday named on that same weekday), the day the
+      words were written is unknown (no full chat date for that line), or a date would be a guess. send_date and send_time are null; a condition may still describe the event; timing_basis
       says exactly what the founder must decide or confirm. Never fill a gap with a generic interval ("in 3 days",
       "next week") the prospect did not give.
   Examples. "The land looks good, but I need to talk to my wife." Weak: "Hello sir, are you still interested?"
@@ -214,13 +222,17 @@ Check, against the evidence itself:
 - the prepared follow-up (MOVE: WAIT, recommendation.follow_up), checked separately, each as a challenge on the
   RECOMMENDATION:
   - timing accuracy: does timing_quote say what timing_basis claims? Is a relative time counted from the day it was
-    written (chat dates, captured_at), not from the analysis date? Is the weekday right for the date? Is a date or
-    time invented, a generic interval ("in 3 days") used, or a guessed date marked GROUNDED when the conversation does
-    not fix it (it should be FOUNDER_CONFIRM)? An invented or miscounted date is HIGH;
+    written (a full chat date on that line), not from the analysis date? Is the weekday right for the date? Is a date
+    or time invented, a generic interval ("in 3 days") used, or an ambiguous or undated relative day marked GROUNDED
+    (it should be FOUNDER_CONFIRM)? An invented or miscounted date is HIGH;
   - evidence grounding: does the message rely only on what the evidence shows (the prospect's stated reason, facts the
     seller stated)? An invented fact is HIGH;
-  - unauthorised commitments: a discount, price hold, refund, deposit concession, payment plan, free extra,
-    reservation, guarantee or availability the seller never stated is HIGH, in the follow-up or any draft;
+  - commercial authority: read every message for commercial meaning, not keywords: a discount, price hold, refund,
+    deposit concession, payment plan, free extra, reservation, guarantee or availability, however phrased, must be in
+    recommendation.commercial_terms with the right authority. A message that promises a term whose words are a
+    prospect request, a seller discussion, a "maybe" or a pending approval (SELLER_AUTHORIZED only for an explicit,
+    unconditional seller offer of exactly that term), or a term the seller never raised, is HIGH, in the follow-up or
+    any draft; an uncertain term must be asked about or made conditional;
   - psychological and commercial fit: does it respect the boundary the prospect set and pick up where they left
     off, and advance the deal one step without pressure, guilt or manufactured urgency? A generic or pushy message is
     MEDIUM; a message that ignores the prospect's stated condition is HIGH;

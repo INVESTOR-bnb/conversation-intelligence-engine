@@ -456,6 +456,18 @@ export function FounderCasePage({ caseId }: { caseId: string }) {
   const screenshotsOn = useScreenshotsOn(supabase, row?.business_id);
   const [conversation, setConversation] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Stage 3D-2: an earlier WAIT released without a sending time is held from the business until re-approved with one
+  const [held, setHeld] = useState(false);
+
+  useEffect(() => {
+    if (row?.workflow_state !== 'CLIENT_ACTION_REQUIRED') { setHeld(false); return; }
+    let active = true;
+    (async () => {
+      const r = await supabase.rpc('founder_held_recommendations');
+      if (active) setHeld(!r.error && Array.isArray(r.data) && r.data.some((x: { case_id?: string }) => x?.case_id === caseId));
+    })();
+    return () => { active = false; };
+  }, [supabase, caseId, row?.workflow_state, reload]);
 
   useEffect(() => {
     let active = true;
@@ -519,7 +531,10 @@ export function FounderCasePage({ caseId }: { caseId: string }) {
           <FounderRunAnalysis caseId={row.id} workflowState={row.workflow_state} evidenceVersion={row.evidence_version} conversationSource={row.conversation_source} onDone={refresh} />
           <FounderAnalysisJobs key={`jobs-${reload}`} caseId={row.id} onChange={refresh} />
           <FounderAnalysis key={`analysis-${reload}`} caseId={row.id} evidenceVersion={row.evidence_version} />
-          {row.workflow_state === 'AWAITING_ADMIN_REVIEW' && <FounderDecision key={`decision-${reload}`} caseId={row.id} evidenceVersion={row.evidence_version} onDone={refresh} />}
+          {held && (
+            <Notice tone="warn"><span data-testid="held-recommendation">This earlier WAIT recommendation was released without a sending time, so the business does not see it. Approve it again with a date or the event to wait for.</span></Notice>
+          )}
+          {(row.workflow_state === 'AWAITING_ADMIN_REVIEW' || held) && <FounderDecision key={`decision-${reload}`} caseId={row.id} evidenceVersion={row.evidence_version} onDone={refresh} />}
           <FounderCaseTimeline key={`timeline-${reload}`} caseId={row.id} currency={row.businesses?.currency ?? 'NGN'} />
         </>
       )}

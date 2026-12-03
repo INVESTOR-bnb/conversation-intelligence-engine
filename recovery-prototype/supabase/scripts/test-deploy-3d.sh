@@ -133,7 +133,7 @@ db="$(new_db)"; seed_approval "$db"
 d0="$(sql "$db" "$FP")"; e0="$(sql "$db" "$FP2")"
 out="$(run_file "$db" "$DEPLOY" || true)"
 check "the deployment file applies in one transaction with its self-check" "! grep -q 'ERROR' <<<\"\$out\" && grep -q 'Self-check passed' <<<\"\$out\""
-check "verification: all 8 rows PASS" "[ \"\$(verify \"$db\" | grep -c '|PASS$')\" = 8 ] && [ \"\$(verify \"$db\" | grep -vc '|PASS$')\" = 0 ]"
+check "verification: all 10 rows PASS (and 0 held recommendations)" "[ \"\$(verify \"$db\" | grep -c '|PASS$')\" = 10 ] && [ \"\$(verify \"$db\" | grep -v '|PASS$')\" = 0 ]"
 check "every existing row is unchanged (analyses, spending, cases, transcripts, messages, config, prices)" "[ \"\$(sql \"$db\" \"$FP\")\" = \"$d0\" ]"
 check "existing businesses, approvals and recommendations unchanged apart from the new (empty or default) columns" "[ \"\$(sql \"$db\" \"$FP2\")\" = \"$e0\" ]"
 check "existing businesses get Africa/Lagos; the existing recommendation has no timing and stays actionable" "[ \"\$(sql \"$db\" \"select string_agg(distinct time_zone, ',') from public.businesses\")\" = 'Africa/Lagos' ] && [ \"\$(sql \"$db\" \"select tests.login(tests.client_a()); select (public.client_get_case('30000000-0000-4000-8000-000000000009')) ->> 'status'\" | tail -1)\" = 'ACTION_REQUIRED' ]"
@@ -154,6 +154,14 @@ check "the rollback applies; existing rows unchanged" "! grep -q 'ERROR' <<<\"\$
 check "after the rollback: the earlier founder_approve and client columns are back, the /4 rules gone" "[ \"\$(sql \"$db\" \"select (to_regprocedure('public.founder_approve(uuid, uuid, integer, public.classification, text, text, text, public.approval_type)') is not null)::text || (to_regprocedure('private.cd_output_problems(public.analyses, public.analysis_status, jsonb, text)') is null)::text || (position('send_date' in pg_get_function_result('public.client_list_cases()'::regprocedure)) = 0)::text\")\" = 'truetruetrue' ]"
 out="$(run_file "$db" "$DEPLOY" || true)"
 check "Stage 3D can be deployed again after a rollback" "grep -q 'Self-check passed' <<<\"\$out\""
+
+
+echo "== 3D-2: an earlier WAIT released without a time"
+sql "$db" "update public.analyses set output = '{\"contract_version\": \"rre-analysis/3\", \"recommendation\": {\"next_action\": {\"type\": \"WAIT\", \"text\": \"Wait.\"}}}' where id = '40000000-0000-4000-8000-000000000009'" >/dev/null
+check "it is held: the business sees UNDER_REVIEW and no message; verification counts 1" "[ \"\$(sql \"$db\" \"select tests.login(tests.client_a()); select coalesce((public.client_get_case('30000000-0000-4000-8000-000000000009')) ->> 'approved_message', 'none') || ':' || ((public.client_get_case('30000000-0000-4000-8000-000000000009')) ->> 'status')\" | tail -1)\" = 'none:UNDER_REVIEW' ] && [ \"\$(verify \"$db\" | tail -1)\" = 1 ]"
+before="$(snapshot "$db")"
+out="$(run_file "$db" "$ROLLBACK" || true)"
+check "a held recommendation blocks the rollback (it would read \"send now\" again; nothing changed)" "grep -q 'ROLLBACK REFUSED (nothing changed): an earlier WAIT recommendation is held' <<<\"\$out\" && [ \"\$(snapshot \"$db\")\" = \"$before\" ]"
 
 echo "== $pass passed, $fail failed"
 [ "$fail" = 0 ]

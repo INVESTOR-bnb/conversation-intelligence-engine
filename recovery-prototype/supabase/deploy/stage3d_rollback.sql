@@ -1,7 +1,8 @@
 -- Stage 3D ROLLBACK (single transaction; needs approval). Restores the Stage 3B contract entry point (rre-analysis/1-/3),
 -- the earlier founder_approve, founder_stop_contact, client_list_cases, client_record_sent and client_add_response, and
 -- removes the timing columns and the business time zone. Refuses while an analysis is in progress or while an approved
--- recommendation with a sending time is open to a business (it would lose its timing). Stored analyses (including
+-- recommendation with a sending time is open to a business (it would lose its timing), or while an earlier WAIT
+-- recommendation is held (it would be shown as "send now" again). Stored analyses (including
 -- rre-analysis/4 outputs) and every approval row are kept.
 begin;
 do $pre$
@@ -15,6 +16,9 @@ begin
   if exists (select 1 from public.client_recommendations r join public.cases c on c.id = r.case_id
              where c.workflow_state = 'CLIENT_ACTION_REQUIRED' and (r.send_date is not null or r.send_condition is not null)) then
     raise exception 'ROLLBACK REFUSED (nothing changed): a business has an open recommendation with an approved sending time';
+  end if;
+  if exists (select 1 from public.cases c where c.workflow_state = 'CLIENT_ACTION_REQUIRED' and private.cd_held(c.id)) then
+    raise exception 'ROLLBACK REFUSED (nothing changed): an earlier WAIT recommendation is held (it would be shown to the business as "send now" again); re-approve it with a time or stop contact first';
   end if;
 end
 $pre$;
@@ -32,7 +36,6 @@ begin
 end $$;
 
 drop function private.cd_output_problems(public.analyses, public.analysis_status, jsonb, text);
-drop function private.cd_commitment_terms();
 drop function private.cd_date(text);
 
 drop function public.founder_approve(uuid, uuid, integer, public.classification, text, text, text, public.approval_type, date, time, text);
@@ -240,6 +243,25 @@ alter table public.client_recommendations drop constraint client_recommendations
 alter table public.approvals drop constraint approvals_send_timing,
   drop column send_date, drop column send_time, drop column send_condition, drop column send_time_zone;
 alter table public.businesses drop column time_zone;
+drop function public.founder_held_recommendations();
+drop function private.cd_held(uuid);
+drop function private.cd_waits(jsonb);
+drop function private.cd_reference_at(public.analyses);
+drop function private.cd_commercial_problems(public.analyses, jsonb, text);
+drop function private.cd_written_date(public.analyses, text);
+drop function private.cd_quote_speakers(public.analyses, text);
+drop function private.cd_evidence(public.analyses);
+drop function private.cd_timing_quote_problems(text, date, date);
+drop function private.cd_day_exprs(text);
+drop function private.cd_full_date(text);
+drop function private.cd_numeric(integer, integer);
+drop function private.cd_month(text);
+drop function private.cd_ymd(integer, integer, integer);
+drop function private.cd_term_hits(text);
+drop function private.cd_conditional_re();
+drop function private.cd_tentative_re();
+drop function private.cd_day_patterns();
+drop function private.cd_term_patterns();
 drop function private.valid_time_zone(text);
 
 revoke all on function public.founder_approve(uuid, uuid, integer, public.classification, text, text, text, public.approval_type),

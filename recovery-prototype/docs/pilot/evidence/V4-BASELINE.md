@@ -1,4 +1,4 @@
-# V4 baseline — the reference result before Stage 3D (archived 3 Dec 2026)
+# V4 baseline — the reference result before Stage 3D (archived 3 Dec 2026; verified figures added 3 Dec 2026)
 
 V4 is preserved unchanged as the baseline for Stage 3D. Nothing in Stage 3D modifies a stored analysis, ledger row, checkpoint or
 audit entry: the 3D migration adds columns and replaces functions only, and judges `rre-analysis/1`–`/3` exactly as before.
@@ -17,12 +17,35 @@ audit entry: the 3D migration adds columns and replaces functions only, and judg
 | After V4 (Block B) | spending OFF, founder limit 10, kimi inactive, extraction OFF, 0 stages queued or running | founder report |
 | Committed before V4 | USD 1.6516 (V1–V3, incl. the R2 UNVERIFIED UPPER BOUND USD 0.4407) | evidence RUN108-109, V3 |
 | V4 reviewer reservation | ≈ USD 0.244 (estimate E) | evidence RUN108-109, E |
-| V4 reviewer actual cost | **NOT YET RECEIVED** (projected USD 0.03–0.06) | pending BLOCK V4 |
-| Checkpoint reuse | expected: V4 ledger `analyst_reused_from` = V3, V4 analyst tokens 0 or empty — **NOT YET CONFIRMED** | pending BLOCK V4 |
-| Checkpoint deletion | expected: 0 checkpoints left for V3 and V4 (deleted on completion) — **NOT YET CONFIRMED** | pending BLOCK V4 |
-| Ledger settlement | expected: V4 `SETTLED` by reported usage, no `RESERVED` row — **NOT YET CONFIRMED** | pending BLOCK V4 |
+| V4 reviewer actual cost | **USD 0.0335** (settled by REPORTED_USAGE; reserved USD 0.2444) | BLOCK V4, founder report |
+| Checkpoint reuse | **confirmed**: V4 reuses the analyst of version 3; V4 analyst tokens null (analyst not paid twice) | BLOCK V4 |
+| Checkpoint deletion | **confirmed**: 0 checkpoints left; 0 jobs open | BLOCK V4 |
+| Ledger settlement | **confirmed**: V4 `SETTLED` by `REPORTED_USAGE` | BLOCK V4 |
+| V4 output fingerprint | `output_sha256_16` = **`0433342c2ff3db1e`** | BLOCK V4 |
 
-**The exact V4 figures are pending.** They are not inferred here: the founder runs BLOCK V4 (read-only) and pastes the rows.
+## Verified BLOCK V4 results (archived exactly as reported; V4 is not to be repeated)
+
+| Version | Status | Error | Ledger | Settled / basis | Reserved USD | Actual / recorded USD | Tokens | Notes |
+|---|---|---|---|---|---|---|---|---|
+| V1 | ERROR | — | SETTLED | actual | — | **0.0960** | — | |
+| V2 | ERROR | `PROVIDER_TIMEOUT_ANALYST` | RECONCILED | recorded | — | **0.4407** | — | **UNVERIFIED UPPER BOUND**: the provider never reported usage; the full reservation was recorded. The true cost is at most this and is not known. |
+| V3 | ERROR | `SPENDING_DISABLED` | SETTLED | actual | — | **0.0643** | analyst in 5415 / out 3201 | analyst checkpoint kept for V4 |
+| V4 | COMPLETE | — | SETTLED | REPORTED_USAGE | **0.2444** | **0.0335** | analyst null (reused) · reviewer in 5042 / out 1221 | prompt `rre-7a-bdi-analyst-v9+reviewer-v8`, contract `rre-analysis/3`, move `WAIT`, verdict `UPHOLD_WITH_CONCERNS`, reuses analyst of version 3, 0 checkpoints left, 0 jobs open, output `0433342c2ff3db1e` |
+
+| Case and project totals | USD |
+|---|---|
+| Historical reservations (case, V1–V4) | **1.5665** |
+| Recorded actual and reconciled (case, V1–V4) | **0.6345** |
+| Project-wide committed (under the USD 3 stop) | **1.6851** |
+| Remaining internal allowance (3 − 1.6851) | **1.3149** |
+| Combined V3 analyst + V4 reviewer (one full analysis, split across a recovery) | **0.0978** |
+
+Arithmetic check (independent of the database):
+- V3 analyst: 5415 × $3/M + 3201 × $15/M = 0.016245 + 0.048015 = **0.064260 → 0.0643**.
+- V4 reviewer: 5042 × $3/M + 1221 × $15/M = 0.015126 + 0.018315 = **0.033441 → 0.0335**.
+- Case actuals: 0.0960 + 0.4407 + 0.0643 + 0.0335 = **0.6345** ✓. Committed: 1.6516 (before V4) + 0.0335 = **1.6851** ✓; 3 − 1.6851 = **1.3149** ✓.
+- V3 + V4: 0.0643 + 0.0335 = **0.0978** ✓ — the first measured cost of one complete analyst + reviewer pass on this case.
+- The case's committed share includes V2's 0.4407, an upper bound; the measured cost of a full pass (0.0978) is about 22% of it.
 
 ## Why V4 is the baseline for Stage 3D
 
@@ -32,10 +55,13 @@ message and an evidence-grounded sending date or condition (or a founder-confirm
 by the founder. A future 3D run on the same case is compared against V4 on: the move, the verdict, the prepared message, the timing
 and its grounding, and cost.
 
-V4 itself stays approvable after 3D: `founder_approve` requires a sending time only for an analysis whose output has a
-`follow_up` (only `/4` outputs can), so a `/3` WAIT is released exactly as before.
+V4 itself stays approvable after 3D, but **not without a time** (correction 3D-2): a `/3` WAIT carries no prepared timing, and
+releasing its message with none would tell the business "send now" while the decision says wait. `founder_approve` therefore asks
+the founder for a date or condition for every WAIT (unless the review rejected the recommendation), and any earlier WAIT that was
+already approved with a message and no time is held from the business (shown as under review, sending refused) until the founder
+approves it again with a time. V4's stored rows are not changed.
 
-## BLOCK V4 (read-only; changes nothing)
+## BLOCK V4 (read-only; changes nothing) — already run; kept for the record
 
 Paste into the Supabase SQL Editor (staging) and send back all rows. Checked to parse and run on a database built from the real
 deploy files 2A-1 … 3C (staging today) and after 3D; not run against staging by Claude.

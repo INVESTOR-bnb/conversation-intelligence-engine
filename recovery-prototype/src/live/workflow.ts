@@ -163,13 +163,20 @@ export interface TimingStart {
   founderMustChoose: boolean;
   /** Why the analysis proposes this time, or what to confirm (founder only; never released). */
   basis: string | null;
+  /** Stage 3D-2: the proposed date, when it has already passed; nothing is pre-filled and the founder reconfirms. */
+  expired: string | null;
 }
 
-export function timingStart(output: AnalysisOutput | null): TimingStart {
+export function timingStart(output: AnalysisOutput | null, today?: string): TimingStart {
+  const none = { required: false, sendDate: '', sendTime: '', condition: '', founderMustChoose: false, basis: null, expired: null };
+  // Stage 3D-2: any WAIT (an earlier /3 WAIT too) is released only with a time, even when the review rejected the draft
+  const waits = output?.recommendation.nextAction?.type === 'WAIT' && output?.review?.verdict !== 'REJECT_RECOMMENDATION';
   const f = output?.review?.verdict === 'REJECT_RECOMMENDATION' ? null : output?.recommendation.followUp ?? null;
-  if (!f) return { required: false, sendDate: '', sendTime: '', condition: '', founderMustChoose: false, basis: null };
-  return { required: true, sendDate: f.sendDate ?? '', sendTime: f.sendTime ?? '', condition: f.condition ?? '',
-    founderMustChoose: f.timingStatus === 'FOUNDER_CONFIRM', basis: f.timingBasis || null };
+  if (!f) return waits ? { ...none, required: true, founderMustChoose: true } : none;
+  // a proposed date that has passed (a slow approval or a recovery) is never moved silently: the founder reconfirms it
+  const expired = f.sendDate && today && f.sendDate < today ? f.sendDate : null;
+  return { required: true, sendDate: expired ? '' : f.sendDate ?? '', sendTime: expired ? '' : f.sendTime ?? '', condition: f.condition ?? '',
+    founderMustChoose: f.timingStatus === 'FOUNDER_CONFIRM' || !!expired, basis: f.timingBasis || null, expired };
 }
 
 export const TIMING_LIMITS = { condition: 300 } as const;

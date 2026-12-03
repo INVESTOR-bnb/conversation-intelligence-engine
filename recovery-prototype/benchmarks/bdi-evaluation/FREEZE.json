@@ -1,0 +1,12 @@
+{
+  "schema": "rre-bdi-freeze/1",
+  "prompt_version": "rre-7b-cdd-analyst-v10+reviewer-v9",
+  "frozen_at": "2026-12-03",
+  "note": "Frozen before any independent held-out pack was received. Changing a listed file invalidates held-out scoring until a reviewed commit records a new freeze (and the pack, having been seen, can no longer serve as held-out for the new prompt).",
+  "files": {
+    "supabase/functions/_shared/analysis-pipeline/prompts.ts": "0dcabb9c48e33bbab6ee379d539fa9a8b8cec4d9582679f5834b82e7ecbdfbb2",
+    "supabase/functions/_shared/analysis-pipeline/schemas.ts": "9789978ff0bf0355534bd3d5db42ece427a1f500e10b4a703de038eb6e6ea954",
+    "supabase/functions/_shared/analysis-pipeline/deliveryRules.ts": "eb1f28eac82c21a9ea74b8258b5f6c53deefc88bf749ad58d0811d25c1d18d52",
+    "benchmarks/bdi-evaluation/score.mjs": "3f84a5f163777fd54028b70f1cf92534f993aa16be4ec0231963a752b5450745"
+  }
+}

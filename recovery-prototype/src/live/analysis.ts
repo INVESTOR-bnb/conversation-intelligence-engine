@@ -45,12 +45,20 @@ export interface FollowUp {
   message: string; sendDate: string | null; sendTime: string | null; condition: string | null;
   timingBasis: string; timingQuote: string | null; timingStatus: 'GROUNDED' | 'FOUNDER_CONFIRM';
 }
+/** Stage 3D-2: a commercial term the conversation raised, who raised it, and how the message uses it. FOUNDER ONLY. */
+export interface CommercialTerm {
+  term: string; category: string; quote: string;
+  authority: 'PROSPECT_REQUEST' | 'SELLER_DISCUSSED' | 'PENDING_APPROVAL' | 'SELLER_AUTHORIZED';
+  messageUse: 'NONE' | 'CONDITIONAL' | 'COMMITS';
+}
 export interface Recommendation {
   pursue: 'PURSUE' | 'DO_NOT_PURSUE' | 'UNKNOWN';
   strategy: string; rationale: string; basedOn: string[];
   nextAction: { type: 'SEND_MESSAGE' | 'ASK_DIAGNOSTIC_QUESTION' | 'WAIT' | 'STOP_CONTACT'; text: string } | null;
   /** rre-analysis/4 WAIT only; null otherwise (and for every earlier contract). */
   followUp: FollowUp | null;
+  /** rre-analysis/4 only; [] otherwise. */
+  commercialTerms: CommercialTerm[];
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -181,6 +189,13 @@ export function parseAnalysisOutput(value: unknown): AnalysisOutput | null {
       basedOn: ids(rec.based_on_hypotheses),
       nextAction: naType && str(na?.text) ? { type: naType, text: displayNextActionText(str(na?.text, 2000)!) } : null,
       followUp: parseFollowUp(rec.follow_up, contractVersion, naType),
+      commercialTerms: contractVersion !== 'rre-analysis/4' ? [] : arr(rec.commercial_terms).flatMap((x) => {
+        const t = obj(x);
+        const authority = oneOf(t?.authority, ['PROSPECT_REQUEST', 'SELLER_DISCUSSED', 'PENDING_APPROVAL', 'SELLER_AUTHORIZED'] as const);
+        const messageUse = oneOf(t?.message_use, ['NONE', 'CONDITIONAL', 'COMMITS'] as const);
+        const term = str(t?.term, 200), quote = str(t?.quote, 500), category = str(t?.category, 40);
+        return term && quote && category && authority && messageUse ? [{ term, quote, category, authority, messageUse }] : [];
+      }),
     },
     contactRestrictions: arr(o.contact_restrictions).flatMap((x) => {
       const c = obj(x);

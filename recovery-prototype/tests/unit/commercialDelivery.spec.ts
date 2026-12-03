@@ -87,13 +87,14 @@ test('prompts v10/v9: WAIT never withholds the message; timing from the words an
   for (const rule of ['WAIT never withholds the message: it times it', 'only to send if the prospect has not replied by then',
     'is counted from the day those words were WRITTEN', 'never from today\'s analysis date', 'timing_status GROUNDED: the conversation itself fixes when',
     'copied character for character', 'A date before today\'s analysis date is never valid', 'timing_status FOUNDER_CONFIRM',
-    'a pasted chat with no timestamps', 'Never fill a gap with a generic interval', 'STOP (opt-out, an active restriction, or a clear rejection of this offer: no message now or later, follow_up null',
-    'Use only the techniques this conversation calls for', 'never force a technique in', 'unless the SELLER stated exactly that in the evidence',
-    'a waived or reduced deposit, a payment plan or instalments', 'you never concede them', 'ASK_DIAGNOSTIC_QUESTION, follow_up null']) expect(a, rule).toContain(flat(rule));
+    'no full chat date for that line', 'a weekday named on that same weekday', 'Never fill a gap with a generic interval', 'STOP (opt-out, an active restriction, or a clear rejection of this offer: no message now or later, follow_up null',
+    'Use only the techniques this conversation calls for', 'never force a technique in', 'you never concede them', 'PENDING_APPROVAL (the seller\n  must ask the owner or a manager)',
+    'SELLER_AUTHORIZED (the seller, in their own words, explicitly and unconditionally', 'COMMITS (the message promises it; only SELLER_AUTHORIZED)',
+    'when authority is uncertain, ask or say you will\n  confirm', 'A term the conversation never raised is never offered', 'ASK_DIAGNOSTIC_QUESTION, follow_up null']) expect(a, rule).toContain(flat(rule));
   expect(a).not.toContain('WAIT (a boundary from (3), or evidence too thin to act usefully: no message; say what to do');
   const r = flat(REVIEWER_SYSTEM);
   for (const rule of ['the prepared follow-up (MOVE: WAIT, recommendation.follow_up), checked separately', 'timing accuracy:', 'evidence grounding:',
-    'unauthorised commitments:', 'psychological and commercial fit:', 'message quality:', 'An invented or miscounted date is HIGH',
+    'commercial authority: read every message for commercial meaning, not keywords', 'SELLER_AUTHORIZED only for an explicit,\n    unconditional seller offer', 'psychological and commercial fit:', 'message quality:', 'An invented or miscounted date is HIGH',
     'A STOP must carry no message now or later']) expect(r, rule).toContain(flat(rule));
 });
 
@@ -109,17 +110,18 @@ test('founder: a /4 WAIT shows its prepared message as the draft and pre-fills t
   expect(out.recommendation.followUp).toMatchObject({ message: FU.message, sendDate: '2026-12-12', sendTime: '10:00', timingStatus: 'GROUNDED' });
   expect(proposedMessage('READY', row(stored(FU), FU.message), out, [])).toEqual({ text: FU.message, withheld: null });
   expect(decisionStart('READY', row(stored(FU), FU.message), out, [])).toMatchObject({ classification: 'YELLOW', message: FU.message });
-  expect(timingStart(out)).toEqual({ required: true, sendDate: '2026-12-12', sendTime: '10:00', condition: '', founderMustChoose: false, basis: FU.timing_basis });
+  expect(timingStart(out)).toEqual({ required: true, sendDate: '2026-12-12', sendTime: '10:00', condition: '', founderMustChoose: false, basis: FU.timing_basis, expired: null });
   const confirm = parseAnalysisOutput(stored({ ...FU, send_date: null, send_time: null, timing_quote: null, timing_status: 'FOUNDER_CONFIRM', timing_basis: 'No date header: you decide.' }))!;
   expect(timingStart(confirm)).toMatchObject({ required: true, sendDate: '', founderMustChoose: true, basis: 'No date header: you decide.' });
   // a defective stored follow-up never smuggles a date past FOUNDER_CONFIRM
   expect(parseAnalysisOutput(stored({ ...FU, timing_status: 'FOUNDER_CONFIRM' }))!.recommendation.followUp).toMatchObject({ sendDate: null, sendTime: null });
 });
 
-test('founder: earlier contracts and a rejected WAIT have no timing and no WAIT draft (backward compatible)', () => {
+test('founder: earlier contracts and a rejected WAIT have no WAIT draft; an earlier WAIT now needs the founder to set a time (3D-2)', () => {
   const v3 = { ...stored(FU), contract_version: 'rre-analysis/3' };
   expect(parseAnalysisOutput(v3)!.recommendation.followUp).toBeNull(); // a follow_up is only read from /4
-  expect(timingStart(parseAnalysisOutput(v3))).toMatchObject({ required: false });
+  // 3D-2: a /3 WAIT approved with a message is never released without a time: the founder chooses it
+  expect(timingStart(parseAnalysisOutput(v3))).toMatchObject({ required: true, sendDate: '', founderMustChoose: true });
   expect(proposedMessage('READY', row(v3, FU.message), parseAnalysisOutput(v3), []).text).toBeNull();
   const rejected = parseAnalysisOutput(stored(FU, 'REJECT_RECOMMENDATION'))!;
   expect(timingStart(rejected)).toMatchObject({ required: false });

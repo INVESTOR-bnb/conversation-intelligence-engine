@@ -10,7 +10,7 @@ import { analystAnswer, CASE, CONFIG, FakeDb, FakeProvider, manifest, MemoryLogg
 
 test('the analyst and reviewer prompts are frozen (prompts.ts SHA-256 pinned at the Stage 3D freeze; Stage 3B was 0768db07…, Stage 3A 103b332a…)', () => {
   const src = readFileSync(new URL('../../supabase/functions/_shared/analysis-pipeline/prompts.ts', import.meta.url));
-  expect(createHash('sha256').update(src).digest('hex')).toBe('a8097a916adf003eb5b1aaeb762f64be6ca720c024d5eecba924f2779d954267');
+  expect(createHash('sha256').update(src).digest('hex')).toBe('0dcabb9c48e33bbab6ee379d539fa9a8b8cec4d9582679f5834b82e7ecbdfbb2');
 });
 
 /** A scheduler with the database's rule (≤ rpm starts per rolling window) on a virtual clock. */
