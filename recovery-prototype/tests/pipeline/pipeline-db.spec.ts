@@ -751,7 +751,17 @@ function waitAnswer(m1: string, m2: string, followUp: Record<string, unknown>) {
 test('3D WAIT, grounded calendar date: the real /4 contract stores the prepared message; the founder approves message and date; the business sees only those', async () => {
   const { c, m1, m2 } = textCase();
   const date = localDay(3);
-  const fu = { ...eventFollowUp(), condition: null, send_date: date, send_time: '10:00', timing_basis: `'Saturday' -> ${date}` };
+  // 3D-2: "on Saturday" in a pasted chat with no written date cannot ground a calendar date — the real contract refuses it
+  const undated = { ...eventFollowUp(), condition: null, send_date: date, send_time: '10:00', timing_basis: `'Saturday' -> ${date}` };
+  const refused = await run(c, new FakeProvider({ ANALYST: ok(waitAnswer(m1, m2, undated)), REVIEWER: ok(reviewAnswer('UPHOLD_WITH_CONCERNS', m1)) }));
+  expect(refused).toMatchObject({ outcome: 'REJECTED', code: 'CONTRACT_REJECTED' });
+  // a prospect message naming the day in full grounds it
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const [y, mo, d] = date.split('-').map(Number);
+  const quote = `I can view it on ${d} ${MONTHS[mo - 1]} ${y}`;
+  sql(`insert into public.case_messages (case_id, business_id, kind, body) values (:'c', :'b', 'PROSPECT_RESPONSE', :'body')`, { c, b: BIZ_A, body: `Prospect: ${quote}.` });
+  const fu = { ...undated, timing_quote: quote, timing_basis: `the prospect named ${date} in full` };
+  makeRoomForCase();
   const r = await run(c, new FakeProvider({ ANALYST: ok(waitAnswer(m1, m2, fu)), REVIEWER: ok(reviewAnswer('UPHOLD_WITH_CONCERNS', m1)) }));
   expect(r).toMatchObject({ outcome: 'COMPLETED', code: 'OK' });
   const a = row(r.analysisId!);
