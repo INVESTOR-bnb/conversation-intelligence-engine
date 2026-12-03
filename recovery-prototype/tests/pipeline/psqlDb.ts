@@ -56,7 +56,8 @@ export class PsqlFounderDb implements FounderDb {
   }
   async getAnalysis(id: string): Promise<AnalysisRecord | null> {
     const row = one(`select json_build_object('id', id, 'caseId', case_id, 'status', status, 'evidenceVersion', evidence_version,
-      'evidenceManifest', evidence_manifest, 'error', error) from public.analyses where id = :'a'`, { a: id }, this.as);
+      'evidenceManifest', evidence_manifest, 'error', error,
+      'timeZone', (select b.time_zone from public.businesses b where b.id = business_id)) from public.analyses where id = :'a'`, { a: id }, this.as);
     return row ? JSON.parse(row) : null;
   }
   async getMessages(caseId: string, ids: string[]): Promise<MessageRow[]> {

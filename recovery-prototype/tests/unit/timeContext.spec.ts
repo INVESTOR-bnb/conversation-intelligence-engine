@@ -36,7 +36,7 @@ test('R2 a 30-day gap: both calls receive the analysis date first, before the (u
 });
 
 test('R1/R2 prompts: timeline from the analysis date; historical vs current intent; past appointments; weekdays; elapsed time is uncertainty', () => {
-  for (const rule of ['<analysis_context> gives today\'s date and weekday', 'may be day/month or month/day',
+  for (const rule of ['<analysis_context> gives today\'s date, weekday and the business\'s time zone', 'may be day/month or month/day',
     'Interest shown weeks ago is HISTORICAL intent, not current intent', 'elapsed time is an uncertainty, never proof that interest is lost',
     'if it has passed, say so and never treat it as still valid', 'Check any weekday against its date before using it',
     'Never propose or confirm a date, day or time the seller has not confirmed: that is a VERIFY FIRST']) {

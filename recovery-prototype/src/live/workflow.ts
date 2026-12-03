@@ -145,11 +145,67 @@ export function decisionStart(state: AnalysisState, row: AnalysisRow | null, out
   return { classification: 'YELLOW', message: '', notice: DECISION_NOTICES.NO_DRAFT };
 }
 
-export interface Decision { classification: Classification | null; message: string; deal: string; next: string }
+/**
+ * Stage 3D: when the business sends the message (a WAIT's prepared follow-up). Dates and times are the business's local
+ * ones (businesses.time_zone; the database records the zone with the approval). Empty strings mean "not set".
+ */
+export interface Decision {
+  classification: Classification | null; message: string; deal: string; next: string;
+  sendDate?: string; sendTime?: string; condition?: string;
+}
+
+/** How the timing part of the decision starts, from the analysis's prepared follow-up (founder-only content). */
+export interface TimingStart {
+  /** The recommendation waits: the database releases it only with an approved date or condition. */
+  required: boolean;
+  sendDate: string; sendTime: string; condition: string;
+  /** FOUNDER_CONFIRM: the conversation does not fix the time; the founder must choose it. */
+  founderMustChoose: boolean;
+  /** Why the analysis proposes this time, or what to confirm (founder only; never released). */
+  basis: string | null;
+}
+
+export function timingStart(output: AnalysisOutput | null): TimingStart {
+  const f = output?.review?.verdict === 'REJECT_RECOMMENDATION' ? null : output?.recommendation.followUp ?? null;
+  if (!f) return { required: false, sendDate: '', sendTime: '', condition: '', founderMustChoose: false, basis: null };
+  return { required: true, sendDate: f.sendDate ?? '', sendTime: f.sendTime ?? '', condition: f.condition ?? '',
+    founderMustChoose: f.timingStatus === 'FOUNDER_CONFIRM', basis: f.timingBasis || null };
+}
+
+export const TIMING_LIMITS = { condition: 300 } as const;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** The sending rule the business is shown with a timed message (never analysis content). */
+export const SEND_ONLY_IF_NO_REPLY = 'Send this only if the prospect has not replied by then. If they have replied, do not send it: add their reply here instead, so we can update the recommendation.';
+
+/** "Monday 7 December 2026 at 10:00 (Africa/Lagos)" / "When: after the lawyer finishes the search". */
+export function timingText(t: { send_date?: string | null; send_time?: string | null; send_condition?: string | null; send_time_zone?: string | null }): string | null {
+  const parts: string[] = [];
+  if (t.send_date && DATE_RE.test(t.send_date)) {
+    const d = new Date(`${t.send_date}T12:00:00Z`);
+    const day = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+    const time = t.send_time ? ` at ${t.send_time.slice(0, 5)}` : '';
+    parts.push(`On ${day}${time}${t.send_time_zone ? ` (${t.send_time_zone})` : ''}`);
+  }
+  if (t.send_condition) parts.push(parts.length ? `and ${t.send_condition}` : `When: ${t.send_condition}`);
+  return parts.length ? parts.join(', ') : null;
+}
 export type DecisionErrors = Partial<Record<keyof Decision, string>>;
 
-export function validateDecision(d: Decision, restricted: boolean): DecisionErrors {
+export function validateDecision(d: Decision, restricted: boolean, opts: { timingRequired?: boolean; today?: string } = {}): DecisionErrors {
   const e: DecisionErrors = {};
+  // Stage 3D: the sending time (only for a message; RED carries none)
+  if (d.classification && d.classification !== 'RED') {
+    const date = (d.sendDate ?? '').trim(), time = (d.sendTime ?? '').trim(), cond = (d.condition ?? '').trim();
+    if (date && !DATE_RE.test(date)) e.sendDate = 'Choose a date.';
+    else if (date && opts.today && date < opts.today) e.sendDate = 'The sending date cannot be in the past.';
+    if (time && !TIME_RE.test(time)) e.sendTime = 'Use HH:MM (24 h).';
+    else if (time && !date) e.sendTime = 'A sending time needs a date.';
+    if (cond.length > TIMING_LIMITS.condition) e.condition = `Use at most ${TIMING_LIMITS.condition} characters.`;
+    else if (SELLER_SLOT.test(cond)) e.condition = 'Replace the [SELLER: …] placeholder with the confirmed fact before approving.';
+    if (opts.timingRequired && !date && !cond && !e.sendDate) e.sendDate = 'This recommendation waits: choose when to send it (a date, or a condition such as "after the lawyer finishes the search").';
+  }
   const len = (s: string) => s.trim().length;
   if (!d.classification) e.classification = 'Choose GREEN, YELLOW or RED.';
   else if (restricted && d.classification !== 'RED') e.classification = 'Contact is restricted: only RED is possible.';

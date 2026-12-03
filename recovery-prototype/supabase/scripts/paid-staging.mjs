@@ -63,11 +63,12 @@ export const PROMPT_VERSION = (() => {
 })();
 /**
  * The only prompt changes a code-only function deploy may make, reviewed here (deployed version -> this checkout's
- * version). Stage 3B: the five-book Buyer Decision Intelligence prompts, and its rollback.
+ * version). Stage 3D: the commercial-decision-delivery prompts (a WAIT carries a prepared, timed message), and its
+ * rollback. (Stage 3B's v8.1 <-> v9 pair is retired: v9 is what staging runs.)
  */
 export const PROMPT_TRANSITIONS = Object.freeze({
-  'rre-6l-analyst-v8.1+reviewer-v7.1': 'rre-7a-bdi-analyst-v9+reviewer-v8',
-  'rre-7a-bdi-analyst-v9+reviewer-v8': 'rre-6l-analyst-v8.1+reviewer-v7.1',
+  'rre-7a-bdi-analyst-v9+reviewer-v8': 'rre-7b-cdd-analyst-v10+reviewer-v9',
+  'rre-7b-cdd-analyst-v10+reviewer-v9': 'rre-7a-bdi-analyst-v9+reviewer-v8',
 });
 /** What the deployed bundle must contain besides the reviewed safeguards: the fixed model and the contract-id fix (9f5bf4c). */
 export const DEPLOYED_MARKERS = ["KIMI_MODEL = 'kimi-k3'", PROMPT_VERSION, 'provider.answer_unparsable'];

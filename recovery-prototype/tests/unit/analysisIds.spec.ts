@@ -68,7 +68,7 @@ test('the prompts state the id rules the grammar cannot enforce (uniqueness, exi
     expect(ANALYST_SYSTEM, rule).toContain(rule);
   }
   for (const rule of ['C1, C2, C3', 'each id used once', 'an id that exists in the analysis under review', 'target_id null']) expect(REVIEWER_SYSTEM, rule).toContain(rule);
-  expect(PROMPT_VERSION).toBe('rre-7a-bdi-analyst-v9+reviewer-v8');
+  expect(PROMPT_VERSION).toBe('rre-7b-cdd-analyst-v10+reviewer-v9');
   expect(PROMPT_VERSION.length).toBeLessThanOrEqual(50);
 });
 
@@ -81,7 +81,7 @@ test('merging analyst and review never renames, adds or removes an observation o
     const { output } = merge({ body, classification, status: 'COMPLETE' } as never, reviewAnswer('UPHOLD_WITH_CONCERNS', 'm1'));
     expect(output.observations).toEqual(a.observations);
     expect(output.hypotheses).toEqual(a.hypotheses);
-    expect(output.contract_version).toBe('rre-analysis/3');
+    expect(output.contract_version).toBe('rre-analysis/4');
   }
 });
 
@@ -97,7 +97,9 @@ test('strategic next move (Stage 3B): one MOVE from the prospect\'s own words, i
   expect(flat(REVIEWER_SYSTEM)).toContain('is it ONE specific move grounded in the prospect\'s words');
   // size: Stage 3B adds the five-book move policy, transcript attribution and the four layers (~+2,900 characters,
   // ~+730 input tokens, ~USD 0.002 per analysis); the bound keeps further growth deliberate
-  expect(ANALYST_SYSTEM.length + REVIEWER_SYSTEM.length).toBeLessThan(17_500);
+  // Stage 3D adds the prepared follow-up, timing and commercial-authority rules (~+4,700 characters, ~+1,200 input tokens
+  // per call, ~USD 0.007 per analysis at kimi-k3 prices)
+  expect(ANALYST_SYSTEM.length + REVIEWER_SYSTEM.length).toBeLessThan(22_500);
 });
 
 test('Stage 3B: the six moves in priority order, mapped to the existing fields; five sources as one method; no forced questions or invented levers', () => {

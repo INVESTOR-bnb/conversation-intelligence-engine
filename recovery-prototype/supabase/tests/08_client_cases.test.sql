@@ -76,7 +76,7 @@ select tests.ok((select string_agg(x::text, '') from public.client_list_cases() 
 -- ---------------------------------------------------------------- function configuration (catalog)
 select tests.as_owner();
 select tests.is(pg_get_function_result('public.client_list_cases()'::regprocedure),
-  'TABLE(id uuid, reference text, product_service text, status text, classification classification, deal_situation text, next_action text, approved_message text, recovery_attempts integer, last_sent_message text, responses_added integer, won_deal_value numeric, won_amount_paid numeric, won_payment_date date, closed_at timestamp with time zone, updated_at timestamp with time zone)',
+  'TABLE(id uuid, reference text, product_service text, status text, classification classification, deal_situation text, next_action text, approved_message text, recovery_attempts integer, last_sent_message text, responses_added integer, won_deal_value numeric, won_amount_paid numeric, won_payment_date date, closed_at timestamp with time zone, updated_at timestamp with time zone, send_date date, send_time time without time zone, send_condition text, send_time_zone text)',
   'client_list_cases returns exactly the reviewed client-safe columns');
 select tests.ok((select bool_and(prosecdef and proconfig @> array['search_path=""']) from pg_proc
   where oid in ('public.client_list_cases()'::regprocedure, 'public.client_get_case(uuid)'::regprocedure, 'public.client_create_case(uuid, text, text, text, public.conversation_source, text, numeric, date, text)'::regprocedure, 'public.client_submit_case(uuid)'::regprocedure)),

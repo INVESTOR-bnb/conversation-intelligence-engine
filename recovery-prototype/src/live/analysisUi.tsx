@@ -239,13 +239,23 @@ export function FounderAnalysis({ caseId, evidenceVersion }: { caseId: string; e
               <div><dt>Psychological rationale</dt><dd>{output.recommendation.rationale}</dd></div>
               <div><dt>Based on</dt><dd>{output.recommendation.basedOn.join(', ') || '—'}</dd></div>
               <div><dt>Next action</dt><dd>{output.recommendation.nextAction ? `${NEXT[output.recommendation.nextAction.type]}: ${output.recommendation.nextAction.text}` : '—'}</dd></div>
+              {output.recommendation.followUp && (() => {
+                const f = output.recommendation.followUp;
+                const when = [f.sendDate && `${f.sendDate}${f.sendTime ? ` ${f.sendTime}` : ''}`, f.condition].filter(Boolean).join(' · ') || 'not fixed by the conversation';
+                return (
+                  <div data-testid="follow-up-timing"><dt>Send later (if no reply)</dt><dd>
+                    {f.timingStatus === 'FOUNDER_CONFIRM' ? 'You decide when. ' : ''}{when}. {f.timingBasis}
+                    {f.timingQuote && <> Quoted: “{f.timingQuote}”</>}
+                  </dd></div>
+                );
+              })()}
             </dl>
             {output.reasonsNotToPursue.length > 0 && (
               <ul data-testid="reasons-not-to-pursue">{output.reasonsNotToPursue.map((r, i) => <li key={i}>Reason not to pursue: {r.reason}</li>)}</ul>
             )}
             {message.text && (
               <div data-testid="proposed-message">
-                <p className="muted small">Draft for your review — not sent. Nothing on this page sends it.</p>
+                <p className="muted small">{output.recommendation.followUp ? 'Prepared message to send later, at the approved time and only if the prospect has not replied' : 'Draft for your review'} — not sent. Nothing on this page sends it.</p>
                 <pre className="message-card">{message.text}</pre>
               </div>
             )}

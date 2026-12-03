@@ -32,7 +32,79 @@ export function transcriptEntries(body: string): { speaker: 'PROSPECT' | 'SELLER
   });
 }
 
-export function analystContractProblems(status: string, body: J, evidence: LoadedEvidence): string[] {
+/** private.cd_commitment_terms(): commercial terms only the seller may offer (refused unless stated in the evidence). */
+export const COMMITMENT_TERMS = ['discount', 'refund', 'guarantee', 'warranty', 'waive', 'free of charge', 'for free', 'price reduction',
+  'reduce the price', 'lower the price', 'hold the price', 'reserve it for you', 'instalment', 'installment',
+  'payment plan', 'no deposit', 'without a deposit', 'cashback', 'cash back'] as const;
+const FOLLOW_UP_KEYS = ['message', 'send_date', 'send_time', 'condition', 'timing_basis', 'timing_quote', 'timing_status'];
+
+/** private.cd_date: a real calendar date written YYYY-MM-DD, else null. */
+export function realDate(v: unknown): string | null {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : null;
+}
+/** The local calendar date (YYYY-MM-DD) of an instant in an IANA time zone. */
+export function localDate(ms: number, timeZone: string): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/**
+ * Stage 3D (rre-analysis/4) — the prepared follow-up of a WAIT, before the review (the verdict is not known yet, so a
+ * WAIT is judged as if the review will uphold it). Same rules and wording as private.cd_output_problems.
+ */
+export function followUpProblems(status: string, body: J, evidence: LoadedEvidence, ctx?: { nowMs: number; timeZone?: string }): string[] {
+  const p: string[] = [];
+  const rec = obj(body.recommendation);
+  const type = obj(rec?.next_action)?.type;
+  const fu = obj(rec?.follow_up);
+  const wait = status === 'COMPLETE' && type === 'WAIT';
+  if (rec && rec.follow_up !== undefined && rec.follow_up !== null && !fu) p.push('recommendation.follow_up must be an object or null');
+  if (fu && !wait) p.push('recommendation.follow_up is only for MOVE: WAIT (a message prepared for later); STOP and every other move carry none');
+  if (wait && !fu) p.push('MOVE: WAIT needs recommendation.follow_up: the prepared message and when to send it (date, or an event-based condition)');
+  const corpus = evidence.messages.map((m) => norm(m.body).toLowerCase()).join(' ');
+  if (fu) {
+    const extra = Object.keys(fu).filter((k) => !FOLLOW_UP_KEYS.includes(k));
+    if (extra.length > 0) p.push(`recommendation.follow_up: unexpected keys ${extra.join(', ')}`);
+    const msg = typeof fu.message === 'string' ? fu.message : '';
+    if (!text(fu.message, 1000) || msg.trim() === 'UNKNOWN') p.push('recommendation.follow_up.message is required (1-1000 characters)');
+    else if ((msg.match(/\?/g) ?? []).length > 1) p.push('recommendation.follow_up.message asks more than one question');
+    const st = fu.timing_status;
+    if (st !== 'GROUNDED' && st !== 'FOUNDER_CONFIRM') p.push('recommendation.follow_up.timing_status must be GROUNDED or FOUNDER_CONFIRM');
+    if (!text(fu.timing_basis, 500)) p.push('recommendation.follow_up.timing_basis is required: why this time, or what the founder must confirm (1-500 characters)');
+    const date = typeof fu.send_date === 'string' ? realDate(fu.send_date) : null;
+    if (fu.send_date != null && !date) p.push('recommendation.follow_up.send_date must be a real date YYYY-MM-DD or null');
+    if (typeof fu.send_time === 'string') {
+      if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(fu.send_time)) p.push('recommendation.follow_up.send_time must be HH:MM (24 h) or null');
+      if (typeof fu.send_date !== 'string') p.push('recommendation.follow_up.send_time needs a send_date');
+    }
+    if (typeof fu.condition === 'string' && !text(fu.condition, 300)) p.push('recommendation.follow_up.condition must be 1-300 characters or null');
+    if (st === 'FOUNDER_CONFIRM' && (typeof fu.send_date === 'string' || typeof fu.send_time === 'string')) {
+      p.push('a timing the conversation does not fix is never guessed: FOUNDER_CONFIRM leaves send_date and send_time empty');
+    }
+    if (st === 'GROUNDED') {
+      if (typeof fu.send_date !== 'string' && !text(fu.condition, 300)) p.push('GROUNDED timing needs a send_date or an event-based condition');
+      if (!text(fu.timing_quote, 500)) p.push('GROUNDED timing needs timing_quote: the words in the conversation that fix the time');
+      else if (!corpus.includes(norm(fu.timing_quote as string).toLowerCase())) p.push('recommendation.follow_up.timing_quote does not appear in the conversation');
+      if (date && ctx) {
+        const tz = ctx.timeZone ?? 'Africa/Lagos';
+        const today = localDate(ctx.nowMs, tz);
+        if (date < today) p.push(`recommendation.follow_up.send_date ${date} is before the analysis date in the business time zone (${tz})`);
+      }
+    }
+  }
+  const na = obj(rec?.next_action);
+  const outgoing = `${fu && typeof fu.message === 'string' ? fu.message : ''} ${
+    (type === 'SEND_MESSAGE' || type === 'ASK_DIAGNOSTIC_QUESTION') && typeof na?.text === 'string' ? na.text : ''}`.toLowerCase();
+  for (const t of COMMITMENT_TERMS) {
+    if (outgoing.includes(t) && !corpus.includes(t)) p.push(`the message offers "${t}", which the seller never stated (unauthorised commercial term)`);
+  }
+  return p;
+}
+
+export function analystContractProblems(status: string, body: J, evidence: LoadedEvidence, ctx?: { nowMs: number; timeZone?: string }): string[] {
   const p: string[] = [];
   const messages = new Map(evidence.messages.map((m) => [m.id, m.body]));
   const observations = arr(body.observations).map(obj);
@@ -110,5 +182,5 @@ export function analystContractProblems(status: string, body: J, evidence: Loade
       if (['DISCOVER', 'CLARIFY', 'RESOLVE', 'ADVANCE'].includes(m) && (msg.match(/\?/g) ?? []).length > 1) p.push('the message asks more than one question');
     }
   }
-  return p;
+  return [...p, ...followUpProblems(status, body, evidence, ctx)];
 }

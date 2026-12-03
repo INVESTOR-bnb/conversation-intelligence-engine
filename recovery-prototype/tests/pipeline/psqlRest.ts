@@ -1,7 +1,7 @@
 // Stage 3C — test-only stand-in for PostgREST over the LOCAL test database, for the analysis worker's service-role
 // calls. A request carrying the service key runs as `service_role` with service-role claims (exactly what PostgREST does
 // for the secret key); anything else is refused. RPC arguments are passed as psql variables (never spliced into SQL);
-// table reads support only the four evidence queries the worker makes. Errors are mapped like PostgREST ("CODE: …").
+// table reads support only the evidence queries the worker makes. Errors are mapped like PostgREST ("CODE: …").
 
 import { one, sql } from './psqlDb';
 import { DbError } from '../../supabase/functions/_shared/analysis-pipeline/index.ts';
@@ -50,8 +50,10 @@ export async function psqlFetch(input: RequestInfo | URL, init?: RequestInit): P
       const eq = (k: string) => (q.get(k) ?? '').replace(/^eq\./, '');
       let rows: string | null = null;
       if (table[1] === 'analyses') {
-        rows = one(`select coalesce(json_agg(json_build_object('id', id, 'case_id', case_id, 'status', status, 'evidence_version', evidence_version,
+        rows = one(`select coalesce(json_agg(json_build_object('id', id, 'case_id', case_id, 'business_id', business_id, 'status', status, 'evidence_version', evidence_version,
           'evidence_manifest', evidence_manifest, 'error', error)), '[]') from public.analyses where id = :'id'`, { id: eq('id') }, SERVICE);
+      } else if (table[1] === 'businesses') {
+        rows = one(`select coalesce(json_agg(json_build_object('time_zone', time_zone)), '[]') from public.businesses where id = :'id'`, { id: eq('id') }, SERVICE);
       } else if (table[1] === 'contact_restrictions') {
         rows = one(`select coalesce(json_agg(json_build_object('id', id)), '[]') from public.contact_restrictions where case_id = :'c' and status = 'ACTIVE'`,
           { c: eq('case_id') }, SERVICE);

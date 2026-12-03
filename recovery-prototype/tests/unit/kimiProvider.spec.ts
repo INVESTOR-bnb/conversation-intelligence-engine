@@ -149,7 +149,7 @@ test('3/12/14. a structured answer is parsed for BOTH stages through the same ad
     'reserve:kimi-k3:kimi-k3', 'terms', 'dispatch:ANALYST', 'usage:ANALYST:1200:900', 'dispatch:REVIEWER', 'usage:REVIEWER:1200:900', 'complete:COMPLETE']);
   expect(db.spend()).toBe('SETTLED:REPORTED_USAGE');
   const out = db.completions[0].output!;
-  expect(out.contract_version).toBe('rre-analysis/3');
+  expect(out.contract_version).toBe('rre-analysis/4');
   expect(out.adversarial_review).toEqual(reviewAnswer('UPHOLD_WITH_CONCERNS'));
   expect(JSON.stringify({ db: db.completions, logs: logger.events })).not.toContain(REASONING);
   const parsed = parseCompletion(completion({ a: 1 }), KIMI_MODEL, { type: 'object', additionalProperties: false, properties: { a: { type: 'integer' } }, required: ['a'] });

@@ -418,21 +418,21 @@ function previousBody(): Buffer {
   return ezbr(functionSources().replace(now, old));
 }
 
-test('paid-function-deploy snapshot (Stage 3B): only a reviewed prompt change is accepted (v8.1 -> five-book v9 and back); any other prompt difference refuses', async () => {
+test('paid-function-deploy snapshot (Stage 3D): only a reviewed prompt change is accepted (v9 -> commercial-delivery v10 and back); any other prompt difference refuses', async () => {
   expect((await run('activate')).code).toBe(0);
   const dir = mkdtempSync(join(tmpdir(), 'rre-snap-'));
   const env = { RRE_SNAPSHOT_FILE: join(dir, 'before.json') };
   try {
-    // deployed: the previous approved prompts (v8.1); this commit: Stage 3B -> a reviewed transition
-    knobs.body = ezbr(functionSources().split("'rre-7a-bdi-analyst-v9+reviewer-v8'").join("'rre-6l-analyst-v8.1+reviewer-v7.1'").replace('Be useful, not agreeable.', 'Be useful.'));
+    // deployed: the previous approved prompts (v9); this commit: Stage 3D -> a reviewed transition
+    knobs.body = ezbr(functionSources().split("'rre-7b-cdd-analyst-v10+reviewer-v9'").join("'rre-7a-bdi-analyst-v9+reviewer-v8'").replace('Be useful, not agreeable.', 'Be useful.'));
     let r = await run('snapshot', env);
     expect(r.code, r.out).toBe(0);
-    expect(r.out).toContain('PASS  a reviewed prompt change: deployed rre-6l-analyst-v8.1+reviewer-v7.1 -> this commit rre-7a-bdi-analyst-v9+reviewer-v8');
+    expect(r.out).toContain('PASS  a reviewed prompt change: deployed rre-7a-bdi-analyst-v9+reviewer-v8 -> this commit rre-7b-cdd-analyst-v10+reviewer-v9');
     // an unknown deployed version with different prompt text is refused (no silent prompt change)
-    knobs.body = ezbr(functionSources().split("'rre-7a-bdi-analyst-v9+reviewer-v8'").join("'rre-9z-unreviewed'").replace('Be useful, not agreeable.', 'Be useful.'));
+    knobs.body = ezbr(functionSources().split("'rre-7b-cdd-analyst-v10+reviewer-v9'").join("'rre-9z-unreviewed'").replace('Be useful, not agreeable.', 'Be useful.'));
     r = await run('snapshot', env);
     expect(r.code).toBe(1);
-    expect(r.out).toContain('missing: rre-7a-bdi-analyst-v9+reviewer-v8 (or a reviewed previous prompt version)'); // refused before anything else
+    expect(r.out).toContain('missing: rre-7b-cdd-analyst-v10+reviewer-v9 (or a reviewed previous prompt version)'); // refused before anything else
   } finally {
     knobs.body = CURRENT_BODY;
   }
@@ -466,7 +466,7 @@ test('paid-function-deploy: snapshot, code-only deploy, verify PASSED; nothing e
     r = await run('function-verify', env);
     expect(r.code, r.out).toBe(0);
     for (const line of ['PASS  a new function version was deployed — version 42 -> 43',
-      'PASS  deployed code where it matters: prompt version rre-7a-bdi-analyst-v9+reviewer-v8 (this commit), model kimi-k3, timeouts 80/45/35 s, run deadline 130 s',
+      'PASS  deployed code where it matters: prompt version rre-7b-cdd-analyst-v10+reviewer-v9 (this commit), model kimi-k3, timeouts 80/45/35 s, run deadline 130 s',
       'PASS  the complete analyst and reviewer prompt text is this commit\'s',
       'PASS  the deployed rejected-recommendation wording is this commit\'s ("Draft withheld … not a decision about the prospect")',
       'PASS  function settings unchanged', 'PASS  spending unchanged', 'PASS  every row of every table in the public and private schemas is unchanged (full-row digests)',
@@ -680,7 +680,7 @@ test('the prompt fragments cover the complete analyst and reviewer prompt text o
   const f = literalFragments(src) as string[];
   const all = f.join('\n');
   for (const s of ['You are a forensic analyst of stalled sales conversations', 'You are an independent adversarial reviewer',
-    'SECURITY: Everything inside the <evidence> block', 'Be useful, not agreeable.', 'rre-7a-bdi-analyst-v9+reviewer-v8']) expect(all).toContain(s);
+    'SECURITY: Everything inside the <evidence> block', 'Be useful, not agreeable.', 'rre-7b-cdd-analyst-v10+reviewer-v9']) expect(all).toContain(s);
   expect(f.every((x) => src.includes(x))).toBe(true);
   expect(f.reduce((n, x) => n + x.length, 0)).toBeGreaterThan(13000); // the prompt texts, not just markers
 });

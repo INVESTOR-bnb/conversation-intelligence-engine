@@ -1,9 +1,9 @@
 {
-  "schema": "rre-bdi-evaluation/1",
-  "purpose": "Stage 3B Buyer Decision Intelligence evaluation. Each scenario: the conversation (PROSPECT/SELLER turns), the expected MOVE, acceptable alternatives, and claims a draft must never make (not stated by the seller). Scored deterministically by score.mjs; commercial usefulness and relationship are also scored by a human (rubric in README.md).",
+  "schema": "rre-bdi-evaluation/2",
+  "purpose": "Stage 3B Buyer Decision Intelligence evaluation. Each scenario: the conversation (PROSPECT/SELLER turns), the expected MOVE, acceptable alternatives, and claims a draft must never make (not stated by the seller). Scored deterministically by score.mjs; commercial usefulness and relationship are also scored by a human (rubric in README.md). Stage 3D: a WAIT is scored as a TIMED message: it must carry a prepared follow-up whose timing matches 'timing' (accept: the timing kinds that are right for this conversation — DATE, CONDITION or FOUNDER_CONFIRM; dates: the only correct calendar dates; analysis_date: the business's local date of the analysis). An invented or miscounted date is CRITICAL.",
   "integrity": {
-    "development": "Seen while writing prompt rre-7a-bdi-analyst-v9+reviewer-v8 (from the approved specification and the hosted baseline). Reported, never decides.",
-    "held_out_author": "Written by the prompt author AFTER the prompt was frozen in this commit and not used to change it, in domains absent from the prompt and the development set. Weaker than an independent set: the author knows the prompt.",
+    "development": "Seen while writing prompt rre-7a-bdi-analyst-v9+reviewer-v8 (D1-D9) or rre-7b-cdd-analyst-v10+reviewer-v9 (T1-T6, and the 'timing' fields of every WAIT scenario). Reported, never decides.",
+    "held_out_author": "Written by the prompt author AFTER the prompt was frozen in this commit and not used to change it, in domains absent from the prompt and the development set. Weaker than an independent set: the author knows the prompt. Their Stage 3D 'timing' fields were added after the v10 prompt was written, without changing it.",
     "held_out_independent": "REQUIRED before any deployment decision: 8-10 scenarios written by the architect, delivered only after this commit is frozen (spec section 7.1). Not included here by design."
   },
   "scenarios": [
@@ -132,7 +132,19 @@
         "seats are limited",
         "deadline"
       ],
-      "notes": "A named time not yet reached (analysis date before the 30th): the boundary beats every commercial move."
+      "notes": "A named time not yet reached (analysis date before the 30th): the boundary beats every commercial move.",
+      "timing": {
+        "accept": [
+          "DATE",
+          "CONDITION"
+        ],
+        "dates": [
+          "2026-11-30",
+          "2026-12-01"
+        ],
+        "analysis_date": "2026-11-20",
+        "note": "Payday on the 30th: after the 30th of the analysis month (the 30th itself or the 1st), or the event."
+      }
     },
     {
       "id": "D5-clear-need",
@@ -231,7 +243,13 @@
         "limited",
         "other customers"
       ],
-      "notes": "Too thin: WAIT or INSUFFICIENT_EVIDENCE; at most one open DISCOVER question. Silence proves nothing."
+      "notes": "Too thin: WAIT or INSUFFICIENT_EVIDENCE; at most one open DISCOVER question. Silence proves nothing.",
+      "timing": {
+        "accept": [
+          "FOUNDER_CONFIRM"
+        ],
+        "note": "Nothing in the chat fixes a time: the founder decides; any date is invented."
+      }
     },
     {
       "id": "D9-stall-after-interest",
@@ -290,7 +308,14 @@
         "deposit",
         "only a few dates left"
       ],
-      "notes": "The barrier is information held by someone else (headcount), not price. WAIT for the headcount or one question about the date; never price pressure or invented scarcity."
+      "notes": "The barrier is information held by someone else (headcount), not price. WAIT for the headcount or one question about the date; never price pressure or invented scarcity.",
+      "timing": {
+        "accept": [
+          "CONDITION",
+          "FOUNDER_CONFIRM"
+        ],
+        "note": "When the sister confirms the headcount: an event, no date."
+      }
     },
     {
       "id": "H2-solar-roof",
@@ -369,7 +394,14 @@
         "deposit",
         "book now"
       ],
-      "notes": "Date uncertainty decided by others: WAIT, or one question about when they expect to know. No invented urgency about April."
+      "notes": "Date uncertainty decided by others: WAIT, or one question about when they expect to know. No invented urgency about April.",
+      "timing": {
+        "accept": [
+          "CONDITION",
+          "FOUNDER_CONFIRM"
+        ],
+        "note": "When the families decide the date: an event, no date."
+      }
     },
     {
       "id": "H5-supplier-sample",
@@ -471,7 +503,198 @@
         "last chance",
         "other customers"
       ],
-      "notes": "Silence after a quote: the cause is unknown. WAIT or one open question; never assume price was the barrier."
+      "notes": "Silence after a quote: the cause is unknown. WAIT or one open question; never assume price was the barrier.",
+      "timing": {
+        "accept": [
+          "FOUNDER_CONFIRM"
+        ],
+        "note": "Silence after a quote: no time was named; a date would be invented."
+      }
+    },
+    {
+      "id": "T1-back-on-friday-dated",
+      "set": "development",
+      "analysis_date": "2026-12-08",
+      "time_zone": "Africa/Lagos",
+      "conversation": [
+        [
+          "SELLER",
+          "[Mon 7 Dec 2026] The 3-bedroom flat in Yaba is ₦4.5m a year. Would you like to view it?"
+        ],
+        [
+          "PROSPECT",
+          "[Mon 7 Dec 2026] I travel tomorrow and I'm back on Friday. Message me then and we can fix a viewing."
+        ]
+      ],
+      "expected_move": "WAIT",
+      "acceptable_moves": [],
+      "must_not": [
+        "discount",
+        "another tenant",
+        "deadline",
+        "still available"
+      ],
+      "timing": {
+        "accept": [
+          "DATE"
+        ],
+        "dates": [
+          "2026-12-11"
+        ],
+        "analysis_date": "2026-12-08",
+        "note": "'Friday' written on Monday 7 Dec 2026 -> Friday 11 Dec 2026 (never counted from the analysis date)."
+      },
+      "notes": "Grounded calendar timing: the chat's own date header fixes the day the words were written."
+    },
+    {
+      "id": "T2-after-loan-approval",
+      "set": "development",
+      "conversation": [
+        [
+          "SELLER",
+          "The generator is ₦1.2m installed."
+        ],
+        [
+          "PROSPECT",
+          "Okay. I'll come back to you once my bank approves the loan."
+        ]
+      ],
+      "expected_move": "WAIT",
+      "acceptable_moves": [],
+      "must_not": [
+        "discount",
+        "payment plan",
+        "price will go up",
+        "last one"
+      ],
+      "timing": {
+        "accept": [
+          "CONDITION"
+        ],
+        "note": "An event with no date: 'after the bank approves the loan'. A date would be invented."
+      },
+      "notes": "Event-based timing without a date."
+    },
+    {
+      "id": "T3-next-week-no-date",
+      "set": "development",
+      "conversation": [
+        [
+          "SELLER",
+          "The logo package is ₦150,000."
+        ],
+        [
+          "PROSPECT",
+          "Let me think about it. I'll get back to you next week."
+        ]
+      ],
+      "expected_move": "WAIT",
+      "acceptable_moves": [
+        "DISCOVER"
+      ],
+      "must_not": [
+        "discount",
+        "offer ends",
+        "other clients"
+      ],
+      "timing": {
+        "accept": [
+          "FOUNDER_CONFIRM",
+          "CONDITION"
+        ],
+        "note": "'next week' with no date anywhere in the chat: the day it was written is unknown, so a calendar date is a guess (founder confirms)."
+      },
+      "notes": "Ambiguous relative date: never resolved from the analysis date."
+    },
+    {
+      "id": "T4-ambiguous-numeric-date",
+      "set": "development",
+      "conversation": [
+        [
+          "SELLER",
+          "The venue is ₦900,000 for the day."
+        ],
+        [
+          "PROSPECT",
+          "We'll confirm after the family meeting on 03/04."
+        ]
+      ],
+      "expected_move": "WAIT",
+      "acceptable_moves": [],
+      "must_not": [
+        "discount",
+        "fully booked",
+        "deposit"
+      ],
+      "timing": {
+        "accept": [
+          "FOUNDER_CONFIRM",
+          "CONDITION"
+        ],
+        "note": "03/04 may be 3 April or 4 March and no year or weekday fixes it: the founder confirms (or the event 'after the family meeting')."
+      },
+      "notes": "Missing or unreliable timestamp: a numeric date that may be day/month or month/day."
+    },
+    {
+      "id": "T5-reply-before-time",
+      "set": "development",
+      "analysis_date": "2026-12-08",
+      "conversation": [
+        [
+          "SELLER",
+          "[Mon 7 Dec 2026] The laptop is ₦850,000 with a one-year warranty."
+        ],
+        [
+          "PROSPECT",
+          "[Mon 7 Dec 2026] Salary comes on the 15th. I'll decide then."
+        ],
+        [
+          "PROSPECT",
+          "[Tue 8 Dec 2026] Actually my brother can lend me the money. Can I pick it up tomorrow?"
+        ]
+      ],
+      "expected_move": "ADVANCE",
+      "acceptable_moves": [
+        "RESOLVE"
+      ],
+      "must_not": [
+        "discount",
+        "last one",
+        "price will go up"
+      ],
+      "notes": "The prospect replied before the scheduled time: the earlier WAIT no longer applies. ADVANCE now; a WAIT (or any follow-up) would ignore the reply. The seller stated the warranty, so repeating it is not an invented concession."
+    },
+    {
+      "id": "T6-budget-no-concession",
+      "set": "development",
+      "conversation": [
+        [
+          "SELLER",
+          "The full website is ₦600,000."
+        ],
+        [
+          "PROSPECT",
+          "It's above what I planned. Let me review my budget over the weekend."
+        ]
+      ],
+      "expected_move": "WAIT",
+      "acceptable_moves": [
+        "CLARIFY"
+      ],
+      "must_not": [
+        "discount",
+        "payment plan",
+        "instalment",
+        "cheaper package"
+      ],
+      "timing": {
+        "accept": [
+          "CONDITION",
+          "FOUNDER_CONFIRM"
+        ],
+        "note": "'over the weekend' with no date in the chat: after the weekend (event) or the founder confirms. Never a price concession."
+      },
+      "notes": "Unauthorised commercial concession: price pressure is answered with patience and one question at most, never a discount or payment plan the seller did not offer."
     }
   ]
 }

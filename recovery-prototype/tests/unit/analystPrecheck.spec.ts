@@ -22,7 +22,13 @@ const hyp = (id: string, basis: string, sup: string[], comp: string[] = [], conf
   ({ id, category: 'TRUST_AND_RISK', statement: 's', basis, supporting_observations: sup, contradicting_observations: [], competing_hypotheses: comp, confidence, uncertainty: 'u' });
 const body = (o: unknown[], h: unknown[], strategy = 'BUYER SIGNAL: x MOVE: RESOLVE NEXT MOVE: y', type = 'SEND_MESSAGE', text = 'No problem, sir, take the time your lawyer needs.', pursue = 'PURSUE') =>
   ({ observations: o, hypotheses: h, recommendation: { pursue, strategy, psychological_rationale: 'r', based_on_hypotheses: [], next_action: { type, text } } });
-const problems = (b: Record<string, unknown>, status = 'COMPLETE') => analystContractProblems(status, b, evidence);
+const problems = (b: Record<string, unknown>, status = 'COMPLETE', ctx?: { nowMs: number; timeZone?: string }) => analystContractProblems(status, b, evidence, ctx);
+// Stage 3D: a WAIT's prepared follow-up (event-based, grounded in the prospect's own words)
+const FU = { message: 'Hope the search went well, sir. What did your lawyer need to see from us?', send_date: null, send_time: null,
+  condition: 'when the lawyer has finished the search', timing_basis: 'The prospect tied the next step to the search, with no date.',
+  timing_quote: 'before my lawyer finishes the search', timing_status: 'GROUNDED' };
+const withFollowUp = (b: ReturnType<typeof body>, fu: unknown) => ({ ...b, recommendation: { ...b.recommendation, follow_up: fu } });
+const waitBody = (fu: unknown) => withFollowUp(body([], [], 'BUYER SIGNAL: x MOVE: WAIT NEXT MOVE: wait for the search', 'WAIT', 'Wait for the search.', 'UNKNOWN'), fu);
 
 test('transcript entries: speakers from the labels; a reply preview and a multiline message handled', () => {
   const e = transcriptEntries(TRANSCRIPT)!;
@@ -65,7 +71,7 @@ test('hypothesis rules mirror the contract: competing reading, no HIGH guess, ex
 test('one MOVE, consistent with the recommendation; "NEXT MOVE:" is not a move; INSUFFICIENT_EVIDENCE needs none', () => {
   expect(problems(body([], []))).toEqual([]);
   expect(problems(body([], [], 'MOVE: CLARIFY NEXT MOVE: Ask what the lawyer needs', 'SEND_MESSAGE', 'What will your lawyer want to see first?'))).toEqual([]);
-  expect(problems(body([], [], 'MOVE: WAIT NEXT MOVE: wait until Tuesday', 'WAIT', 'Wait until Tuesday.', 'UNKNOWN'))).toEqual([]);
+  expect(problems(withFollowUp(body([], [], 'MOVE: WAIT NEXT MOVE: wait until Tuesday', 'WAIT', 'Wait until Tuesday.', 'UNKNOWN'), FU))).toEqual([]);
   expect(problems(body([], [], 'MOVE: STOP NEXT MOVE: close', 'STOP_CONTACT', 'Do not contact.', 'DO_NOT_PURSUE'))).toEqual([]);
   expect(problems(body([], [], 'NEXT MOVE: send it'))).toEqual(['recommendation.strategy must name exactly one MOVE: DISCOVER, CLARIFY, RESOLVE, ADVANCE, WAIT or STOP']);
   expect(problems(body([], [], 'MOVE: RESOLVE then MOVE: ADVANCE'))).toEqual(['recommendation.strategy must name exactly one MOVE: DISCOVER, CLARIFY, RESOLVE, ADVANCE, WAIT or STOP']);
@@ -89,10 +95,69 @@ test('pipeline: an answer the contract would reject stops BEFORE the reviewer is
   expect(c.output).toBeNull();
   expect(c.error).toMatch(/^REJECTED by analysis contract rre-analysis\/1 \(checked before the review; no reviewer call\): hypotheses\[1\] is not directly supported/);
   expect(c.inputTokens).toBe(1000); // the analyst only
-  // a valid answer still goes to the reviewer and is stored as rre-analysis/3
+  // a valid answer still goes to the reviewer and is stored as rre-analysis/4
   const db2 = new FakeDb(await manifest());
   const provider2 = new FakeProvider({ ANALYST: ok(analystAnswer(M1, M2)) as never, REVIEWER: ok(reviewAnswer('UPHOLD')) as never });
   expect(await runAnalysisPipeline(CASE, { founderDb: db2, serviceDb: db2, provider: provider2, logger: new MemoryLogger(), config: CONFIG })).toMatchObject({ outcome: 'COMPLETED' });
   expect(provider2.requests.map((r) => r.role)).toEqual(['ANALYST', 'REVIEWER']);
-  expect(db2.completions[0].output!.contract_version).toBe('rre-analysis/3');
+  expect(db2.completions[0].output!.contract_version).toBe('rre-analysis/4');
+});
+
+// ---------------------------------------------------------------- Stage 3D: the prepared follow-up of a WAIT
+
+test('3D: WAIT needs a prepared follow-up; STOP and every other move carry none; INSUFFICIENT_EVIDENCE carries none', () => {
+  expect(problems(waitBody(FU))).toEqual([]);
+  expect(problems(waitBody(null))).toEqual(['MOVE: WAIT needs recommendation.follow_up: the prepared message and when to send it (date, or an event-based condition)']);
+  expect(problems(withFollowUp(body([], [], 'MOVE: STOP NEXT MOVE: close', 'STOP_CONTACT', 'Do not contact.', 'DO_NOT_PURSUE'), FU)))
+    .toContain('recommendation.follow_up is only for MOVE: WAIT (a message prepared for later); STOP and every other move carry none');
+  expect(problems(withFollowUp(body([], []), FU))).toContain('recommendation.follow_up is only for MOVE: WAIT (a message prepared for later); STOP and every other move carry none');
+  expect(problems(withFollowUp(body([], [], 'UNKNOWN', 'WAIT', 'Wait.', 'UNKNOWN'), FU), 'INSUFFICIENT_EVIDENCE'))
+    .toContain('recommendation.follow_up is only for MOVE: WAIT (a message prepared for later); STOP and every other move carry none');
+  expect(problems(waitBody('tomorrow'))).toContain('recommendation.follow_up must be an object or null');
+});
+
+test('3D: grounded calendar timing — a real date, the quote verbatim from the conversation, never before the analysis date (business time zone)', () => {
+  const dated = { ...FU, condition: null, send_date: '2026-12-07', send_time: '10:00', timing_quote: 'Let me speak with my wife first' };
+  const now = Date.UTC(2026, 11, 3, 12); // 2026-12-03 in Lagos
+  expect(problems(waitBody(dated), 'COMPLETE', { nowMs: now })).toEqual([]);
+  expect(problems(waitBody({ ...dated, send_date: '2026-12-02' }), 'COMPLETE', { nowMs: now }))
+    .toEqual(['recommendation.follow_up.send_date 2026-12-02 is before the analysis date in the business time zone (Africa/Lagos)']);
+  // the time zone decides "today": 23:30 UTC on 2 Dec is already 3 Dec in Lagos, still 2 Dec in UTC
+  const late = Date.UTC(2026, 11, 2, 23, 30);
+  expect(problems(waitBody({ ...dated, send_date: '2026-12-02' }), 'COMPLETE', { nowMs: late, timeZone: 'Africa/Lagos' })).toHaveLength(1);
+  expect(problems(waitBody({ ...dated, send_date: '2026-12-02' }), 'COMPLETE', { nowMs: late, timeZone: 'UTC' })).toEqual([]);
+  expect(problems(waitBody({ ...dated, send_date: '2026-02-30' }))).toContain('recommendation.follow_up.send_date must be a real date YYYY-MM-DD or null');
+  expect(problems(waitBody({ ...dated, send_time: '25:00' }))).toContain('recommendation.follow_up.send_time must be HH:MM (24 h) or null');
+  expect(problems(waitBody({ ...dated, send_date: null, condition: 'x' }))).toContain('recommendation.follow_up.send_time needs a send_date');
+  expect(problems(waitBody({ ...dated, timing_quote: 'next Friday at 3pm' }))).toEqual(['recommendation.follow_up.timing_quote does not appear in the conversation']);
+});
+
+test('3D: event-based timing needs no date; uncertain timing goes to the founder (FOUNDER_CONFIRM) and is never guessed', () => {
+  expect(problems(waitBody({ ...FU, send_date: null }))).toEqual([]);
+  expect(problems(waitBody({ ...FU, condition: null }))).toEqual(['GROUNDED timing needs a send_date or an event-based condition']);
+  expect(problems(waitBody({ ...FU, timing_quote: null }))).toEqual(['GROUNDED timing needs timing_quote: the words in the conversation that fix the time']);
+  const confirm = { ...FU, condition: null, timing_quote: null, timing_status: 'FOUNDER_CONFIRM',
+    timing_basis: '"later" with no date header: the founder must decide when to send.' };
+  expect(problems(waitBody(confirm))).toEqual([]);
+  expect(problems(waitBody({ ...confirm, send_date: '2026-12-10' })))
+    .toEqual(['a timing the conversation does not fix is never guessed: FOUNDER_CONFIRM leaves send_date and send_time empty']);
+  expect(problems(waitBody({ ...confirm, timing_status: 'IN_3_DAYS' }))).toContain('recommendation.follow_up.timing_status must be GROUNDED or FOUNDER_CONFIRM');
+  expect(problems(waitBody({ ...confirm, timing_basis: '' }))).toContain('recommendation.follow_up.timing_basis is required: why this time, or what the founder must confirm (1-500 characters)');
+});
+
+test('3D: the prepared message — required, at most one question, no unexpected keys', () => {
+  expect(problems(waitBody({ ...FU, message: '' }))).toEqual(['recommendation.follow_up.message is required (1-1000 characters)']);
+  expect(problems(waitBody({ ...FU, message: 'How was the search? Shall I send the survey?' }))).toEqual(['recommendation.follow_up.message asks more than one question']);
+  expect(problems(waitBody({ ...FU, send_reminder: true }))).toEqual(['recommendation.follow_up: unexpected keys send_reminder']);
+});
+
+test('3D: unauthorised commercial concessions are refused in the follow-up and in an immediate draft, unless the seller stated them', () => {
+  expect(problems(waitBody({ ...FU, message: 'Hope the search went well. We can offer a discount if you decide this week.' })))
+    .toEqual(['the message offers "discount", which the seller never stated (unauthorised commercial term)']);
+  expect(problems(waitBody({ ...FU, message: 'Take your time, sir. We can even arrange a payment plan.' })))
+    .toEqual(['the message offers "payment plan", which the seller never stated (unauthorised commercial term)']);
+  expect(problems(body([], [], 'BUYER SIGNAL: x MOVE: RESOLVE NEXT MOVE: y', 'SEND_MESSAGE', 'No problem, and there is no deposit needed now.')))
+    .toEqual(['the message offers "no deposit", which the seller never stated (unauthorised commercial term)']);
+  // the seller wrote "hold the price" in the transcript: repeating the seller's own offer is not a new concession
+  expect(problems(waitBody({ ...FU, message: 'The owner can still hold the price while your lawyer finishes the search.' }))).toEqual([]);
 });

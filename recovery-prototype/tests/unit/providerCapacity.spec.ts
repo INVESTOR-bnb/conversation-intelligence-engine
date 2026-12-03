@@ -8,9 +8,9 @@ import { awaitProviderSlot, SlotUnavailable, withProviderSlots, type CapacityDb,
 import { DbError } from '../../supabase/functions/_shared/analysis-pipeline/types.ts';
 import { analystAnswer, CASE, CONFIG, FakeDb, FakeProvider, manifest, MemoryLogger, ok, reviewAnswer } from '../pipeline/fakes';
 
-test('the analyst and reviewer prompts are frozen (prompts.ts SHA-256 pinned at the Stage 3B freeze; Stage 3A baseline was 103b332a…)', () => {
+test('the analyst and reviewer prompts are frozen (prompts.ts SHA-256 pinned at the Stage 3D freeze; Stage 3B was 0768db07…, Stage 3A 103b332a…)', () => {
   const src = readFileSync(new URL('../../supabase/functions/_shared/analysis-pipeline/prompts.ts', import.meta.url));
-  expect(createHash('sha256').update(src).digest('hex')).toBe('0768db0723172a77bba6d636805786bf8ef148452e68805e924c2e806048210a');
+  expect(createHash('sha256').update(src).digest('hex')).toBe('a8097a916adf003eb5b1aaeb762f64be6ca720c024d5eecba924f2779d954267');
 });
 
 /** A scheduler with the database's rule (≤ rpm starts per rolling window) on a virtual clock. */

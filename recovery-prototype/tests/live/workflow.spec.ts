@@ -5,7 +5,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 import { messageId, MockSupabase, USERS } from './mockSupabase';
-import { analysisRow, insufficientOutput, MSG, reviewedOutput } from './analysisFixtures';
+import { analysisRow, insufficientOutput, MSG, reviewedOutput, WAIT_MSG, waitOutput } from './analysisFixtures';
 
 let mock: MockSupabase;
 const CASE = 'a0000000-0000-4000-8000-000000000101'; // P-101, business B1 (the test client's), SUBMITTED
@@ -480,4 +480,89 @@ test('staged analysis: a business user never sees job states and cannot start a 
   await page.goto(`/app/client/case/${CASE}`);
   await expect(page.getByTestId('analysis-job')).toHaveCount(0);
   expect(mock.requests.filter((r) => r.includes('founder_analysis_jobs') || r.includes('founder_retry_review'))).toEqual([]);
+});
+
+// ---------------------------------------------------------------- Stage 3D: WAIT is a timed, prepared message
+
+test('3D WAIT: the founder reviews the prepared message AND its timing; the business sees only message, date/time and the send-only-if-no-reply rule; a reply first makes it stale', async ({ page }) => {
+  awaitingReview({ output: waitOutput(messageId(CASE)), ai_classification: null, ai_proposed_message: WAIT_MSG });
+  await login(page, 'founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  await expect(page.getByTestId('follow-up-timing')).toContainText('2099-12-15 10:00');
+  const decision = page.getByTestId('founder-decision');
+  await expect(decision.getByLabel('Message the business will send')).toHaveValue(WAIT_MSG);
+  await expect(decision.getByTestId('decision-timing-basis')).toContainText('Proposed from the conversation (check it)');
+  await expect(decision.getByLabel('Date')).toHaveValue('2099-12-15');
+  await expect(decision.getByLabel('Time (optional)')).toHaveValue('10:00');
+  // a WAIT cannot be released without a date or condition
+  await decision.getByLabel('Date').fill('');
+  await decision.getByLabel('Time (optional)').fill('');
+  await decision.getByRole('button', { name: 'Approve' }).click();
+  await expect(decision.getByText(/This recommendation waits: choose when to send it/)).toBeVisible();
+  await decision.getByLabel('Date').fill('2099-12-15');
+  await decision.getByLabel('Time (optional)').fill('10:00');
+  await decision.getByRole('button', { name: 'Approve' }).click();
+  await expect(page.getByTestId('decision-preview-timing')).toContainText('Tuesday, 15 December 2099 at 10:00');
+  await expect(page.getByTestId('decision-preview-timing')).toContainText('only if the prospect has not replied');
+  await page.getByRole('button', { name: 'Release' }).click();
+  await expect(page.getByTestId('released')).toContainText(WAIT_MSG);
+  expect(mock.recommendations.get(CASE)).toMatchObject({ approved_message: WAIT_MSG, send_date: '2099-12-15', send_time: '10:00', send_condition: null, send_time_zone: 'Africa/Lagos' });
+  await signOut(page);
+
+  await login(page, 'client');
+  await page.goto(`/app/client/case/${CASE}`);
+  await expect(page.getByTestId('approved-message')).toHaveText(WAIT_MSG);
+  await expect(page.getByTestId('approved-timing')).toContainText('On Tuesday, 15 December 2099 at 10:00 (Africa/Lagos)');
+  await expect(page.getByTestId('approved-timing')).toContainText('Send this only if the prospect has not replied by then');
+  await expect(page.getByRole('button', { name: 'Copy' }).first()).toBeVisible();
+  const body = await page.locator('body').innerText();
+  for (const secret of ['SECRET-BASIS', 'BUYER SIGNAL', 'DECISION HYPOTHESIS', 'Is the Camry available?', 'timing', 'Hypothes', 'review']) {
+    expect(body, `the business must not see: ${secret}`).not.toContain(secret);
+  }
+  await noHorizontalScroll(page);
+  // the prospect replies before the scheduled time: the business submits the reply instead of sending
+  await page.getByRole('button', { name: 'The prospect replied' }).click();
+  await page.getByLabel('Paste the prospect’s reply').fill('I am back early. Can I view it tomorrow?');
+  await page.getByRole('button', { name: 'Add reply' }).click();
+  await expect(page.getByTestId('client-notice')).toContainText('Reply added');
+  expect(caseState()).toBe('PROSPECT_REPLIED');
+  await expect(page.getByTestId('approved-message')).toHaveCount(0); // the old message is no longer actionable
+  await expect(page.getByRole('button', { name: 'I sent it' })).toHaveCount(0);
+});
+
+test('3D WAIT with FOUNDER_CONFIRM timing: no date is pre-filled; the founder chooses an event-based condition; the business sees it without any date', async ({ page }) => {
+  awaitingReview({ output: waitOutput(messageId(CASE), { send_date: null, send_time: null, timing_quote: null, timing_status: 'FOUNDER_CONFIRM',
+    timing_basis: 'No date in the chat: you decide when.' }), ai_classification: null, ai_proposed_message: WAIT_MSG });
+  await login(page, 'founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  const decision = page.getByTestId('founder-decision');
+  await expect(decision.getByTestId('decision-timing-basis')).toContainText('The conversation does not fix the time: you decide.');
+  await expect(decision.getByLabel('Date')).toHaveValue('');
+  await decision.getByLabel('Or when this happens').fill('after the prospect is back from Port Harcourt');
+  await decision.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('button', { name: 'Release' }).click();
+  await expect(page.getByTestId('released')).toBeVisible();
+  expect(mock.recommendations.get(CASE)).toMatchObject({ send_date: null, send_time: null, send_condition: 'after the prospect is back from Port Harcourt' });
+  await signOut(page);
+  await login(page, 'client');
+  await page.goto(`/app/client/case/${CASE}`);
+  await expect(page.getByTestId('approved-timing')).toContainText('When: after the prospect is back from Port Harcourt');
+  await expect(page.getByTestId('approved-timing')).not.toContainText(/20\d\d/);
+});
+
+test('3D: an immediate (non-WAIT) recommendation is unchanged — no timing is required and the business sees no sending time', async ({ page }) => {
+  awaitingReview();
+  await login(page, 'founder');
+  await page.goto(`/app/founder/case/${CASE}`);
+  const decision = page.getByTestId('founder-decision');
+  await expect(decision.getByTestId('decision-timing')).toContainText('(optional)');
+  await decision.getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('button', { name: 'Release' }).click();
+  await expect(page.getByTestId('released')).toBeVisible();
+  expect(mock.recommendations.get(CASE)).toMatchObject({ send_date: null, send_condition: null, send_time_zone: null });
+  await signOut(page);
+  await login(page, 'client');
+  await page.goto(`/app/client/case/${CASE}`);
+  await expect(page.getByTestId('approved-message')).toBeVisible();
+  await expect(page.getByTestId('approved-timing')).toHaveCount(0);
 });

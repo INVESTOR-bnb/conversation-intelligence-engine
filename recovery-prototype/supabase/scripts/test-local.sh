@@ -66,6 +66,8 @@ if [ "${INSTALL:-migrations}" = deploy ]; then
   load "$HERE/deploy/stage3b_deploy.sql"
   echo "== Install via deploy/stage3c_deploy.sql (single transaction)"
   load "$HERE/deploy/stage3c_deploy.sql"
+  echo "== Install via deploy/stage3d_deploy.sql (single transaction)"
+  load "$HERE/deploy/stage3d_deploy.sql"
 else
   echo "== Migrations"
   for f in "$HERE"/migrations/*.sql; do echo "   $(basename "$f")"; load "$f"; done

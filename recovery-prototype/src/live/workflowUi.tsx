@@ -12,7 +12,7 @@ import { clientStatusLabel } from './cases';
 import { navigate } from './router';
 import {
   actionErrorMessage, analysisRunMessage, SCREENSHOT_TEXT, approvalType, canRunAnalysis, CLIENT_TEXT_DEFAULTS, DECISION_LIMITS, decisionStart, JOB_ACTIVE, jobStatusText, latestJob, OUTCOME_LABELS, OUTCOME_STATES,
-  SPEND_GATE_TEXT, spendGate, validateDecision, validateOutcome, whatsappLink, type AnalysisJob, type Decision, type DecisionErrors, type OutcomeErrors, type OutcomeInput, type OutcomeState, type SpendGate,
+  SEND_ONLY_IF_NO_REPLY, SPEND_GATE_TEXT, spendGate, TIMING_LIMITS, timingStart, timingText, validateDecision, validateOutcome, whatsappLink, type AnalysisJob, type TimingStart, type Decision, type DecisionErrors, type OutcomeErrors, type OutcomeInput, type OutcomeState, type SpendGate,
 } from './workflow';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -190,7 +190,7 @@ export function FounderAnalysisJobs({ caseId, onChange }: { caseId: string; onCh
 
 // ---------------------------------------------------------------- founder: the decision
 
-interface DecisionData { latest: AnalysisRow | null; state: AnalysisState; restrictions: RestrictionRow[]; verifyNotice: string | null; draft: string | null }
+interface DecisionData { latest: AnalysisRow | null; state: AnalysisState; restrictions: RestrictionRow[]; verifyNotice: string | null; draft: string | null; timing: TimingStart }
 
 /** Approve, edit or mark RED (founder_approve), or request a re-analysis. Only while the case awaits review. */
 export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: string; evidenceVersion: number; onDone: () => void }) {
@@ -218,8 +218,11 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
       const output = latest ? parseAnalysisOutput(latest.output) : null;
       // A missing or withheld draft is not a rejected prospect (decisionStart, workflow.ts).
       const start = decisionStart(state, latest, output, restrictions);
-      setData({ latest, state, restrictions, verifyNotice: start.notice, draft: start.message || null });
-      setForm({ classification: start.classification, message: start.message, deal: CLIENT_TEXT_DEFAULTS[start.classification].deal, next: CLIENT_TEXT_DEFAULTS[start.classification].next });
+      // Stage 3D: a WAIT's proposed sending time (founder reviews and approves it with the message)
+      const timing = timingStart(start.classification === 'RED' ? null : output);
+      setData({ latest, state, restrictions, verifyNotice: start.notice, draft: start.message || null, timing });
+      setForm({ classification: start.classification, message: start.message, deal: CLIENT_TEXT_DEFAULTS[start.classification].deal, next: CLIENT_TEXT_DEFAULTS[start.classification].next,
+        sendDate: timing.sendDate, sendTime: timing.sendTime, condition: timing.condition });
     })();
     return () => { active = false; };
   }, [supabase, caseId, evidenceVersion]);
@@ -233,7 +236,7 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
     message: c === 'RED' ? '' : f.message || (data.draft ?? '') }));
 
   const review = () => {
-    const e = validateDecision(form, restricted);
+    const e = validateDecision(form, restricted, { timingRequired: data.timing.required, today: today() });
     setErrors(e);
     if (Object.keys(e).length === 0) setConfirming(true);
   };
@@ -243,10 +246,14 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
     setBusy(true);
     setError(null);
     const message = form.classification === 'RED' ? null : form.message.trim();
+    const red = form.classification === 'RED';
     const { error: err } = await supabase.rpc('founder_approve', {
       p_case_id: caseId, p_analysis_id: data.latest.id, p_expected_evidence_version: evidenceVersion,
       p_classification: form.classification, p_deal_situation: form.deal.trim(), p_next_action: form.next.trim(), p_approved_message: message,
       p_approval_type: approvalType(form.classification, message, data.latest.ai_classification, data.latest.ai_proposed_message),
+      // Stage 3D: the approved sending time (business time zone); RED carries none
+      p_send_date: red ? null : form.sendDate?.trim() || null, p_send_time: red ? null : form.sendTime?.trim() || null,
+      p_send_condition: red ? null : form.condition?.trim() || null,
     });
     setBusy(false);
     setConfirming(false);
@@ -293,6 +300,29 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
                 {(id, d) => <textarea id={id} aria-describedby={d} rows={6} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />}
               </Field>
             )}
+            {form.classification !== 'RED' && (
+              <fieldset className="field" data-testid="decision-timing">
+                <legend className="field-label">When to send{data.timing.required ? ' (required: this recommendation waits)' : ' (optional)'}</legend>
+                {data.timing.basis && (
+                  <Notice tone={data.timing.founderMustChoose ? 'warn' : 'info'}>
+                    <span data-testid="decision-timing-basis">
+                      {data.timing.founderMustChoose ? 'The conversation does not fix the time: you decide. ' : 'Proposed from the conversation (check it): '}
+                      {data.timing.basis}
+                    </span>
+                  </Notice>
+                )}
+                <p className="muted small">The business's local date and time. Leave the date empty and describe the event instead when there is no fixed day.</p>
+                <Field label="Date" error={errors.sendDate}>
+                  {(id, d) => <input id={id} aria-describedby={d} type="date" value={form.sendDate ?? ''} onChange={(e) => setForm({ ...form, sendDate: e.target.value })} />}
+                </Field>
+                <Field label="Time (optional)" error={errors.sendTime}>
+                  {(id, d) => <input id={id} aria-describedby={d} type="time" value={form.sendTime ?? ''} onChange={(e) => setForm({ ...form, sendTime: e.target.value })} />}
+                </Field>
+                <Field label="Or when this happens" hint={`For example "after the lawyer finishes the search". At most ${TIMING_LIMITS.condition} characters.`} error={errors.condition}>
+                  {(id, d) => <input id={id} aria-describedby={d} type="text" maxLength={TIMING_LIMITS.condition + 50} value={form.condition ?? ''} onChange={(e) => setForm({ ...form, condition: e.target.value })} />}
+                </Field>
+              </fieldset>
+            )}
             <Field label="Situation (shown to the business)" error={errors.deal}>
               {(id, d) => <textarea id={id} aria-describedby={d} rows={2} value={form.deal} onChange={(e) => setForm({ ...form, deal: e.target.value })} />}
             </Field>
@@ -314,6 +344,9 @@ export function FounderDecision({ caseId, evidenceVersion, onDone }: { caseId: s
                     <p><strong>Situation:</strong> {form.deal.trim()}</p>
                     <p><strong>Next step:</strong> {form.next.trim()}</p>
                     {form.classification !== 'RED' && <pre className="message-card">{form.message.trim()}</pre>}
+                    {form.classification !== 'RED' && timingText({ send_date: form.sendDate, send_time: form.sendTime, send_condition: form.condition?.trim() }) && (
+                      <p data-testid="decision-preview-timing"><strong>Send:</strong> {timingText({ send_date: form.sendDate, send_time: form.sendTime, send_condition: form.condition?.trim() })}. {SEND_ONLY_IF_NO_REPLY}</p>
+                    )}
                   </div>
                 )} />
             )}
@@ -391,6 +424,8 @@ interface ClientCase {
   id: string; reference: string; product_service: string; status: string;
   classification: Classification | null; deal_situation: string | null; next_action: string | null; approved_message: string | null;
   recovery_attempts: number; last_sent_message: string | null; responses_added: number;
+  /** Stage 3D: when to send the approved message (business time zone); absent before the Stage 3D database. */
+  send_date?: string | null; send_time?: string | null; send_condition?: string | null; send_time_zone?: string | null;
   won_amount_paid: number | null; won_payment_date: string | null; closed_at: string | null;
   history: { at: string; label: string }[];
 }
@@ -441,6 +476,24 @@ export function ClientCasePage({ caseId }: { caseId: string }) {
   };
 
   const back = () => navigate('/app/client');
+  // The prospect's reply: while waiting after a send, and (Stage 3D) before sending a timed message — a reply makes the
+  // approved message stale, so the business submits it instead of sending.
+  const replyPanel = (
+    <div data-testid="reply-panel">
+      {panel !== 'reply' && <Button block variant={row?.status === 'ACTION_REQUIRED' ? 'secondary' : undefined} onClick={() => setPanel('reply')}>The prospect replied</Button>}
+      {panel === 'reply' && (
+        <>
+          <Field label="Paste the prospect’s reply" hint="Only the prospect’s words. We review it and update the recommendation.">
+            {(id, d) => <textarea id={id} aria-describedby={d} rows={5} value={reply} onChange={(e) => setReply(e.target.value)} />}
+          </Field>
+          <div className="btn-row">
+            <Button disabled={busy || !reply.trim()} onClick={() => void act('client_add_response', { p_text: reply }, 'Reply added. We will review it.')}>Add reply</Button>
+            <Button variant="ghost" onClick={() => setPanel(null)}>Cancel</Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
   const currency = profile?.currency ?? 'NGN';
   const terminal = row && ['WON', 'LOST', 'PAUSED', 'DISQUALIFIED'].includes(row.status);
 
@@ -461,6 +514,12 @@ export function ClientCasePage({ caseId }: { caseId: string }) {
                 <ClassificationBadge value={row.classification} />
                 <p><strong>Situation:</strong> {row.deal_situation}</p>
                 <p><strong>Next step:</strong> {row.next_action}</p>
+                {row.approved_message && timingText(row) && (
+                  <div data-testid="approved-timing">
+                    <p><strong>When to send:</strong> {timingText(row)}</p>
+                    <Notice tone="warn">{SEND_ONLY_IF_NO_REPLY}</Notice>
+                  </div>
+                )}
                 {row.approved_message && (
                   <>
                     <pre className="message-card" data-testid="approved-message">{row.approved_message}</pre>
@@ -484,6 +543,7 @@ export function ClientCasePage({ caseId }: { caseId: string }) {
                     )}
                   </>
                 )}
+                {row.approved_message && panel !== 'sent' && replyPanel}
               </div>
             </Card>
           )}
@@ -492,18 +552,7 @@ export function ClientCasePage({ caseId }: { caseId: string }) {
             <Card title="Waiting for the prospect">
               <p className="muted small">Message sent {row.recovery_attempts} time{row.recovery_attempts === 1 ? '' : 's'}.</p>
               {row.last_sent_message && <pre className="message-card faded">{row.last_sent_message}</pre>}
-              {panel !== 'reply' && <Button block onClick={() => setPanel('reply')}>The prospect replied</Button>}
-              {panel === 'reply' && (
-                <>
-                  <Field label="Paste the prospect’s reply" hint="Only the prospect’s words. We review it and update the recommendation.">
-                    {(id, d) => <textarea id={id} aria-describedby={d} rows={5} value={reply} onChange={(e) => setReply(e.target.value)} />}
-                  </Field>
-                  <div className="btn-row">
-                    <Button disabled={busy || !reply.trim()} onClick={() => void act('client_add_response', { p_text: reply }, 'Reply added. We will review it.')}>Add reply</Button>
-                    <Button variant="ghost" onClick={() => setPanel(null)}>Cancel</Button>
-                  </div>
-                </>
-              )}
+              {replyPanel}
             </Card>
           )}
 

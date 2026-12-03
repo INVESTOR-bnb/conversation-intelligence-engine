@@ -32,6 +32,8 @@ export interface AnalysisRecord {
   /** The frozen evidence snapshot written by founder_start_analysis. */
   evidenceManifest: unknown;
   error: string | null;
+  /** Stage 3D: the business's IANA time zone (businesses.time_zone); absent means Africa/Lagos. */
+  timeZone?: string;
 }
 
 export interface MessageRow { id: string; kind: string; body: string }

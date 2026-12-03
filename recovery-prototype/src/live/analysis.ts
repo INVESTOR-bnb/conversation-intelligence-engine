@@ -11,7 +11,8 @@
 // adversarial review). It is parsed defensively again here: unknown fields are
 // ignored and malformed values are dropped, never rendered as HTML.
 
-export const CONTRACT_VERSIONS = ['rre-analysis/1', 'rre-analysis/2', 'rre-analysis/3'] as const; // /3 = /2 + Stage 3B rules (same shape)
+// /3 = /2 + Stage 3B rules (same shape); /4 = /3 + Stage 3D: a WAIT carries a prepared message and when to send it
+export const CONTRACT_VERSIONS = ['rre-analysis/1', 'rre-analysis/2', 'rre-analysis/3', 'rre-analysis/4'] as const;
 export type ContractVersion = (typeof CONTRACT_VERSIONS)[number];
 
 export type HypothesisCategory =
@@ -36,10 +37,38 @@ export interface Hypothesis {
   supporting: string[]; contradicting: string[]; competing: string[]; confidence: Confidence; uncertainty: string;
 }
 export interface Unknown { question: string; whyItMatters: string }
+/**
+ * Stage 3D: a WAIT's prepared message and when to send it (business time zone). FOUNDER ONLY: the timing basis and quote
+ * are analysis content; the business only ever receives the approved message, date, time and condition.
+ */
+export interface FollowUp {
+  message: string; sendDate: string | null; sendTime: string | null; condition: string | null;
+  timingBasis: string; timingQuote: string | null; timingStatus: 'GROUNDED' | 'FOUNDER_CONFIRM';
+}
 export interface Recommendation {
   pursue: 'PURSUE' | 'DO_NOT_PURSUE' | 'UNKNOWN';
   strategy: string; rationale: string; basedOn: string[];
   nextAction: { type: 'SEND_MESSAGE' | 'ASK_DIAGNOSTIC_QUESTION' | 'WAIT' | 'STOP_CONTACT'; text: string } | null;
+  /** rre-analysis/4 WAIT only; null otherwise (and for every earlier contract). */
+  followUp: FollowUp | null;
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+function parseFollowUp(v: unknown, contractVersion: ContractVersion, naType: string | null): FollowUp | null {
+  const f = obj(v);
+  if (!f || contractVersion !== 'rre-analysis/4' || naType !== 'WAIT') return null;
+  const message = str(f.message, 1000);
+  const timingStatus = oneOf(f.timing_status, ['GROUNDED', 'FOUNDER_CONFIRM'] as const);
+  if (!message || !timingStatus) return null;
+  const sendDate = typeof f.send_date === 'string' && DATE.test(f.send_date) ? f.send_date : null;
+  return {
+    message, timingStatus,
+    // a FOUNDER_CONFIRM timing never carries a date (the contract refuses one); ignore anything else defensively
+    sendDate: timingStatus === 'GROUNDED' ? sendDate : null,
+    sendTime: timingStatus === 'GROUNDED' && sendDate && typeof f.send_time === 'string' && TIME.test(f.send_time) ? f.send_time : null,
+    condition: str(f.condition, 300), timingBasis: str(f.timing_basis, 500) ?? '', timingQuote: str(f.timing_quote, 500),
+  };
 }
 export type Severity = 'HIGH' | 'MEDIUM' | 'LOW';
 export type Verdict = 'UPHOLD' | 'UPHOLD_WITH_CONCERNS' | 'REJECT_RECOMMENDATION';
@@ -105,7 +134,7 @@ export function parseAnalysisOutput(value: unknown): AnalysisOutput | null {
   const o = obj(value);
   const contractVersion = oneOf(o?.contract_version, CONTRACT_VERSIONS);
   if (!o || !contractVersion) return null;
-  const reviewed = contractVersion === 'rre-analysis/2' || contractVersion === 'rre-analysis/3';
+  const reviewed = contractVersion !== 'rre-analysis/1';
   const review = reviewed ? parseReview(o.adversarial_review) : null;
   if (reviewed && !review) return null;
   const ea = obj(o.evidence_assessment);
@@ -151,6 +180,7 @@ export function parseAnalysisOutput(value: unknown): AnalysisOutput | null {
       rationale: str(rec.psychological_rationale, 1500) ?? 'UNKNOWN',
       basedOn: ids(rec.based_on_hypotheses),
       nextAction: naType && str(na?.text) ? { type: naType, text: displayNextActionText(str(na?.text, 2000)!) } : null,
+      followUp: parseFollowUp(rec.follow_up, contractVersion, naType),
     },
     contactRestrictions: arr(o.contact_restrictions).flatMap((x) => {
       const c = obj(x);
@@ -273,7 +303,10 @@ export function proposedMessage(state: AnalysisState, row: AnalysisRow | null, o
     return { text: null, needsVerifiedMessage: true, withheld: 'Withheld: the independent review raised a concern about this recommendation (see the review). The draft is shown in the recommendation; check it and write the message yourself if contact is still right.' };
   }
   if (state !== 'READY') return { text: null, withheld: 'Withheld: this analysis is not current. Request a re-analysis.' };
-  if (row.ai_classification === 'RED' || output.recommendation.nextAction?.type !== 'SEND_MESSAGE') return { text: null, withheld: null };
+  if (row.ai_classification === 'RED') return { text: null, withheld: null };
+  const type = output.recommendation.nextAction?.type;
+  // Stage 3D: a WAIT's prepared message is a draft too (sent later, at the approved time, only if the prospect has not replied)
+  if (type !== 'SEND_MESSAGE' && !(type === 'WAIT' && output.recommendation.followUp)) return { text: null, withheld: null };
   return { text: row.ai_proposed_message, withheld: null };
 }
 

@@ -72,7 +72,10 @@ export class MockSupabase {
   /** RECOVERY_SENT / PROSPECT_RESPONSE messages (the pasted conversation comes from the case). */
   messages: { id: string; case_id: string; kind: string; body: string; attempt: number | null; sent_exactly: boolean | null; created_at: string }[] = [];
   /** client_recommendations, by case. */
-  recommendations = new Map<string, { classification: string; deal_situation: string; next_action: string; approved_message: string | null; published_at: string; approval_type: string }>();
+  recommendations = new Map<string, { classification: string; deal_situation: string; next_action: string; approved_message: string | null; published_at: string; approval_type: string;
+    send_date?: string | null; send_time?: string | null; send_condition?: string | null; send_time_zone?: string | null; evidence_version?: number }>();
+  /** Stage 3D: the business's time zone (businesses.time_zone). */
+  timeZone = 'Africa/Lagos';
   /** outcomes, by case. */
   outcomes = new Map<string, { state: string; deal_value: number | null; amount_paid: number | null; payment_date: string | null; note: string | null; recorded_by_role: string; created_at: string }>();
   /** Client-visible history labels, by case (audit_log.client_label). */
@@ -96,7 +99,9 @@ export class MockSupabase {
   clientRow(c: MockCase) {
     const r = this.recommendations.get(c.id);
     const o = this.outcomes.get(c.id);
-    const action = c.workflow_state === 'CLIENT_ACTION_REQUIRED';
+    // Stage 3D: actionable only while the approval's evidence is the case's (a prospect reply or new evidence makes it stale)
+    const action = c.workflow_state === 'CLIENT_ACTION_REQUIRED' && (r?.evidence_version === undefined || r.evidence_version === c.evidence_version);
+    const timed = action && r?.classification !== 'RED';
     const sent = this.messages.filter((m) => m.case_id === c.id && m.kind === 'RECOVERY_SENT');
     return {
       id: c.id, reference: c.reference, product_service: c.product_service, status: clientStatus(c.workflow_state),
@@ -105,6 +110,8 @@ export class MockSupabase {
       recovery_attempts: sent.length, last_sent_message: sent.at(-1)?.body ?? null, responses_added: this.messages.filter((m) => m.case_id === c.id && m.kind === 'PROSPECT_RESPONSE').length,
       won_deal_value: o?.state === 'WON' ? o.deal_value : null, won_amount_paid: o?.state === 'WON' ? o.amount_paid : null, won_payment_date: o?.state === 'WON' ? o.payment_date : null,
       closed_at: o?.created_at ?? null, updated_at: c.created_at,
+      send_date: timed ? r?.send_date ?? null : null, send_time: timed && r?.send_time ? `${r.send_time}:00` : null,
+      send_condition: timed ? r?.send_condition ?? null : null, send_time_zone: timed ? r?.send_time_zone ?? null : null,
     };
   }
 
@@ -328,7 +335,7 @@ export class MockSupabase {
         Object.assign(c, { workflow_state: 'WAITING_FOR_PROSPECT', evidence_version: c.evidence_version + 1 });
         label(`Message sent (attempt ${attempt})`);
       } else if (p.endsWith('client_add_response')) {
-        if (c.workflow_state !== 'WAITING_FOR_PROSPECT') return fail('INVALID_STATE: responses can be added only while waiting for the prospect');
+        if (!['WAITING_FOR_PROSPECT', 'CLIENT_ACTION_REQUIRED'].includes(c.workflow_state)) return fail('INVALID_STATE: responses can be added only while a recommendation is open or the prospect is awaited');
         const text = String(body.p_text ?? '').trim();
         if (!text || text.length > 5000) return fail('VALIDATION: response must be 1 to 5000 characters');
         this.messages.push({ id: `m${++this.n}`, case_id: c.id, kind: 'PROSPECT_RESPONSE', body: text, attempt: null, sent_exactly: null, created_at: new Date().toISOString() });
@@ -373,8 +380,17 @@ export class MockSupabase {
       if (cls !== 'RED' && this.restrictions.some((r) => r.case_id === c.id && r.status === 'ACTIVE')) return fail('CONTACT_RESTRICTED: contact is restricted; only a RED decision is possible');
       if (body.p_approval_type === 'UNCHANGED' && (cls !== a.ai_classification || msg !== a.ai_proposed_message)) return fail('VALIDATION: UNCHANGED approval must match the analysis proposal');
       if (body.p_approval_type === 'MARKED_RED' && cls !== 'RED') return fail('VALIDATION: MARKED_RED requires RED');
+      // Stage 3D: the sending time (same rules as founder_approve)
+      const date = body.p_send_date ?? null, time = body.p_send_time ?? null;
+      const cond = typeof body.p_send_condition === 'string' && body.p_send_condition.trim() ? body.p_send_condition.trim() : null;
+      const timed = !!date || !!cond;
+      const waits = !!(a.output as { recommendation?: { follow_up?: unknown } } | null)?.recommendation?.follow_up;
+      if (cls === 'RED' && (timed || time)) return fail('VALIDATION: a RED decision carries no sending time');
+      if (waits && cls !== 'RED' && !timed) return fail('VALIDATION: this recommendation waits: approve a sending date or an event-based condition');
+      if (time && !date) return fail('VALIDATION: a sending time needs a date');
       this.recommendations.set(c.id, { classification: cls, deal_situation: String(body.p_deal_situation).trim(), next_action: String(body.p_next_action).trim(), approved_message: msg,
-        published_at: new Date().toISOString(), approval_type: body.p_approval_type });
+        published_at: new Date().toISOString(), approval_type: body.p_approval_type, send_date: date, send_time: time, send_condition: cond,
+        send_time_zone: timed ? this.timeZone : null, evidence_version: c.evidence_version });
       c.workflow_state = 'CLIENT_ACTION_REQUIRED';
       this.history.set(c.id, [...(this.history.get(c.id) ?? []), { at: new Date().toISOString(), label: 'Recommendation ready' }]);
       return json(200, `a${++this.n}`);

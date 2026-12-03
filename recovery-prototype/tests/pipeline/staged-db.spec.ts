@@ -89,7 +89,7 @@ test('happy path: queued → analyst stage (checkpoint) → reviewer stage → c
   expect(await work(p)).toMatchObject({ state: 'COMPLETED', code: 'OK' });
   expect(roles(p)).toBe('ANALYST,REVIEWER'); // exactly one request per role
   const x = analysis(a);
-  expect([x.status, x.output.contract_version, x.output.adversarial_review.verdict]).toEqual(['COMPLETE', 'rre-analysis/3', 'UPHOLD']);
+  expect([x.status, x.output.contract_version, x.output.adversarial_review.verdict]).toEqual(['COMPLETE', 'rre-analysis/4', 'UPHOLD']);
   expect([x.input_tokens, x.output_tokens]).toEqual([2600, 900]);
   expect(Number(x.estimated_cost_usd)).toBe(Math.round(((1100 * 2 + 600 * 10) + (1500 * 4 + 300 * 20)) / 1e6 * 1e4) / 1e4);
   expect(ledger(a)).toBe('SETTLED:REPORTED_USAGE');

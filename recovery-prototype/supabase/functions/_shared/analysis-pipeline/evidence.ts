@@ -20,7 +20,8 @@ export class PipelineFailure extends Error {
 }
 
 export interface LoadedEvidence {
-  messages: { id: string; kind: string; body: string }[];
+  /** capturedAt: when the message was saved in RRE (manifest created_at), not when it was written in the chat. */
+  messages: { id: string; kind: string; body: string; capturedAt: string | null }[];
   screenshots: { position: number; mimeType: string; base64: string }[];
 }
 
@@ -73,7 +74,9 @@ export async function loadEvidence(db: Pick<FounderDb, 'getMessages' | 'getScree
     if (typeof id !== 'string' || !UUID.test(id) || typeof sha !== 'string' || !SHA256_HEX.test(sha) || typeof kind !== 'string') {
       throw new PipelineFailure('EVIDENCE_SNAPSHOT_INVALID');
     }
-    return { id, sha, kind };
+    // Stage 3D: the capture time frozen in the snapshot (an unreadable one is passed as null, never guessed)
+    const at = typeof e?.created_at === 'string' && Number.isFinite(Date.parse(e.created_at)) ? new Date(Date.parse(e.created_at)).toISOString() : null;
+    return { id, sha, kind, capturedAt: at };
   });
   const wantedShots = m.screenshots.map((x) => {
     const e = obj(x);
@@ -93,7 +96,7 @@ export async function loadEvidence(db: Pick<FounderDb, 'getMessages' | 'getScree
       const row = rows.find((r) => r.id === w.id);
       if (!row || typeof row.body !== 'string') throw new PipelineFailure('EVIDENCE_MISSING');
       if (row.kind !== w.kind || (await sha256Hex(row.body)) !== w.sha) throw new PipelineFailure('EVIDENCE_HASH_MISMATCH');
-      messages.push({ id: w.id, kind: w.kind, body: row.body });
+      messages.push({ id: w.id, kind: w.kind, body: row.body, capturedAt: w.capturedAt });
     }
   }
 

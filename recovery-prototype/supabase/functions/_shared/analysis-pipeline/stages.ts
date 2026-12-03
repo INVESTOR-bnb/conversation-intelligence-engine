@@ -128,11 +128,11 @@ export async function runStage(job: StageJob, deps: { db: StageDb; provider: Ana
 
     if (job.stage === 'ANALYST') {
       const referenceTime = config.startedAt;
-      const value = await mc.call('ANALYST', config.analyst, ANALYST_SYSTEM, analystContent(evidence, referenceTime), ANALYST_SCHEMA,
+      const value = await mc.call('ANALYST', config.analyst, ANALYST_SYSTEM, analystContent(evidence, referenceTime, record.timeZone), ANALYST_SCHEMA,
         approved(terms.analyst), terms.analyst);
       const analyst = parseAnalyst(value);
       detected = analyst.detected;
-      const precheck = analystContractProblems(analyst.status, analyst.body, evidence);
+      const precheck = analystContractProblems(analyst.status, analyst.body, evidence, { nowMs: referenceTime, timeZone: record.timeZone });
       if (precheck.length > 0) {
         const error = `REJECTED by analysis contract rre-analysis/1 (checked before the review; no reviewer call): ${precheck.slice(0, 10).join('; ')}`
           + (precheck.length > 10 ? ` (+${precheck.length - 10} more)` : '');
@@ -160,7 +160,7 @@ export async function runStage(job: StageJob, deps: { db: StageDb; provider: Ana
     const referenceTime = Date.parse(cp.referenceTime);
     if (!Number.isFinite(referenceTime)) throw new PipelineFailure('CHECKPOINT_INVALID');
     const review = parseReviewer(await mc.call('REVIEWER', config.reviewer, REVIEWER_SYSTEM,
-      reviewerContent(evidence, reviewInput(analyst), referenceTime), REVIEWER_SCHEMA, approved(terms.reviewer), terms.reviewer));
+      reviewerContent(evidence, reviewInput(analyst), referenceTime, record.timeZone), REVIEWER_SCHEMA, approved(terms.reviewer), terms.reviewer));
     const merged = merge(analyst, review);
     deadline('BEFORE_COMPLETION', 0);
     const res = await finish('OK', {

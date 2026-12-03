@@ -161,12 +161,16 @@ function evidenceReads(c: ReturnType<typeof client>, o: RestOptions) {
       return rows.length;
     },
     async getAnalysis(analysisId: string): Promise<AnalysisRecord | null> {
-      const rows = await c.select('analyses', `select=id,case_id,status,evidence_version,evidence_manifest,error&id=eq.${uuid(analysisId)}`);
+      const rows = await c.select('analyses', `select=id,case_id,business_id,status,evidence_version,evidence_manifest,error&id=eq.${uuid(analysisId)}`);
       const r = rows[0];
       if (!r) return null;
+      // Stage 3D: the business's time zone (dates in the prompt and the follow-up are local to it); a failed read fails the run
+      const b = await c.select('businesses', `select=time_zone&id=eq.${uuid(String(r.business_id))}`);
+      const tz = b[0]?.time_zone;
       return {
         id: String(r.id), caseId: String(r.case_id), status: r.status as AnalysisRecord['status'],
         evidenceVersion: Number(r.evidence_version), evidenceManifest: r.evidence_manifest, error: typeof r.error === 'string' ? r.error : null,
+        ...(typeof tz === 'string' && tz ? { timeZone: tz } : {}),
       };
     },
     async getMessages(caseId: string, ids: string[]): Promise<MessageRow[]> {

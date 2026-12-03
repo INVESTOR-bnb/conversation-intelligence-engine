@@ -35,6 +35,20 @@ const hypIds = { type: 'array', items: hypId };
 const obj = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
   ({ type: 'object', additionalProperties: false, properties, required });
 
+/**
+ * Stage 3D — a WAIT's prepared follow-up. Dates are YYYY-MM-DD and times HH:MM (24 h) in the business's time zone;
+ * the formats, the verbatim timing_quote and "never before the analysis date" are judged by the contract.
+ */
+export const FOLLOW_UP = obj({
+  message: str,
+  send_date: { type: ['string', 'null'] },
+  send_time: { type: ['string', 'null'] },
+  condition: { type: ['string', 'null'] },
+  timing_basis: str,
+  timing_quote: { type: ['string', 'null'] },
+  timing_status: { type: 'string', enum: ['GROUNDED', 'FOUNDER_CONFIRM'] },
+});
+
 /** The analyst's answer: an rre-analysis/1 body plus its status and classification (removed before storage). */
 export const ANALYST_SCHEMA = obj({
   analysis_status: { type: 'string', enum: ['COMPLETE', 'INSUFFICIENT_EVIDENCE'] },
@@ -65,7 +79,10 @@ export const ANALYST_SCHEMA = obj({
     psychological_rationale: str,
     based_on_hypotheses: hypIds,
     next_action: obj({ type: { type: 'string', enum: ['SEND_MESSAGE', 'ASK_DIAGNOSTIC_QUESTION', 'WAIT', 'STOP_CONTACT'] }, text: str }),
-  }),
+    // Stage 3D (rre-analysis/4): only with MOVE: WAIT — the message prepared for later and when to send it. Optional in the
+    // schema (absent or null for every other move); the contract requires it for WAIT and forbids it otherwise.
+    follow_up: { ...FOLLOW_UP, type: ['object', 'null'] },
+  }, ['pursue', 'strategy', 'psychological_rationale', 'based_on_hypotheses', 'next_action']),
   contact_restrictions: { type: 'array', items: obj({
     kind: { type: 'string', enum: ['EXPLICIT_OPT_OUT', 'PROHIBITED_CONTACT', 'OTHER'] }, reason: str, evidence: refs,
   }) },

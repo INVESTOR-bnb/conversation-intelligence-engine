@@ -78,3 +78,19 @@ export function analysisRow(caseId: string, over: Record<string, unknown> = {}) 
     created_at: '2026-10-12T10:00:00Z', completed_at: '2026-10-12T10:01:00Z', ...over,
   };
 }
+
+/** Stage 3D: a reviewed rre-analysis/4 WAIT with its prepared message and when to send it (founder-only content). */
+export const WAIT_MSG = 'Welcome back from Port Harcourt. What would you most like to check when you view the Camry?';
+export function waitOutput(messageId: string, followUp: Record<string, unknown> = {}) {
+  const base = reviewedOutput(messageId, 'UPHOLD');
+  return {
+    ...base,
+    contract_version: 'rre-analysis/4',
+    recommendation: { pursue: 'UNKNOWN', strategy: 'BUYER SIGNAL: "back on Tuesday" MOVE: WAIT NEXT MOVE: wait until the prospect is back.',
+      psychological_rationale: 'DECISION HYPOTHESIS: none supported yet. WHY THIS MOVE: the prospect set the time.', based_on_hypotheses: [],
+      next_action: { type: 'WAIT', text: 'Wait until Tuesday; then send the prepared message if there is no reply.' },
+      follow_up: { message: WAIT_MSG, send_date: '2099-12-15', send_time: '10:00', condition: null, timing_basis: "SECRET-BASIS: 'back on Tuesday' written Mon 14 Dec",
+        timing_quote: 'Is the Camry available?', timing_status: 'GROUNDED', ...followUp } },
+    adversarial_review: { ...base.adversarial_review, challenges: [] },
+  };
+}

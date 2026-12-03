@@ -180,16 +180,16 @@ export async function runAnalysisPipeline(caseId: string, deps: PipelineDeps): P
     }
 
     // A: forensic analyst
-    const analyst = parseAnalyst(await mc.call('ANALYST', config.analyst, ANALYST_SYSTEM, analystContent(evidence, startedAt), ANALYST_SCHEMA,
+    const analyst = parseAnalyst(await mc.call('ANALYST', config.analyst, ANALYST_SYSTEM, analystContent(evidence, startedAt, record.timeZone), ANALYST_SCHEMA,
       reservation.analyst, terms.analyst));
     detected = analyst.detected;
     // Stage 3B: an answer the contract would certainly reject stops here, before the reviewer is paid for
-    const precheck = analystContractProblems(analyst.status, analyst.body, evidence);
+    const precheck = analystContractProblems(analyst.status, analyst.body, evidence, { nowMs: startedAt, timeZone: record.timeZone });
     if (precheck.length > 0) return await recordRejection(analysisId, precheck);
 
     // B: adversarial reviewer — a separate request; sees the analyst's output as data only
     const review = parseReviewer(await mc.call('REVIEWER', config.reviewer, REVIEWER_SYSTEM,
-      reviewerContent(evidence, reviewInput(analyst), startedAt), REVIEWER_SCHEMA, reservation.reviewer, terms.reviewer));
+      reviewerContent(evidence, reviewInput(analyst), startedAt, record.timeZone), REVIEWER_SCHEMA, reservation.reviewer, terms.reviewer));
     reviewerVerdict = review.verdict as string;
 
     const merged = merge(analyst, review);
@@ -421,20 +421,28 @@ export function reviewInput(analyst: AnalystResult): Record<string, unknown> {
 }
 
 /**
- * The rre-analysis/2 output. The review is stored exactly as the reviewer wrote it.
+ * The rre-analysis/4 output. The review is stored exactly as the reviewer wrote it.
  * A rejected recommendation is replaced by REJECTED_RECOMMENDATION (no contact, says
  * why) unless it already was DO_NOT_PURSUE; either way no proposed message remains.
+ * Stage 3D: a WAIT keeps its prepared follow-up, whose message becomes the proposed message (sent later, only if the
+ * prospect has not replied); any other move carries no follow_up (an empty one is removed, never stored).
  */
 export function merge(analyst: AnalystResult, review: Record<string, unknown>): {
   output: Record<string, unknown>; classification: AnalystResult['classification']; proposedMessage: string | null;
 } {
-  // rre-analysis/3 = the /2 shape plus the Stage 3B rules (one MOVE, transcript attribution)
-  const output: Record<string, unknown> = { ...analyst.body, contract_version: 'rre-analysis/3', adversarial_review: review };
-  const rec = obj(output.recommendation)!;
+  // rre-analysis/3 = the /2 shape plus the Stage 3B rules (one MOVE, transcript attribution);
+  // rre-analysis/4 = /3 plus the Stage 3D prepared follow-up for WAIT (recommendation.follow_up)
+  const output: Record<string, unknown> = { ...analyst.body, contract_version: 'rre-analysis/4', adversarial_review: review };
+  const rec = { ...obj(output.recommendation)! };
+  output.recommendation = rec;
   const nextAction = obj(rec.next_action)!;
+  const followUp = obj(rec.follow_up);
+  if (!followUp) delete rec.follow_up; // null or absent: stored as absent
   let classification = analyst.classification;
   let proposedMessage = nextAction.type === 'SEND_MESSAGE' && typeof nextAction.text === 'string' ? nextAction.text : null;
+  if (nextAction.type === 'WAIT') proposedMessage = followUp && typeof followUp.message === 'string' ? followUp.message : null;
   if (review.verdict === 'REJECT_RECOMMENDATION') {
+    delete rec.follow_up;
     proposedMessage = null;
     if (rec.pursue !== 'DO_NOT_PURSUE') {
       output.recommendation = structuredClone(REJECTED_RECOMMENDATION);

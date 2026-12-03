@@ -57,6 +57,17 @@ function run(caseId: string, provider: AnalysisProvider, founderDb: FounderDb = 
   return runAnalysisPipeline(caseId, { founderDb, serviceDb: service, provider, logger: new MemoryLogger(), config: CONFIG });
 }
 const row = (id: string) => JSON.parse(one(`select row_to_json(a) from public.analyses a where id = :'a'`, { a: id })!);
+// Stage 3D: a WAIT's prepared follow-up, grounded in the prospect's own words (BODY2: "Can I see it on Saturday?")
+const WAIT_MESSAGE = 'Hope your week went well. What would you most want to check when you see the car?';
+const eventFollowUp = () => ({ message: WAIT_MESSAGE, send_date: null, send_time: null, condition: 'after the Saturday the prospect asked about',
+  timing_basis: 'The prospect named Saturday for a viewing; the day it was written is not in the chat, so the event is used, not a date.',
+  timing_quote: 'Can I see it on Saturday', timing_status: 'GROUNDED' });
+/** The business's local date N days after today (YYYY-MM-DD), for a grounded date that is never in the past. */
+const localDay = (days: number, timeZone = 'Africa/Lagos') => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(Date.now() + days * 86_400_000)).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}`;
+};
 const caseState = (c: string) => one(`select workflow_state from public.cases where id = :'c'`, { c });
 
 // ---------------------------------------------------------------- success through the real contract
@@ -67,7 +78,7 @@ test('success: the merged rre-analysis/2 output passes the real contract and is 
   expect(r).toMatchObject({ outcome: 'COMPLETED', code: 'OK' });
   const a = row(r.analysisId!);
   expect(a.status).toBe('COMPLETE');
-  expect(a.output.contract_version).toBe('rre-analysis/3');
+  expect(a.output.contract_version).toBe('rre-analysis/4');
   expect(a.output.adversarial_review.verdict).toBe('UPHOLD_WITH_CONCERNS');
   expect(a.ai_classification).toBe('GREEN');
   expect(a.ai_proposed_message).toBe(DRAFT);
@@ -108,7 +119,10 @@ test('Stage 3A — screenshot case: analysed ONLY from the business-confirmed tr
     classification: null,
     observations: [{ id: 'O1', actor: 'PROSPECT', behavior: 'Asked about availability.', evidence: [{ type: 'MESSAGE', message_id: tr.messageId, quote: 'Is the terrace still available?' }] }],
     hypotheses: [], unknowns: [{ question: 'When does the buyer want to view?', why_it_matters: 'Decides the next step.' }],
-    recommendation: { pursue: 'UNKNOWN', strategy: 'UNKNOWN', psychological_rationale: 'UNKNOWN', based_on_hypotheses: [], next_action: { type: 'WAIT', text: 'Wait.' } },
+    recommendation: { pursue: 'UNKNOWN', strategy: 'UNKNOWN', psychological_rationale: 'UNKNOWN', based_on_hypotheses: [], next_action: { type: 'WAIT', text: 'Wait.' },
+      // Stage 3D: a COMPLETE WAIT always carries its prepared message; no time was stated, so the founder decides when
+      follow_up: { message: 'Thanks for asking about the terrace. Which day would suit you to view it?', send_date: null, send_time: null, condition: null,
+        timing_basis: 'No viewing time was named: the founder decides when to send.', timing_quote: null, timing_status: 'FOUNDER_CONFIRM' } },
   });
   const provider = new FakeProvider({ ANALYST: ok(shotAnswer), REVIEWER: ok(reviewAnswer('UPHOLD')) });
   const r = await run(c, provider);
@@ -348,10 +362,11 @@ test('strategic next move: the BUYER SIGNAL / NEXT MOVE / WHY THIS MOVE format f
       recommendation: { pursue: 'PURSUE', strategy: strategy('confirm the Saturday viewing and offer the service history.'),
         psychological_rationale: 'WHY THIS MOVE: it answers the request they made and addresses the price concern with information, not pressure.',
         based_on_hypotheses: ['H1'], next_action: { type: 'SEND_MESSAGE', text: send } } },
-    { name: 'UNKNOWN + wait', classification: null, message: null,
+    { name: 'UNKNOWN + wait (Stage 3D: a prepared follow-up, sent only after the viewing day)', classification: null, message: WAIT_MESSAGE,
       recommendation: { pursue: 'UNKNOWN', strategy: strategy('wait for the prospect; do not send a check-in.', 'WAIT'),
         psychological_rationale: 'WHY THIS MOVE: silence alone shows nothing about their intent.',
-        based_on_hypotheses: [], next_action: { type: 'WAIT', text: 'Wait; do not send a generic follow-up.' } } },
+        based_on_hypotheses: [], next_action: { type: 'WAIT', text: 'Wait; do not send a generic follow-up.' },
+        follow_up: eventFollowUp() } },
     { name: 'DO_NOT_PURSUE + close respectfully', classification: 'RED', message: null,
       recommendation: { pursue: 'DO_NOT_PURSUE', strategy: strategy('close respectfully and stop contact.', 'STOP'),
         psychological_rationale: 'WHY THIS MOVE: the evidence does not justify more effort.',
@@ -625,7 +640,18 @@ test('read-only preflight (supabase/proposed/preflight_seller_slots.sql): four z
 });
 
 test('Stage 2B-1 deployment file: one transaction; refuses with an incompatible record or when applied; adds exactly the two validated constraints and changes no record; verification PASS; rollback removes only them', async () => {
-  const deploy = DEPLOY_DIR('stage2b1_deploy.sql');
+  // The historical 2B-1 file checks for founder_approve by its pre-3D signature (8 arguments); Stage 3D replaced it with
+  // an 11-argument version. To exercise that file again here, a stand-in with the old signature exists only while it runs
+  // (an overload kept longer would make 8-argument calls ambiguous).
+  const deployFile = DEPLOY_DIR('stage2b1_deploy.sql');
+  const runDeploy = () => {
+    sql(`create function public.founder_approve(uuid, uuid, integer, public.classification, text, text, text, public.approval_type)
+         returns uuid language sql as 'select null::uuid'`);
+    try { return sql(deployFile); } finally {
+      sql('drop function public.founder_approve(uuid, uuid, integer, public.classification, text, text, text, public.approval_type)');
+    }
+  };
+  const deploy = deployFile;
   const rollback = DEPLOY_DIR('stage2b1_rollback.sql');
   expect(deploy.match(/^begin;$/gm)).toHaveLength(1);
   expect(deploy.match(/^commit;$/gm)).toHaveLength(1);
@@ -634,7 +660,7 @@ test('Stage 2B-1 deployment file: one transaction; refuses with an incompatible 
 
   // already applied (the local database has every migration): the deployment refuses, nothing changes
   let before = fingerprint();
-  expect(() => sql(deploy)).toThrow(/DEPLOYMENT REFUSED \(nothing changed\): the seller-placeholder guard already exists/);
+  expect(() => runDeploy()).toThrow(/DEPLOYMENT REFUSED \(nothing changed\): the seller-placeholder guard already exists/);
   expect(fingerprint()).toEqual(before);
 
   // rollback: only the two constraints go; records unchanged (one audit entry added)
@@ -649,7 +675,7 @@ test('Stage 2B-1 deployment file: one transaction; refuses with an incompatible 
   const bad = await analysedCase();
   approveAs(bad.c, bad.a, 'The bus is at [SELLER: inspection address].');
   before = fingerprint();
-  expect(() => sql(deploy)).toThrow(/DEPLOYMENT REFUSED \(nothing changed\): 2 existing record\(s\) contain a \[SELLER: …\] placeholder/);
+  expect(() => runDeploy()).toThrow(/DEPLOYMENT REFUSED \(nothing changed\): 2 existing record\(s\) contain a \[SELLER: …\] placeholder/);
   expect(fingerprint()).toEqual(before);
   expect(guardCount()).toBe('0');
   // (test cleanup only: make that synthetic record clean again)
@@ -660,7 +686,7 @@ test('Stage 2B-1 deployment file: one transaction; refuses with an incompatible 
 
   // the deployment: both constraints, validated, reviewed definitions; no record changed except one audit entry
   before = fingerprint();
-  const out = sql(deploy).join('\n');
+  const out = runDeploy().join('\n');
   expect(guardCount()).toBe('2');
   expect(withoutAudit(fingerprint())).toEqual(withoutAudit(before));
   expect(Number(fingerprint()['public.audit_log'].split(':')[0])).toBe(Number(before['public.audit_log'].split(':')[0]) + 1);
@@ -709,3 +735,80 @@ test('Stage 2B-1 guard in place: every valid approval path still works; a [SELLE
       select case_id, business_id, approval_id, 'YELLOW', 'x', 'y', 'clean' from public.client_recommendations where case_id = :'c'`, { c: y.c }, founderAs)).toThrow();
 });
 
+
+// ---------------------------------------------------------------- Stage 3D: commercial decision delivery (WAIT = a timed message)
+
+function waitAnswer(m1: string, m2: string, followUp: Record<string, unknown>) {
+  return analystAnswer(m1, m2, {
+    classification: null,
+    recommendation: { pursue: 'UNKNOWN', strategy: 'BUYER SIGNAL: the prospect asked "Can I see it on Saturday?" MOVE: WAIT NEXT MOVE: wait until after Saturday.',
+      psychological_rationale: 'DECISION HYPOTHESIS: none supported yet. WHY THIS MOVE: the prospect set the time.',
+      based_on_hypotheses: [], next_action: { type: 'WAIT', text: 'Wait until after Saturday; then send the prepared message if there is no reply.' },
+      follow_up: followUp },
+  });
+}
+
+test('3D WAIT, grounded calendar date: the real /4 contract stores the prepared message; the founder approves message and date; the business sees only those', async () => {
+  const { c, m1, m2 } = textCase();
+  const date = localDay(3);
+  const fu = { ...eventFollowUp(), condition: null, send_date: date, send_time: '10:00', timing_basis: `'Saturday' -> ${date}` };
+  const r = await run(c, new FakeProvider({ ANALYST: ok(waitAnswer(m1, m2, fu)), REVIEWER: ok(reviewAnswer('UPHOLD_WITH_CONCERNS', m1)) }));
+  expect(r).toMatchObject({ outcome: 'COMPLETED', code: 'OK' });
+  const a = row(r.analysisId!);
+  expect(a.output.contract_version).toBe('rre-analysis/4');
+  expect(a.output.recommendation.follow_up).toEqual(fu);
+  expect(a.ai_proposed_message).toBe(WAIT_MESSAGE);
+  const F = { role: 'authenticated' as const, sub: FOUNDER };
+  // a WAIT cannot be released without a date or condition
+  expect(() => sql(`select public.founder_approve(:'c', :'a', 1, 'YELLOW', 'Waiting for Saturday.', 'Send after Saturday.', :'m', 'EDITED')`,
+    { c, a: r.analysisId!, m: WAIT_MESSAGE }, F)).toThrow(/date or a condition|VALIDATION/);
+  sql(`select public.founder_approve(:'c', :'a', 1, 'YELLOW', 'Waiting for Saturday.', 'Send after Saturday.', :'m', 'EDITED', :'d'::date, '10:00'::time, null)`,
+    { c, a: r.analysisId!, m: WAIT_MESSAGE, d: date }, F);
+  const seen = JSON.parse(one(`select json_agg(x) from public.client_list_cases() x where x.id = :'c'`, { c }, { role: 'authenticated', sub: CLIENT_A })!)[0];
+  expect(seen).toMatchObject({ approved_message: WAIT_MESSAGE, send_date: date, send_time: '10:00:00', send_time_zone: 'Africa/Lagos' });
+  const text = JSON.stringify(seen);
+  for (const hidden of ['timing_quote', 'timing_basis', 'DECISION HYPOTHESIS', 'SYNTHETIC-REVIEW', 'hypothes', 'BUYER SIGNAL']) expect(text).not.toContain(hidden);
+  expect(one(`select count(*) from public.client_list_cases() x where x.id = :'c'`, { c }, { role: 'authenticated', sub: CLIENT_B })).toBe('0');
+});
+
+test('3D WAIT, event-based condition: no date invented; approved and shown as a condition; a prospect reply before sending makes it stale', async () => {
+  const { c, m1, m2 } = textCase();
+  const r = await run(c, new FakeProvider({ ANALYST: ok(waitAnswer(m1, m2, eventFollowUp())), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) }));
+  expect(r).toMatchObject({ outcome: 'COMPLETED', code: 'OK' });
+  const F = { role: 'authenticated' as const, sub: FOUNDER };
+  sql(`select public.founder_approve(:'c', :'a', 1, 'YELLOW', 'Waiting for Saturday.', 'Send after Saturday.', :'m', 'EDITED', null, null, :'cond')`,
+    { c, a: r.analysisId!, m: WAIT_MESSAGE, cond: 'after the Saturday the prospect asked about' }, F);
+  const B = { role: 'authenticated' as const, sub: CLIENT_A };
+  const before = JSON.parse(one(`select json_agg(x) from public.client_list_cases() x where x.id = :'c'`, { c }, B)!)[0];
+  expect(before).toMatchObject({ send_date: null, send_time: null, send_condition: 'after the Saturday the prospect asked about', approved_message: WAIT_MESSAGE });
+  // the prospect replies before the scheduled time: the business submits it instead of sending the old message
+  sql(`select public.client_add_response(:'c', 'Prospect: Can we do Friday instead?')`, { c }, B);
+  const after = JSON.parse(one(`select json_agg(x) from public.client_list_cases() x where x.id = :'c'`, { c }, B)!)[0];
+  expect(after.approved_message ?? null).toBeNull();
+  expect(after.send_condition ?? null).toBeNull();
+  expect(() => sql(`select public.client_record_sent(:'c')`, { c }, B)).toThrow();
+});
+
+test('3D WAIT rejected by the review: the prepared message and its timing are withheld (no message anywhere); the real contract accepts the no-contact form', async () => {
+  const { c, m1, m2 } = textCase();
+  const r = await run(c, new FakeProvider({ ANALYST: ok(waitAnswer(m1, m2, eventFollowUp())), REVIEWER: ok(reviewAnswer('REJECT_RECOMMENDATION', m1)) }));
+  expect(r).toMatchObject({ outcome: 'COMPLETED', code: 'RECOMMENDATION_REJECTED_BY_REVIEW' });
+  const a = row(r.analysisId!);
+  expect(a.output.recommendation).toEqual(REJECTED_RECOMMENDATION);
+  expect(a.ai_proposed_message).toBeNull();
+  expect(JSON.stringify(a.output)).not.toContain(WAIT_MESSAGE);
+});
+
+test('3D: a business time zone other than Lagos is passed to the model as the analysis context (dates are local to the business)', async () => {
+  const { c, m1, m2 } = textCase();
+  sql(`update public.businesses set time_zone = 'America/New_York' where id = :'b'`, { b: BIZ_A });
+  try {
+    const p = new FakeProvider({ ANALYST: ok(waitAnswer(m1, m2, eventFollowUp())), REVIEWER: ok(reviewAnswer('UPHOLD', m1)) });
+    expect(await run(c, p)).toMatchObject({ outcome: 'COMPLETED' });
+    for (const req of p.requests) expect(JSON.stringify(req.content[0])).toContain('\\"time_zone\\":\\"America/New_York\\"');
+    // every evidence message carries its capture time (RRE's clock), never a guessed chat time
+    expect(JSON.stringify(p.requests[0].content[1])).toMatch(/captured_at\\":\\"20\d\d-\d\d-\d\dT/);
+  } finally {
+    sql(`update public.businesses set time_zone = 'Africa/Lagos' where id = :'b'`, { b: BIZ_A });
+  }
+});
