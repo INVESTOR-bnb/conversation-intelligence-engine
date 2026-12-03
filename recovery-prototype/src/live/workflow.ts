@@ -180,11 +180,14 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const SEND_ONLY_IF_NO_REPLY = 'Send this only if the prospect has not replied by then. If they have replied, do not send it: add their reply here instead, so we can update the recommendation.';
 
 /** "Monday 7 December 2026 at 10:00 (Africa/Lagos)" / "When: after the lawyer finishes the search". */
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export function timingText(t: { send_date?: string | null; send_time?: string | null; send_condition?: string | null; send_time_zone?: string | null }): string | null {
   const parts: string[] = [];
   if (t.send_date && DATE_RE.test(t.send_date)) {
+    // built by hand, not with Intl: browsers' locale data differ (with or without a comma), and the founder's preview must match the business view
     const d = new Date(`${t.send_date}T12:00:00Z`);
-    const day = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(d);
+    const day = `${WEEKDAYS[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
     const time = t.send_time ? ` at ${t.send_time.slice(0, 5)}` : '';
     parts.push(`On ${day}${time}${t.send_time_zone ? ` (${t.send_time_zone})` : ''}`);
   }
